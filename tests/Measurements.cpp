@@ -1,0 +1,547 @@
+// CySkalyr - Measurements.cpp
+// Performance measurements (not a pass/fail test): the batch kernels on every instruction-set
+// tier this machine can run against a plain loop over the one-element functions, the elementary
+// functions against the C library, and the inline SIMD types. Build with
+// CYSKALYR_BUILD_MEASUREMENTS=ON in an optimised configuration (Release / RelWithDebInfo).
+//
+//   cyskalyr_measurements            # full run
+//   cyskalyr_measurements --quick    # shorter iterations (smoke run)
+//
+// Numbers depend on the machine, the compiler and the array size: read them as ratios. The
+// results themselves do not depend on the tier (see tests/KernelParityRegression.cpp).
+//
+// Copyright (c) 2026 MrMybal CyberAlien - MIT License
+#include "cyskalyr/CySkalyr.h"
+
+#include "cysokl/platform/Cpu.h"
+#include "cysokl/types/Random.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+namespace cyskalyr::measurements {
+
+using Clock = std::chrono::steady_clock;
+using cysokl::CpuBackend;
+
+bool gQuick = false;
+
+/// Prevents the optimiser from discarding a computed value.
+template <typename T> CY_NOINLINE void sink(const T& value) {
+    static volatile unsigned char bucket;
+    unsigned char bytes[sizeof(T)];
+    std::memcpy(bytes, &value, sizeof(T));
+    bucket = static_cast<unsigned char>(bucket ^ bytes[0]);
+}
+
+double secondsSince(Clock::time_point start) {
+    return std::chrono::duration<double>(Clock::now() - start).count();
+}
+
+/// Runs `fn` (which performs `opsPerCall` operations) for at least `minSeconds`; returns ns/op.
+template <typename F> double nsPerOp(F&& fn, double opsPerCall, double minSeconds = 0.2) {
+    if (gQuick) {
+        minSeconds = 0.01;
+    }
+    fn(); // warm-up
+    usize batch = 1;
+    for (;;) { // calibrate: one batch must last >= 1 ms
+        const auto t0 = Clock::now();
+        for (usize i = 0; i < batch; ++i) {
+            fn();
+        }
+        if (secondsSince(t0) >= 1e-3 || batch >= (usize{1} << 30)) {
+            break;
+        }
+        batch *= 2;
+    }
+    // Best of three: the least disturbed run.
+    double best = 1.0e300;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        usize calls = 0;
+        const auto start = Clock::now();
+        double elapsed = 0.0;
+        do {
+            for (usize i = 0; i < batch; ++i) {
+                fn();
+            }
+            calls += batch;
+            elapsed = secondsSince(start);
+        } while (elapsed < minSeconds / 3.0);
+        best = std::fmin(best, elapsed * 1e9 / (static_cast<double>(calls) * opsPerCall));
+    }
+    return best;
+}
+
+void header(const char* title) {
+    std::printf("\n== %s\n", title);
+}
+
+constexpr CpuBackend kTiers[] = {CpuBackend::Scalar, CpuBackend::Sse2,   CpuBackend::Sse42,
+                                 CpuBackend::Avx2,   CpuBackend::Avx512, CpuBackend::Neon};
+
+/// Prints one line: the plain loop, then every tier with its speed-up over that loop.
+template <typename Loop, typename Kernel> void compare(const char* name, usize count, Loop&& loop, Kernel&& kernel) {
+    const double n = static_cast<double>(count);
+    const double loopNs = nsPerOp(loop, n);
+    std::printf("  %-34s loop %6.2f ns |", name, loopNs);
+    for (const CpuBackend tier : kTiers) {
+        if (!hasKernelBackend(tier)) {
+            continue;
+        }
+        cysokl::setMaxCpuBackend(tier);
+        (void)selectKernels();
+        const double ns = nsPerOp(kernel, n);
+        std::printf(" %s %5.2f (x%.1f)", cysokl::toString(tier), ns, loopNs / ns);
+    }
+    cysokl::resetMaxCpuBackend();
+    (void)selectKernels();
+    std::printf("\n");
+}
+
+f32 randomCoordinate(cysokl::Pcg32& rng) {
+    return rng.rangeFloat(-5000.0f, 5000.0f);
+}
+
+void measureKernels() {
+    // 4096 elements: the arrays stay in the L1 / L2 caches, the figures are those of the code.
+    constexpr usize kCount = 4096;
+    cysokl::Pcg32 rng(2026);
+    std::printf("  ns per element, %zu elements per call; (xN) = speed-up over the plain loop\n", kCount);
+
+    const Mat3x4 matrix =
+        Mat3x4::fromTRS(Vec3{100.0f, 200.0f, 300.0f}, Quat::fromAxisAngle(normalize(Vec3{1.0f, 2.0f, 3.0f}), 0.7f),
+                        Vec3{1.5f, 2.0f, 0.5f});
+    const Mat4 projection = perspectiveReversedZ(radians(70.0f), 16.0f / 9.0f, 10.0f, ClipSpaceY::Up) *
+                            viewMatrix(Vec3{10.0f, 20.0f, 30.0f}, Quat::fromAxisAngle(Vec3::up(), 0.3f));
+    std::vector<Vec3> in(kCount);
+    std::vector<Vec3> out(kCount);
+    std::vector<Vec4> clip(kCount);
+    std::vector<f32> x(kCount);
+    std::vector<f32> y(kCount);
+    std::vector<f32> z(kCount);
+    std::vector<f32> ox(kCount);
+    std::vector<f32> oy(kCount);
+    std::vector<f32> oz(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        in[i] = Vec3{randomCoordinate(rng), randomCoordinate(rng), randomCoordinate(rng)};
+        x[i] = in[i].x;
+        y[i] = in[i].y;
+        z[i] = in[i].z;
+    }
+    header("Batch kernels: points");
+    compare(
+        "transformPoints (Mat3x4, AoS)", kCount,
+        [&] {
+            for (usize i = 0; i < kCount; ++i) {
+                out[i] = transformPoint(matrix, in[i]);
+            }
+            sink(out[kCount / 2]);
+        },
+        [&] {
+            transformPoints(matrix, in.data(), out.data(), kCount);
+            sink(out[kCount / 2]);
+        });
+    compare(
+        "transformPoints (Mat3x4, SoA)", kCount,
+        [&] {
+            for (usize i = 0; i < kCount; ++i) {
+                const Vec3 p = transformPoint(matrix, Vec3{x[i], y[i], z[i]});
+                ox[i] = p.x;
+                oy[i] = p.y;
+                oz[i] = p.z;
+            }
+            sink(ox[kCount / 2]);
+        },
+        [&] {
+            transformPoints(matrix, ConstVec3Soa{x.data(), y.data(), z.data()},
+                            Vec3Soa{ox.data(), oy.data(), oz.data()}, kCount);
+            sink(ox[kCount / 2]);
+        });
+    compare(
+        "transformVectors (Mat3x4, AoS)", kCount,
+        [&] {
+            for (usize i = 0; i < kCount; ++i) {
+                out[i] = transformVector(matrix, in[i]);
+            }
+            sink(out[kCount / 2]);
+        },
+        [&] {
+            transformVectors(matrix, in.data(), out.data(), kCount);
+            sink(out[kCount / 2]);
+        });
+    compare(
+        "transformPointsToClip (Mat4)", kCount,
+        [&] {
+            for (usize i = 0; i < kCount; ++i) {
+                clip[i] = projection * Vec4(in[i], 1.0f);
+            }
+            sink(clip[kCount / 2]);
+        },
+        [&] {
+            transformPointsToClip(projection, in.data(), clip.data(), kCount);
+            sink(clip[kCount / 2]);
+        });
+
+    header("Batch kernels: matrices");
+    constexpr usize kMatrices = 1024;
+    std::vector<Mat4> a4(kMatrices);
+    std::vector<Mat4> o4(kMatrices);
+    std::vector<Mat3x4> a3(kMatrices);
+    std::vector<Mat3x4> o3(kMatrices);
+    for (usize i = 0; i < kMatrices; ++i) {
+        a3[i] = Mat3x4::fromTRS(Vec3{randomCoordinate(rng), randomCoordinate(rng), randomCoordinate(rng)},
+                                Quat::fromAxisAngle(Vec3::up(), rng.rangeFloat(-3.0f, 3.0f)), Vec3{1.0f, 2.0f, 3.0f});
+        a4[i] = a3[i].toMat4();
+    }
+    compare(
+        "multiply (Mat4 * Mat4[])", kMatrices,
+        [&] {
+            for (usize i = 0; i < kMatrices; ++i) {
+                o4[i] = projection * a4[i];
+            }
+            sink(o4[kMatrices / 2]);
+        },
+        [&] {
+            multiply(projection, a4.data(), o4.data(), kMatrices);
+            sink(o4[kMatrices / 2]);
+        });
+    compare(
+        "multiply (Mat3x4 * Mat3x4[])", kMatrices,
+        [&] {
+            for (usize i = 0; i < kMatrices; ++i) {
+                o3[i] = matrix * a3[i];
+            }
+            sink(o3[kMatrices / 2]);
+        },
+        [&] {
+            multiply(matrix, a3.data(), o3.data(), kMatrices);
+            sink(o3[kMatrices / 2]);
+        });
+
+    header("Batch kernels: large world coordinates");
+    std::vector<DVec3> world(kCount);
+    const DVec3 origin{4.0e12, -2.0e12, 1.0e9};
+    for (usize i = 0; i < kCount; ++i) {
+        world[i] = origin + DVec3(in[i]);
+    }
+    compare(
+        "worldToCameraRelative (AoS)", kCount,
+        [&] {
+            for (usize i = 0; i < kCount; ++i) {
+                out[i] = toCameraRelative(world[i], origin);
+            }
+            sink(out[kCount / 2]);
+        },
+        [&] {
+            worldToCameraRelative(world.data(), origin, out.data(), kCount);
+            sink(out[kCount / 2]);
+        });
+
+    header("Batch kernels: frustum culling");
+    const Frustum frustum = Frustum::fromViewProjection(projection);
+    std::vector<f32> ex(kCount);
+    std::vector<f32> ey(kCount);
+    std::vector<f32> ez(kCount);
+    std::vector<f32> radius(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        ex[i] = rng.rangeFloat(10.0f, 400.0f);
+        ey[i] = rng.rangeFloat(10.0f, 400.0f);
+        ez[i] = rng.rangeFloat(10.0f, 400.0f);
+        radius[i] = rng.rangeFloat(10.0f, 400.0f);
+    }
+    std::vector<u64> bits(visibilityWordCount(kCount));
+    std::vector<u8> flags(kCount);
+    usize visible = 0;
+    compare(
+        "cullAabbs", kCount,
+        [&] {
+            for (usize i = 0; i < kCount; ++i) {
+                flags[i] = overlapsBox(frustum, Vec3{x[i], y[i], z[i]}, Vec3{ex[i], ey[i], ez[i]}) ? u8{1} : u8{0};
+            }
+            sink(flags[kCount / 2]);
+        },
+        [&] {
+            visible = cullAabbs(frustum, ConstAabbSoa{x.data(), y.data(), z.data(), ex.data(), ey.data(), ez.data()},
+                                bits.data(), kCount);
+            sink(visible);
+        });
+    std::printf("  (%zu of %zu boxes visible)\n", visible, kCount);
+    compare(
+        "cullSpheres", kCount,
+        [&] {
+            for (usize i = 0; i < kCount; ++i) {
+                flags[i] = overlaps(frustum, Sphere(Vec3{x[i], y[i], z[i]}, radius[i])) ? u8{1} : u8{0};
+            }
+            sink(flags[kCount / 2]);
+        },
+        [&] {
+            visible =
+                cullSpheres(frustum, ConstSphereSoa{x.data(), y.data(), z.data(), radius.data()}, bits.data(), kCount);
+            sink(visible);
+        });
+}
+
+/// One line: a CySkalyr function against the C library's, on the same inputs.
+template <typename T, typename Ours, typename Theirs>
+void compareFunction(const char* name, const std::vector<T>& inputs, Ours&& ours, Theirs&& theirs) {
+    const double n = static_cast<double>(inputs.size());
+    const double oursNs = nsPerOp(
+        [&] {
+            T sum = T(0);
+            for (const T value : inputs) {
+                sum += ours(value);
+            }
+            sink(sum);
+        },
+        n);
+    const double theirsNs = nsPerOp(
+        [&] {
+            T sum = T(0);
+            for (const T value : inputs) {
+                sum += theirs(value);
+            }
+            sink(sum);
+        },
+        n);
+    std::printf("  %-12s cyskalyr %7.2f ns | C library %7.2f ns | ratio %.2f\n", name, oursNs, theirsNs,
+                oursNs / theirsNs);
+}
+
+void measureElementaryFunctions() {
+    header("Elementary functions (deterministic, bit-identical everywhere) against the C library");
+    cysokl::Pcg32 rng(7);
+    std::vector<f32> angles(1024);
+    std::vector<f32> unit(1024);
+    std::vector<f32> positive(1024);
+    std::vector<f64> angles64(1024);
+    std::vector<f64> unit64(1024);
+    std::vector<f64> positive64(1024);
+    for (usize i = 0; i < 1024; ++i) {
+        angles[i] = rng.rangeFloat(-20.0f, 20.0f);
+        unit[i] = rng.rangeFloat(-1.0f, 1.0f);
+        positive[i] = rng.rangeFloat(0.01f, 100.0f);
+        angles64[i] = static_cast<f64>(angles[i]);
+        unit64[i] = static_cast<f64>(unit[i]);
+        positive64[i] = static_cast<f64>(positive[i]);
+    }
+    std::printf("  f32\n");
+    compareFunction("sin", angles, [](f32 v) { return cyskalyr::sin(v); }, [](f32 v) { return std::sin(v); });
+    compareFunction("cos", angles, [](f32 v) { return cyskalyr::cos(v); }, [](f32 v) { return std::cos(v); });
+    compareFunction("tan", angles, [](f32 v) { return cyskalyr::tan(v); }, [](f32 v) { return std::tan(v); });
+    compareFunction("asin", unit, [](f32 v) { return cyskalyr::asin(v); }, [](f32 v) { return std::asin(v); });
+    compareFunction("atan", angles, [](f32 v) { return cyskalyr::atan(v); }, [](f32 v) { return std::atan(v); });
+    compareFunction(
+        "atan2", angles, [](f32 v) { return cyskalyr::atan2(v, 1.5f); }, [](f32 v) { return std::atan2(v, 1.5f); });
+    compareFunction("exp", unit, [](f32 v) { return cyskalyr::exp(v); }, [](f32 v) { return std::exp(v); });
+    compareFunction("log", positive, [](f32 v) { return cyskalyr::log(v); }, [](f32 v) { return std::log(v); });
+    compareFunction(
+        "pow", positive, [](f32 v) { return cyskalyr::pow(v, 2.4f); }, [](f32 v) { return std::pow(v, 2.4f); });
+    compareFunction("sqrt", positive, [](f32 v) { return cyskalyr::sqrt(v); }, [](f32 v) { return std::sqrt(v); });
+    std::printf("  f64\n");
+    compareFunction("sin", angles64, [](f64 v) { return cyskalyr::sin(v); }, [](f64 v) { return std::sin(v); });
+    compareFunction("cos", angles64, [](f64 v) { return cyskalyr::cos(v); }, [](f64 v) { return std::cos(v); });
+    compareFunction("tan", angles64, [](f64 v) { return cyskalyr::tan(v); }, [](f64 v) { return std::tan(v); });
+    compareFunction("asin", unit64, [](f64 v) { return cyskalyr::asin(v); }, [](f64 v) { return std::asin(v); });
+    compareFunction("atan", angles64, [](f64 v) { return cyskalyr::atan(v); }, [](f64 v) { return std::atan(v); });
+    compareFunction("exp", unit64, [](f64 v) { return cyskalyr::exp(v); }, [](f64 v) { return std::exp(v); });
+    compareFunction("log", positive64, [](f64 v) { return cyskalyr::log(v); }, [](f64 v) { return std::log(v); });
+    compareFunction(
+        "pow", positive64, [](f64 v) { return cyskalyr::pow(v, 2.4); }, [](f64 v) { return std::pow(v, 2.4); });
+}
+
+void measureInlineTypes() {
+    header("Inline types (128-bit SIMD where available)");
+    std::printf("  inline backend: %s\n", simd::toString(simd::kInlineBackend));
+    cysokl::Pcg32 rng(11);
+    constexpr usize kCount = 1024;
+    std::vector<Mat4> matrices(kCount);
+    std::vector<Quat> rotations(kCount);
+    std::vector<Transform> transforms(kCount);
+    std::vector<Vec3> points(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        rotations[i] = randomRotation(rng);
+        points[i] = Vec3{randomCoordinate(rng), randomCoordinate(rng), randomCoordinate(rng)};
+        transforms[i] = Transform{points[i], rotations[i], Vec3{1.0f, 2.0f, 3.0f}};
+        matrices[i] = Mat4::fromTRS(points[i], rotations[i], Vec3{1.0f, 2.0f, 3.0f});
+    }
+    const double n = static_cast<double>(kCount);
+    std::printf("  Mat4 * Mat4                 %7.2f ns\n", nsPerOp(
+                                                                [&] {
+                                                                    Mat4 total = Mat4::identity();
+                                                                    for (usize i = 0; i + 1 < kCount; ++i) {
+                                                                        total = matrices[i] * matrices[i + 1];
+                                                                        sink(total);
+                                                                    }
+                                                                },
+                                                                n - 1.0));
+    std::printf("  inverse(Mat4)               %7.2f ns\n", nsPerOp(
+                                                                [&] {
+                                                                    for (usize i = 0; i < kCount; ++i) {
+                                                                        sink(inverse(matrices[i]));
+                                                                    }
+                                                                },
+                                                                n));
+    std::printf("  Quat * Quat                 %7.2f ns\n", nsPerOp(
+                                                                [&] {
+                                                                    for (usize i = 0; i + 1 < kCount; ++i) {
+                                                                        sink(rotations[i] * rotations[i + 1]);
+                                                                    }
+                                                                },
+                                                                n - 1.0));
+    std::printf("  rotate(Quat, Vec3)          %7.2f ns\n", nsPerOp(
+                                                                [&] {
+                                                                    for (usize i = 0; i < kCount; ++i) {
+                                                                        sink(rotate(rotations[i], points[i]));
+                                                                    }
+                                                                },
+                                                                n));
+    std::printf("  slerp(Quat, Quat)           %7.2f ns\n",
+                nsPerOp(
+                    [&] {
+                        for (usize i = 0; i + 1 < kCount; ++i) {
+                            sink(slerp(rotations[i], rotations[i + 1], 0.3f));
+                        }
+                    },
+                    n - 1.0));
+    std::printf("  Transform * Transform       %7.2f ns\n", nsPerOp(
+                                                                [&] {
+                                                                    for (usize i = 0; i + 1 < kCount; ++i) {
+                                                                        sink(transforms[i] * transforms[i + 1]);
+                                                                    }
+                                                                },
+                                                                n - 1.0));
+    std::printf("  Transform -> Mat3x4         %7.2f ns\n", nsPerOp(
+                                                                [&] {
+                                                                    for (usize i = 0; i < kCount; ++i) {
+                                                                        sink(transforms[i].toMat3x4());
+                                                                    }
+                                                                },
+                                                                n));
+
+    header("Random distributions and conversions");
+    cysokl::Pcg32 stream(3);
+    std::printf("  onUnitSphere                %7.2f ns\n", nsPerOp([&] { sink(onUnitSphere(stream)); }, 1.0));
+    std::printf("  randomRotation              %7.2f ns\n", nsPerOp([&] { sink(randomRotation(stream)); }, 1.0));
+    std::printf("  normal                      %7.2f ns\n", nsPerOp([&] { sink(normal(stream)); }, 1.0));
+    std::printf("  insideUnitSphere            %7.2f ns\n", nsPerOp([&] { sink(insideUnitSphere(stream)); }, 1.0));
+    std::printf("  f32 -> Half -> f32          %7.2f ns\n", nsPerOp(
+                                                                [&] {
+                                                                    for (usize i = 0; i < kCount; ++i) {
+                                                                        sink(Half(points[i].x).toFloat());
+                                                                    }
+                                                                },
+                                                                n));
+    std::printf("  toSrgb8(toLinear(Color8))   %7.2f ns\n", nsPerOp(
+                                                                [&] {
+                                                                    for (u32 i = 0; i < 256; ++i) {
+                                                                        const u8 v = static_cast<u8>(i);
+                                                                        sink(toSrgb8(toLinear(Color8(v, v, v, v))));
+                                                                    }
+                                                                },
+                                                                256.0));
+}
+
+/// Best and worst time of a kernel over many placements of its arrays. The worst cases come from
+/// the processor, not from the code: a load or store that straddles a cache line while the output
+/// array sits 64 KiB (times k) plus a few bytes after the input, which is what consecutive heap
+/// blocks produce. The matrix kernels avoid such accesses; the float-array kernels cannot.
+void measureLayoutSensitivity() {
+    header("Sensitivity to the placement of the arrays (ns per element, best .. worst)");
+    constexpr usize kCount = 1024;
+    constexpr usize kRegion = 65536;
+    std::vector<unsigned char> storage(13 * kRegion);
+    const usize base = (reinterpret_cast<usize>(storage.data()) + kRegion - 1) & ~(kRegion - 1);
+    const auto region = [&](usize index, usize offset) { return base + index * kRegion + offset; };
+    const Mat4 fixed =
+        Mat4::fromTRS(Vec3{1.0f, 2.0f, 3.0f}, Quat::fromAxisAngle(Vec3::up(), 0.3f), Vec3{1.0f, 2.0f, 3.0f});
+    const Mat3x4 affine(fixed);
+    const DVec3 origin{1.0e9, 2.0e9, 3.0e9};
+    const usize offsets[] = {0, 4, 16, 32, 36, 48};
+    const usize distanceStep = gQuick ? 64 : 16;
+    for (const CpuBackend tier : kTiers) {
+        if (!hasKernelBackend(tier) || tier == CpuBackend::Scalar) {
+            continue;
+        }
+        cysokl::setMaxCpuBackend(tier);
+        (void)selectKernels();
+        double best[5] = {1.0e300, 1.0e300, 1.0e300, 1.0e300, 1.0e300};
+        double worst[5] = {};
+        for (const usize offset : offsets) {
+            for (usize distance = 0; distance <= 256; distance += distanceStep) {
+                // Matrices keep their 16-byte alignment; float arrays may sit anywhere.
+                Mat4* a = reinterpret_cast<Mat4*>(region(0, offset & ~usize{15}));
+                Mat4* o = reinterpret_cast<Mat4*>(region(1, (offset & ~usize{15}) + (distance & ~usize{15})));
+                f32* x = reinterpret_cast<f32*>(region(2, offset));
+                f32* y = reinterpret_cast<f32*>(region(3, offset));
+                f32* z = reinterpret_cast<f32*>(region(4, offset));
+                f32* ox = reinterpret_cast<f32*>(region(5, offset + distance));
+                f32* oy = reinterpret_cast<f32*>(region(6, offset + distance));
+                f32* oz = reinterpret_cast<f32*>(region(7, offset + distance));
+                Vec3* in = reinterpret_cast<Vec3*>(region(8, offset));
+                Vec3* out = reinterpret_cast<Vec3*>(region(9, offset + distance));
+                DVec3* world = reinterpret_cast<DVec3*>(region(10, offset & ~usize{7}));
+                Vec3* relative = reinterpret_cast<Vec3*>(region(11, offset + distance));
+                for (usize i = 0; i < kCount; ++i) {
+                    a[i] = fixed;
+                    x[i] = static_cast<f32>(i);
+                    y[i] = 2.0f;
+                    z[i] = 1.0f;
+                    in[i] = Vec3{static_cast<f32>(i), 2.0f, 3.0f};
+                    world[i] = origin + DVec3{static_cast<f64>(i), 1.0, 2.0};
+                }
+                const double n = static_cast<double>(kCount);
+                const double times[5] = {
+                    nsPerOp([&] { multiply(fixed, a, o, kCount); }, n, 0.004),
+                    nsPerOp([&] { transformPoints(affine, ConstVec3Soa{x, y, z}, Vec3Soa{ox, oy, oz}, kCount); }, n,
+                            0.004),
+                    nsPerOp([&] { transformPoints(affine, in, out, kCount); }, n, 0.004),
+                    nsPerOp([&] { transformPointsToClip(fixed, in, reinterpret_cast<Vec4*>(o), kCount); }, n, 0.004),
+                    nsPerOp([&] { worldToCameraRelative(world, origin, relative, kCount); }, n, 0.004),
+                };
+                for (int k = 0; k < 5; ++k) {
+                    best[k] = std::fmin(best[k], times[k]);
+                    worst[k] = std::fmax(worst[k], times[k]);
+                }
+            }
+        }
+        std::printf("  %-6s Mat4 product %5.2f .. %5.2f | points SoA %4.2f .. %4.2f | points AoS %4.2f .. %4.2f | "
+                    "to clip %4.2f .. %4.2f | camera-relative %4.2f .. %4.2f\n",
+                    cysokl::toString(tier), best[0], worst[0], best[1], worst[1], best[2], worst[2], best[3], worst[3],
+                    best[4], worst[4]);
+    }
+    cysokl::resetMaxCpuBackend();
+    (void)selectKernels();
+}
+
+int run(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--quick") == 0) {
+            gQuick = true;
+        }
+    }
+    const cysokl::CpuInfo& cpu = cysokl::cpuInfo();
+    std::printf("CySkalyr %s measurements%s\n", versionString(), gQuick ? " (quick)" : "");
+    std::printf("CPU: %s, best backend %s, kernels available:", cpu.brand, cysokl::toString(cpu.bestBackend));
+    for (const CpuBackend tier : kTiers) {
+        if (hasKernelBackend(tier)) {
+            std::printf(" %s", cysokl::toString(tier));
+        }
+    }
+    std::printf("\n");
+    measureKernels();
+    measureLayoutSensitivity();
+    measureElementaryFunctions();
+    measureInlineTypes();
+    std::printf("\n");
+    return 0;
+}
+
+} // namespace cyskalyr::measurements
+
+int main(int argc, char** argv) {
+    return cyskalyr::measurements::run(argc, argv);
+}

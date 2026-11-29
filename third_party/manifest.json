@@ -1,0 +1,6 @@
+{
+  "project": "CySkalyr",
+  "policy": "no third-party dependency: C++20 standard library, compiler intrinsics and the first-party CySokl foundation only; nothing is downloaded at configure or build time",
+  "first_party": ["CySokl >= 0.2 (find_package, never vendored)"],
+  "dependencies": []
+}

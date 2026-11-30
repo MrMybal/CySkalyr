@@ -125,6 +125,17 @@ static_assert(floor(1.0e20f) == 1.0e20f && ceil(-1.0e300) == -1.0e300 && floor(k
 static_assert(fract(2.75f) == 0.75f && fract(-0.25) == 0.75);
 static_assert(floorToInt(-0.5f) == -1 && ceilToInt(0.5f) == 1 && roundToInt(2.5) == 3 && roundToInt(-2.5) == -3);
 static_assert(floorToInt(-2147483648.0) == std::numeric_limits<i32>::min() && ceilToInt(2147483646.5) == 2147483647);
+// The same as an i64, in one conversion; defined for every input.
+static_assert(truncToI64(-2.7) == -2 && truncToI64(2.7f) == 2 && floorToI64(-2.5f) == -3 && floorToI64(2.5) == 2 &&
+              ceilToI64(2.1) == 3 && ceilToI64(-2.1f) == -2 && floorToI64(-0.0) == 0 && ceilToI64(-0.25) == 0);
+static_assert(roundToI64(2.5) == 3 && roundToI64(-2.5f) == -3 && roundToI64(2.4f) == 2 && roundToI64(-2.6) == -3 &&
+              roundToI64(0.49999999999999994) == 0 && roundToI64(-0.49999997f) == 0 && roundToI64(0.5f) == 1);
+static_assert(roundToI64(4503599627370497.0) == 4503599627370497ll && roundToI64(4503599627370495.5) == 4503599627370496ll &&
+              floorToI64(9223372036854774784.0) == 9223372036854774784ll && roundToI64(16777216.0f) == 16777216);
+static_assert(floorToI64(-9223372036854775808.0) == std::numeric_limits<i64>::min() &&
+              ceilToI64(1.0e19) == std::numeric_limits<i64>::max() && roundToI64(-1.0e30f) == std::numeric_limits<i64>::min() &&
+              truncToI64(-kInfD) == std::numeric_limits<i64>::min() && floorToI64(kInfF) == std::numeric_limits<i64>::max() &&
+              truncToI64(kNaND) == 0 && floorToI64(kNaNF) == 0 && ceilToI64(kNaND) == 0 && roundToI64(kNaNF) == 0);
 
 // Remainders.
 static_assert(fmod(5.5, 2.0) == 1.5 && fmod(-5.5, 2.0) == -1.5 && fmod(5.5f, -2.0f) == 1.5f &&
@@ -185,7 +196,7 @@ static_assert(180.0_deg == kPi && 90_deg == kHalfPi && 1.5_rad == 1.5f && 2_rad 
 CYSKALYR_TEST(VersionAndCySoklLinkage) {
     CHECK(linkedVersion() == kCySkalyrVersion);
     CHECK(std::strcmp(versionString(), CYSKALYR_VERSION_STRING) == 0);
-    CHECK(std::strcmp(versionString(), "0.6.0") == 0);
+    CHECK(std::strcmp(versionString(), "0.7.0") == 0);
     // One CySokl per process: the headers CySkalyr was built against, the headers of this test and
     // the linked CySokl library must all be the same version.
     CHECK(builtAgainstCySoklVersion() == cysokl::kCySoklVersion);
@@ -269,9 +280,32 @@ template <Real T> T randomValue(cysokl::Pcg32& rng) {
     }
 }
 
+/// An integral value as an i64, the way the *ToI64 functions define it: ends of the range beyond
+/// them, 0 for NaN. Written with the C library's classification only.
+template <Real T> i64 integralAsI64(T integral) {
+    if (std::isnan(integral)) {
+        return 0;
+    }
+    if (integral >= T(9223372036854775808.0)) {
+        return std::numeric_limits<i64>::max();
+    }
+    if (integral <= T(-9223372036854775808.0)) {
+        return std::numeric_limits<i64>::min();
+    }
+    return static_cast<i64>(integral);
+}
+
 template <Real T> void checkRoundingAgainstStd(const char* typeName) {
     cysokl::Pcg32 rng(0xC0FFEEull);
     std::vector<T> values = edgeValues<T>();
+    // Around the ends of the i32 and i64 ranges, and where an f64 stops holding halves.
+    for (const T limit : {T(2147483648.0), T(4294967296.0), T(4503599627370496.0), T(9007199254740992.0),
+                          T(9223372036854775808.0), T(18446744073709551616.0)}) {
+        for (const T value : {limit, nextDown(limit), nextUp(limit), limit - T(0.5), limit + T(0.5), limit - T(1)}) {
+            values.push_back(value);
+            values.push_back(-value);
+        }
+    }
     const int randomCount = 400000 / kWorkDivisor;
     for (int i = 0; i < randomCount; ++i) {
         values.push_back(randomValue<T>(rng));
@@ -282,11 +316,18 @@ template <Real T> void checkRoundingAgainstStd(const char* typeName) {
     int failures = 0;
     for (const T raw : values) {
         const T x = opaque(raw);
-        const bool ok = sameBits(trunc(x), std::trunc(x)) && sameBits(floor(x), std::floor(x)) &&
-                        sameBits(ceil(x), std::ceil(x)) && sameBits(round(x), std::round(x)) &&
-                        sameBits(roundEven(x), std::nearbyint(x)) && sameBits(abs(x), std::fabs(x)) &&
-                        isNaN(x) == std::isnan(x) && isInf(x) == std::isinf(x) && isFinite(x) == std::isfinite(x) &&
-                        signBit(x) == std::signbit(x) && sameBits(copySign(T(2), x), std::copysign(T(2), x));
+        bool ok = sameBits(trunc(x), std::trunc(x)) && sameBits(floor(x), std::floor(x)) &&
+                  sameBits(ceil(x), std::ceil(x)) && sameBits(round(x), std::round(x)) &&
+                  sameBits(roundEven(x), std::nearbyint(x)) && sameBits(abs(x), std::fabs(x)) &&
+                  isNaN(x) == std::isnan(x) && isInf(x) == std::isinf(x) && isFinite(x) == std::isfinite(x) &&
+                  signBit(x) == std::signbit(x) && sameBits(copySign(T(2), x), std::copysign(T(2), x));
+        // The integer forms: the C library's rounding, converted by hand.
+        ok = ok && truncToI64(x) == integralAsI64(std::trunc(x)) && floorToI64(x) == integralAsI64(std::floor(x)) &&
+             ceilToI64(x) == integralAsI64(std::ceil(x)) && roundToI64(x) == integralAsI64(std::round(x));
+        if (T(2147483000.0) > std::fabs(x)) { // the i32 forms require the result to fit
+            ok = ok && floorToInt(x) == static_cast<i32>(std::floor(x)) && ceilToInt(x) == static_cast<i32>(std::ceil(x)) &&
+                 roundToInt(x) == static_cast<i32>(std::round(x));
+        }
         if (!ok && ++failures <= 5) {
             std::fprintf(stderr, "  rounding mismatch (%s) at %s\n", typeName, hexOf(x).c_str());
         }

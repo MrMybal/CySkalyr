@@ -57,30 +57,11 @@ static_assert(sizeof(SectorCoord) == 24 && std::is_trivially_copyable_v<SectorCo
 /// Edge of a sector by default: the cell of the floating origin, 2^16 cm = 655.36 m.
 inline constexpr f64 kDefaultSectorSize = kDefaultOriginCell;
 
-namespace detail {
-
-/// floor(value) as an i64; saturated at the ends of the range, 0 for NaN.
-[[nodiscard]] constexpr i64 floorToI64(f64 value) noexcept {
-    if (isNaN(value)) {
-        return 0;
-    }
-    const f64 floored = floor(value);
-    if (floored >= 0x1.0p63) {
-        return std::numeric_limits<i64>::max();
-    }
-    if (-0x1.0p63 > floored) {
-        return std::numeric_limits<i64>::min();
-    }
-    return static_cast<i64>(floored);
-}
-
-} // namespace detail
-
-/// The sector that contains `world`: floor(world / sectorSize) on each axis.
+/// The sector that contains `world`: floor(world / sectorSize) on each axis (saturated at the ends
+/// of the i64 range, 0 for NaN).
 [[nodiscard]] constexpr SectorCoord sectorOf(const DVec3& world, f64 sectorSize = kDefaultSectorSize) noexcept {
     CY_ASSERT_MSG(sectorSize > 0.0, "sectorOf: the sector size must be positive");
-    return {detail::floorToI64(world.x / sectorSize), detail::floorToI64(world.y / sectorSize),
-            detail::floorToI64(world.z / sectorSize)};
+    return {floorToI64(world.x / sectorSize), floorToI64(world.y / sectorSize), floorToI64(world.z / sectorSize)};
 }
 /// The lower corner of the sector, in world coordinates.
 [[nodiscard]] constexpr DVec3 sectorOrigin(const SectorCoord& sector, f64 sectorSize = kDefaultSectorSize) noexcept {

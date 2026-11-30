@@ -23,12 +23,14 @@ Zero network access: nothing is downloaded at any point.
 from __future__ import annotations
 
 import argparse
+import filecmp
 import hashlib
 import os
 import platform
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -237,6 +239,91 @@ def install(build_dir: Path, config: str, prefix: Path, env: dict[str, str]) -> 
     run([tool("cmake", env), "--install", str(build_dir), "--config", config, "--prefix", str(prefix)], env)
 
 
+def staging_prefix(official: Path) -> Path:
+    """Where a package is installed and checked before it replaces the official prefix."""
+    return ROOT / "build" / "staging" / official.name
+
+
+def _validated_stamp(staging: Path) -> Path:
+    return staging.with_name(staging.name + ".validated")
+
+
+def clear_validated(staging: Path) -> None:
+    _validated_stamp(staging).unlink(missing_ok=True)
+
+
+def mark_validated(staging: Path) -> None:
+    """Records which sources the checked package in `staging` was built from."""
+    _validated_stamp(staging).write_text(_source_fingerprint(ROOT), encoding="utf-8")
+
+
+def publish_validated(staging: Path, official: Path) -> None:
+    """Publishes a package that an earlier run checked, if the sources are still the same."""
+    stamp = _validated_stamp(staging)
+    if not staging.is_dir() or not stamp.exists() or stamp.read_text(encoding="utf-8").strip() != _source_fingerprint(ROOT):
+        raise SystemExit(f"error: {staging} was not validated from the current sources: run the validation again")
+    publish_prefix(staging, official)
+
+
+def _retry_while_in_use(action, what: Path, seconds: float = 120.0) -> None:
+    """Runs `action`; while another process holds the file open (Windows), waits and tries again."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            action()
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"error: {what} stays open in another process; the prefix is partly "
+                                 f"updated, run the script again to finish")
+            time.sleep(0.25)
+
+
+def _same_entry(source: Path, target: Path) -> bool:
+    if source.is_symlink() or target.is_symlink():
+        return source.is_symlink() and target.is_symlink() and os.readlink(source) == os.readlink(target)
+    return target.is_file() and filecmp.cmp(source, target, shallow=False)
+
+
+def publish_prefix(staging: Path, official: Path) -> None:
+    """Makes `official` the same tree as `staging`, one file at a time.
+
+    Other projects build against the official prefixes while this runs. The directory is therefore
+    never removed: each file is replaced in one step (headers first, the package version last), a
+    file that a compiler holds open is retried, and a file that does not change is not touched, so
+    that its timestamp does not make those projects rebuild."""
+    entries = sorted((p.relative_to(staging) for p in staging.rglob("*") if p.is_file() or p.is_symlink()),
+                     key=lambda rel: (rel.parts[0] != "include", "cmake" in rel.parts, rel.as_posix()))
+    if not entries:
+        raise SystemExit(f"error: nothing to publish in {staging}")
+    replaced = 0
+    for rel in entries:
+        source, target = staging / rel, official / rel
+        if _same_entry(source, target):
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".publishing")
+        if temporary.is_symlink() or temporary.exists():
+            _retry_while_in_use(temporary.unlink, temporary)
+        if source.is_symlink():
+            os.symlink(os.readlink(source), temporary)
+        else:
+            shutil.copy2(source, temporary)
+        _retry_while_in_use(lambda: os.replace(temporary, target), target)
+        replaced += 1
+    wanted = set(entries)
+    removed = 0
+    for existing in sorted(official.rglob("*"), reverse=True):
+        if existing.is_dir() and not existing.is_symlink():
+            if not any(existing.iterdir()):
+                existing.rmdir()
+        elif existing.relative_to(official) not in wanted:
+            _retry_while_in_use(existing.unlink, existing)
+            removed += 1
+    log(f"published {official}: {replaced} file(s) replaced, {removed} removed, "
+        f"{len(entries) - replaced} unchanged")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build CySkalyr")
     parser.add_argument("--build-dir", default=None, help="default: build/<config lowercase>")
@@ -265,7 +352,14 @@ def main() -> int:
     if not args.no_tests:
         run_tests(build_dir, args.config, env)
     if args.install_prefix:
-        install(build_dir, args.config, (ROOT / args.install_prefix).resolve(), env)
+        # Installed aside, then published file by file: the prefix may be in use (see publish_prefix).
+        official = (ROOT / args.install_prefix).resolve()
+        staging = staging_prefix(official)
+        clear_validated(staging)
+        if staging.exists():
+            shutil.rmtree(staging)
+        install(build_dir, args.config, staging, env)
+        publish_prefix(staging, official)
     log("done")
     return 0
 

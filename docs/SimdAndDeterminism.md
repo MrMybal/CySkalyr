@@ -150,6 +150,14 @@ baseline of each architecture: no dispatch, no special flag, usable in every hea
 `Quat`, `Mat4`, `Mat3x4` and `Transform` use it at run time and plain scalar code at compile
 time, with the same operations in the same order.
 
+The same directory holds `simd/ScalarRounding.h`: the conversion of one f64 to an i64 in the four
+rounding directions. ARM64 has an instruction for each (`FCVTZS`, `FCVTMS`, `FCVTPS`, `FCVTAS`)
+that saturates at the ends of the range and gives 0 for NaN, which is the contract of
+`truncToI64`, `floorToI64`, `ceilToI64` and `roundToI64`; they use it at run time. x86-64 has
+none (its conversion gives one "indefinite" value for every input out of range), so the portable
+code runs there, written without a branch so that loops over it still vectorise. Both paths give
+the same integers, and so does constant evaluation.
+
 **Stage 2: batch kernels** (`batch/Kernels.h`, `src/kernels/`). Whole arrays at once, 4, 8 or 16
 elements per instruction:
 

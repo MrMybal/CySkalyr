@@ -6,6 +6,33 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## 0.7.0 — rounding to an integer in one conversion
+
+Requires CySokl 0.2. The first libraries to migrate measured what the rounding functions cost
+when the caller wants an integer. **No result changes**: every result of 0.6.0 is the same, and
+so are the result digests. A consumer that asks for `find_package(CySkalyr 0.6)` accepts 0.7.0.
+
+- **Jalon 13**
+  - `truncToI64`, `floorToI64`, `ceilToI64`, `roundToI64` (f32 and f64): the value of `trunc`,
+    `floor`, `ceil` and `round` as an `i64`, without building the rounded floating-point value
+    first. Defined for every input: they saturate at the ends of the `i64` range (infinities
+    included) and give 0 for NaN, on every compiler and CPU. `roundToI64` is two to three times
+    as fast as `static_cast<i64>(round(x))`, on x86-64 and on ARM64 (asked by Cyprism for its
+    weld keys). On ARM64 they are one instruction each (`simd/ScalarRounding.h`).
+  - `floorToInt`, `ceilToInt`, `roundToInt` convert once as well (same values, same requirement
+    that the result fits an `i32`): two to three times as fast, and so are the normalised packing
+    functions of `extra/Packing.h`, which call `roundToInt`.
+  - `sectorOf` takes the same path: the same sector for every position and size, in a third of
+    the time on x86-64 and a sixth on ARM64 (CyOrbe measured it slower than the code it replaced).
+  - **Fixed**: the shared library on Linux has a run path (`$ORIGIN`, then the CySokl it was
+    linked with). Before, a program that called CySkalyr without calling CySokl itself, linked by
+    GCC with `--as-needed`, did not start (`libcysokl.so.0.2` not found). Reported by Cyprism.
+  - Scripts: packages are installed and checked in `build/staging/`, and the official prefixes
+    are replaced file by file once every step has passed, never emptied (`--no-publish`,
+    `--publish-only`). They used to be removed first, under the builds of the other libraries.
+  - Documentation: which side of a triangle is its front (`docs/Conventions.md`,
+    `docs/ConsumerHandoff.md`), until now stated only in `geom/Triangle.h`.
+
 ## 0.6.0 — what the ten readiness reports asked for
 
 Requires CySokl 0.2. The ten Cyngine libraries checked 0.5.0 against their own code before

@@ -7,16 +7,38 @@ python scripts/validate.py                    # policies + host matrix + install
 python scripts/validate.py --wsl              # Windows host: also the Linux matrix in WSL (Ubuntu-24.04)
 python scripts/validate.py --quick            # policies + one Release config + install
 python scripts/validate.py --only clangcl     # only the configurations whose name contains "clangcl"
+python scripts/validate.py --wsl --no-publish # check everything, leave the official prefixes alone
+python scripts/validate.py --wsl --publish-only   # later: publish what that run checked
 python scripts/build_android.py --run-tests   # Android ARM64: cross-build, then run on the connected device
 python scripts/build.py --measurements        # also builds cyskalyr_measurements (run it from the build directory)
 ctest --test-dir build/validate/<name>        # a single configuration, already built
 ```
 
 `validate.py` builds every configuration in `build/validate/<name>` with warnings as errors, runs
-`ctest`, installs a Release build to `build/install` and `build/install-shared`
-(`build/install-linux*` for the WSL leg), then configures the out-of-tree consumer
-`tests/consumer` with `find_package(CySkalyr 0.2 CONFIG REQUIRED)` under `/W4 /WX` or
+`ctest`, installs a Release build into `build/staging/install` and `build/staging/install-shared`
+(`install-linux*` for the WSL leg), then configures the out-of-tree consumer `tests/consumer`
+with `find_package(CySkalyr 0.7 CONFIG REQUIRED)` under `/W4 /WX` or
 `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`, builds it and runs it.
+
+### The official prefixes are published last
+
+`build/install`, `build/install-shared`, `build/install-linux`, `build/install-linux-shared` and
+`build/install-android-arm64-v8a` are what the other Cyngine libraries build against, at any
+time, this validation included. They are never emptied:
+
+- every script installs into `build/staging/<name>` and checks the package there;
+- when **every** step has passed, the staging tree replaces the official one file by file
+  (`publish_prefix` in `scripts/build.py`): headers first, the package version last, a file that
+  does not change is not touched (its timestamp does not make the dependants rebuild), and a
+  file held open by a compiler is retried for two minutes;
+- a failed or partial run (`--quick`, `--only`) leaves the official prefixes as they were;
+- `--no-publish` checks without publishing and records which sources were checked;
+  `--publish-only` publishes that package later, and refuses if `CMakeLists.txt`, `cmake/`,
+  `include/` or `src/` have changed since. `build_android.py` has the same two options.
+
+Until 0.6.0 the install step removed the prefix before writing it again. On 2026-11-30 a compiler
+of another project held one header open: the removal stopped half-way and left `build/install`
+without its library for a few minutes (restored from the last commit).
 
 ### CySokl variants
 
@@ -31,8 +53,8 @@ install + consumer step.
 
 | Test | Jalon | Content |
 |---|---|---|
-| `cyskalyr_contracts` | 0 | CySokl linkage and version match, strict floating-point environment (no FMA contraction, in the test and in the library), error codes (0x8100 range), constants (bit patterns, relations, units), every scalar helper at compile time (`static_assert`, NaN included), rounding functions and `fmod` **bit for bit against the C library** (400 000 random bit patterns + edge values, per type), `mod` / `wrap` / `pingPong` properties, interpolation properties, ulp arithmetic against `nextafter`, angle helpers |
-| `cyskalyr_scalar_math_regression` | 0 | `sqrt` on both paths against the C library (bit for bit); accuracy in ulps of every f32 function over a strided sweep of all 2^32 bit patterns; accuracy of every f64 function against `long double` (Linux) or the C library (Windows); 5 258 exact mpmath vectors; special values against the C library for all pairs of 34 special inputs; exact `pow` cases; compile-time results equal run-time results; cross-platform digests **Jalon 9:** `cbrt` over the same f32 sweep and over 2 000 000 f64 values of every exponent (subnormal numbers included) against `long double`, 494 exact vectors, perfect cubes at every scale, oddness, monotonicity **Jalon 10:** `exp2`, `log2`, `log10`, `log1p`, `tanh` over the f32 sweep and over 2 000 000 f64 values against `long double`, 2 417 exact vectors, every power of two and of ten exact; `ldexp` and `frexp` against a reference built from the integer mantissa (not the C library, whose `ldexp` is wrong on subnormal results under MSVC) **Jalon 11:** the seventeen functions of `cyskalyr::fast` within 8 representable values of the exact ones on 60 000 arguments each, same special values, and equal to the exact ones in constant expressions |
+| `cyskalyr_contracts` | 0 | CySokl linkage and version match, strict floating-point environment (no FMA contraction, in the test and in the library), error codes (0x8100 range), constants (bit patterns, relations, units), every scalar helper at compile time (`static_assert`, NaN included), rounding functions and `fmod` **bit for bit against the C library** (400 000 random bit patterns + edge values, per type), `mod` / `wrap` / `pingPong` properties, interpolation properties, ulp arithmetic against `nextafter`, angle helpers; (Jalon 13) the integer forms of the rounding functions at compile time and against the C library, around the ends of the i32 and i64 ranges |
+| `cyskalyr_scalar_math_regression` | 0 | `sqrt` on both paths against the C library (bit for bit); accuracy in ulps of every f32 function over a strided sweep of all 2^32 bit patterns; accuracy of every f64 function against `long double` (Linux) or the C library (Windows); 5 258 exact mpmath vectors; special values against the C library for all pairs of 34 special inputs; exact `pow` cases; compile-time results equal run-time results; cross-platform digests **Jalon 9:** `cbrt` over the same f32 sweep and over 2 000 000 f64 values of every exponent (subnormal numbers included) against `long double`, 494 exact vectors, perfect cubes at every scale, oddness, monotonicity **Jalon 10:** `exp2`, `log2`, `log10`, `log1p`, `tanh` over the f32 sweep and over 2 000 000 f64 values against `long double`, 2 417 exact vectors, every power of two and of ten exact; `ldexp` and `frexp` against a reference built from the integer mantissa (not the C library, whose `ldexp` is wrong on subnormal results under MSVC) **Jalon 11:** the seventeen functions of `cyskalyr::fast` within 8 representable values of the exact ones on 60 000 arguments each, same special values, and equal to the exact ones in constant expressions; (Jalon 13) `truncToI64` / `floorToI64` / `ceilToI64` / `roundToI64` and the i32 forms against the C library: f32 sweep, f64 integers and halves at every scale |
 | `cyskalyr_simd_layer_regression` | 1 | every operation of `simd/Float4.h` against the same operation written lane by lane (300 000 random lane sets with special values): arithmetic, `sqrt`, `min` / `max` semantics (NaN, signed zeros), comparisons and masks, `select`, swizzles and shuffles, fixed-order horizontal sums, `dot3` / `dot4` / `cross3`, `mulAdd` without fusion; `load3` / `store3` / `load2` / `store2` on exact-size heap blocks (ASan) |
 | `cyskalyr_linear_algebra_regression` | 1 | layout contracts and every vector operation at compile time (`static_assert`, frame handedness included); **Vec4 at run time (SIMD) equals the compile-time results** on 96 generated cases per operation, and equals scalar reference formulas on 200 000 random inputs with special values; dot / cross identities, normalisation accuracy, `normalizeOr` degenerate cases, geometry helpers, i32 and f64 vectors, hashing (`HashMap<IVec3, int>`), stable type names |
 | `cyskalyr_rotation_and_matrix_regression` | 2 | conventions at compile time (sense of rotation, `a * b` applies `b` first, column vectors, Rotator signs and order, exact cardinal angles, layouts); **f32 run-time results (SIMD) equal the compile-time results** for 21 operations on 48 generated cases, and equal the documented scalar formulas on 100 000 random inputs; quaternion algebra against matrices, every branch of matrix -> quaternion, axis-angle and shortest-arc, slerp / nlerp (constant speed, shortest path), Rotator against its definition and against Unreal's closed form, gimbal lock, `sinCosDegrees`, matrix inverses (general, affine, rigid) and singular-matrix reporting, Transform composition against matrices, f64 world transforms 10 million km from the origin |
@@ -41,7 +63,7 @@ install + consumer step.
 | `cyskalyr_lwc_regression` | 3 | world f64 to camera f32: error of at most 0.5 ulp of the relative vector at 1e12 cm and beyond, against up to 984 m when the subtraction is done in f32; camera-relative matrices and transforms; **bounds rounded outward** (the f32 box / sphere contains the f64 one, checked exactly); floating origin: exact shifts with power-of-two cells, rebasing without drift, resolution helpers |
 | `cyskalyr_engine_tools_regression` | 7 | pixels, `worldToScreen`, `screenToWorld` and `screenRay` on the three projections and both clip-space Y directions (round trips, orientation, ray origin on the near plane, back to f64 world space); `decompose` / `tryDecompose` (rebuilt matrix, mirrors, zero scales, shear, non-finite input); `closestPoints(segment, triangle | box)` against a minimisation; the ten sphere and capsule sweeps and the box sweep against root finding on the gap between the shapes, in f64 and f32 (hit / miss, time, contact point, normal); `intersect(ray, capsule)`; closed-form cases at compile time; a cross-platform digest |
 | `cyskalyr_physics_tools_regression` | 8 | `raySlabs` and `intersect(RaySlabs, Aabb, maxDistance)` in f64 and f32 against a slab test written with divisions, evaluated on a grown and a shrunk box (120 000 rays, a third of them parallel to one or two pairs of faces); 24 exact cases (rays lying in a face, along an edge, through corners, zeros of both signs, flat and empty boxes, `maxDistance` reached exactly or one ulp short) whose **run-time result equals the compile-time result bit for bit**; `swingTwist` on rotations built from a known swing and a known twist, which must come back; `integrateRotation` against the rotation built with the C library, sixteen small steps against one, body-space velocity, non-finite and vanishing velocities; `orthonormalBasis` orthonormal and oriented on 200 000 normals, the seam `z == 0` and the poles included; a cross-platform digest; (Jalon 12) `stableOrthonormalBasis` orthonormal and continuous away from its seam, `normalizeOr` with a tolerance, angular velocities across the six frames, and a second cross-platform digest |
-| `cyskalyr_migration_tools_regression` | 10 | box helpers against the same quantities written from centres and half extents, and a grid of cells in which every point has exactly one owner; `overlaps(triangle, box)` against the distance between the two (closest-point functions of Jalon 7), 40 000 pairs with the grazing ones set aside, degenerate triangles; `intersect(segment, box | triangle)` and `raySlabs(segment)` against the ray queries; `rotationVector` / `fromRotationVector` round trips and their agreement with `integrateRotation`; dual quaternions against the rotation and translation they were built from, products, blends that preserve lengths; sectors that tile the world up to 7e13 cm; every code of the normalised formats, octahedral vectors within 6.4e-5 rad in 32 bits; `CounterRng` independent of the order of the draws, Halton stratification; `kOpenXrFrame`; a cross-platform digest |
+| `cyskalyr_migration_tools_regression` | 10 | box helpers against the same quantities written from centres and half extents, and a grid of cells in which every point has exactly one owner; `overlaps(triangle, box)` against the distance between the two (closest-point functions of Jalon 7), 40 000 pairs with the grazing ones set aside, degenerate triangles; `intersect(segment, box | triangle)` and `raySlabs(segment)` against the ray queries; `rotationVector` / `fromRotationVector` round trips and their agreement with `integrateRotation`; dual quaternions against the rotation and translation they were built from, products, blends that preserve lengths; sectors that tile the world up to 7e13 cm; every code of the normalised formats, octahedral vectors within 6.4e-5 rad in 32 bits; `CounterRng` independent of the order of the draws, Halton stratification; `kOpenXrFrame`; a cross-platform digest; (Jalon 13) `sectorOf` against its definition written with the C library, sizes that are not powers of two included |
 | `cyskalyr_random_and_extras_regression` | 5 | random distributions: ranges, then mean, variance and higher moments within five standard errors on 400 000 samples (uniform, normal, exponential), directions uniform over the circle, the sphere (ten equal-area bands, eight octants), the hemisphere, the cone (uniform in solid angle) and the cosine-weighted hemisphere, rotations uniform over the 3-sphere, points uniform in boxes, balls, triangles and segments, the 24 orders of a four-element shuffle equally often, weighted choice; digests of 2 000 rounds of every distribution for `Pcg32` and `Xoshiro256`; compile time equals run time. `Half`: all 65 536 values exact and round-tripping, float to half against an independent reference on every 1021st of the 2^32 floats and around every tie (all 2^32 with `CYSKALYR_TEST_EXHAUSTIVE=1`). Colours: sRGB curves against their definition in f64, monotonic, inverse of each other, **all 256 byte values round-trip**, HSV, premultiplication. Easing: the 30 functions exact at 0 and 1, relations between In / Out / InOut, monotonic families, continuity, f32 against f64. Splines: Bezier against De Casteljau, derivatives against finite differences, Hermite and Catmull-Rom end conditions |
 | `cyskalyr_example_*` (3) | 6 | the programs of `examples/` return 0 only if their own checks pass (kernel against one-element function on 10 000 boxes, conventions, a cross-platform digest) |
 | `cyskalyr_kernel_parity_regression` | 4 | every batch kernel on **every tier the machine can run**, forced in turn with `cysokl::setMaxCpuBackend`, against the one-element functions: 0 ulp, for every length from 0 to 67 plus 127 to 4099, five offsets, in place or not, on data with zeros of both signs, denormals, huge values, infinities and NaN; culling with points placed on the frustum planes; canaries after every output and exact-size inputs; digests of the expected results; dispatch follows CySokl; four threads running kernels while the tier is switched **Jalon 7:** the same kernels with `KernelArithmetic::Fused` against their fused formulas written with `std::fma` (0 ulp on the tiers that have a fused multiply-add, the exact results on the others), a digest, and a bound on the distance to the exact results **Jalon 8:** `intersectAabbs` and `overlapAabbs` against `intersect(RaySlabs, Aabb)` and `overlaps(Aabb, Aabb)`, 0 ulp, for every length, through the public functions (inline up to 64 boxes) **and** through the kernel of every tier; rays parallel to faces they start on, arbitrary and special values, empty boxes, boxes touching the query box; canaries after the entry distances and the masks **Jalon 9:** `cullSpheresAndCones` against `overlaps(frustum, sphere) && !facesAway(...)` in exact mode and against the same formula written with `std::fma` in fused mode, with clusters placed exactly on the edge of their cone; `boundsOfPoints` and `maxDistanceSquared` against a loop, with NaN, infinities and zeros of both signs in the data **Jalon 10:** `translatePoints` against the addition, in place or not; (Jalon 12) `boundsOfPointRanges` against a reference written without the library and against the two single-cloud functions |
@@ -1049,6 +1071,80 @@ halves).
   its real meshes and its own timing harness; Cyphys's friction with `stableOrthonormalBasis`);
   `CounterRng` against CyNebyr's shaders (same formula, shaders not run here); the refit timing
   on Linux (not measured again) and on Intel processors; macOS; Windows ARM64 beyond syntax.
+
+## Jalon 13 — 2026-11-30 (version 0.7.0)
+
+What the first libraries to migrate asked for or ran into: an integer rounding that does not go
+through the rounded float (Cyprism), a `sectorOf` that costs no more than the code it replaces
+(CyOrbe), a shared library that finds CySokl by itself on Linux (Cyprism), and install prefixes
+that stay usable while the validation runs (every library). **No result changes**: the digests of
+every earlier test are the same.
+
+`python scripts/validate.py --wsl --no-publish`, then
+`python scripts/build_android.py --run-tests --measure --no-publish`: **every step passes** (17
+configurations on Windows and Linux with 19 tests each, install and consumer reporting CySkalyr
+0.7.0, 18 of 18 programs on the Android ARM64 device).
+
+| What | Reference | Result |
+|---|---|---|
+| `truncToI64`, `floorToI64`, `ceilToI64`, `roundToI64` (f32) | `std::trunc`, `std::floor`, `std::ceil`, `std::round`, converted by hand (ends of the range beyond it, 0 for NaN) | a strided sweep of every f32 bit pattern (8 438 050 values; all of them with `CYSKALYR_TEST_EXHAUSTIVE`): no difference |
+| the same (f64) | the same | 2 000 000 random bit patterns, then 2 000 000 integers and halves with their neighbours at every scale up to 2^64: no difference; the ends of the i32 and i64 ranges, 2^52 and 2^53 one by one |
+| the same, at compile time | values written by hand | halves, 0.49999999999999994, 2^52 + 1, saturation, infinities, NaN (`static_assert`) |
+| `floorToInt`, `ceilToInt`, `roundToInt` | the C library, for every value whose result fits | no difference (same sweeps) |
+| `sectorOf` | `std::floor(world / size)` saturated by hand | 400 000 positions (random bit patterns, magnitudes from 1e-4 to 1e70, on the faces of sectors and one step on each side), seven sizes of which five are not powers of two: no difference |
+| the ARM64 path | the tests above, run on the device | no difference: the four conversion instructions give the values of the portable code |
+| run path of `libcyskalyr.so` | `ldd` on the installed library | finds `libcysokl.so.0.2` by itself (`$ORIGIN`, then the CySokl it was linked with) |
+| publication of a prefix | a tree with a changed, an unchanged and a stale file, one of them held open for two seconds | replaced, left alone (same timestamp), removed; the held file is waited for |
+
+### Speed
+
+ns per value, a plain loop over 4 096 values (the old way is `static_cast<i64>(round(x))`, and
+for `sectorOf` the code of 0.6.0). The x86-64 machine was shared with other builds: the range of
+three passes is given.
+
+| | x86-64, MSVC: before | after | ARM64, NDK Clang: before | after |
+|---|---|---|---|---|
+| `round` (f64) to an i64 | 2.7 to 3.9 | 1.2 to 2.2 | 1.86 | 0.53 |
+| `floor` (f64) to an i64 | 1.8 to 2.9 | 1.3 to 2.1 | 1.35 | 0.54 |
+| `round` (f32) to an i32 | 2.5 to 4.0 | 0.9 to 1.6 | 1.09 | 0.55 |
+| `sectorOf`, three axes | 14.5 to 23.0 | 5.3 to 6.5 | 12.8 | 2.0 |
+
+`packOctSnorm16`, which calls `roundToInt` twice: 11.3 to 17.9 ns with 0.6.0, 6.5 to 11.0 ns
+with 0.7.0 on the same machine, the two programs run one after the other three times.
+
+### Findings worth knowing
+
+- **A range test written as a branch cost more than it saved on ARM64.** The first version of the
+  i64 functions returned early for values out of range. On x86-64 it was twice as fast as the old
+  way; on the ARM64 device it was 35 to 60 % **slower** (2.6 ns against 1.9 for `round`): the
+  compiler vectorised the old expression and could not vectorise the new one. Found by the
+  measurement run on the device, before anything was published. The functions now select values
+  instead of jumping, and on ARM64 they use the instruction that does the whole work (`FCVTAS`,
+  `FCVTMS`, `FCVTPS`, `FCVTZS`: saturating, 0 for NaN, which is exactly their contract).
+- **A helper namespace `simd::detail` broke `Quat.h` and `Mat4.h` on ARM64 only**: those headers
+  write `detail::` after a `using namespace simd`. The code is compiled on ARM64 alone, so the
+  x86-64 matrix was green; the device build caught it. The namespace is `simd::hardware`.
+- **The shared library did not find CySokl on Linux.** `libcyskalyr.so` named `libcysokl.so.0.2`
+  as a dependency without a run path. The consumer test did not see it because it calls CySokl
+  itself; a program that only calls CySkalyr, linked by GCC with `--as-needed`, failed to start
+  (reported by Cyprism). The validation now runs `ldd` on the installed library.
+- **The install step emptied the official prefix before writing it.** A compiler of another
+  project held one header open, the removal stopped half-way, and `build/install` stayed without
+  its library for a few minutes (restored from the last commit). Packages are now installed and
+  checked in `build/staging/` and published file by file, last, when everything has passed.
+- Multiplying by the inverse of the sector size instead of dividing gives nothing measurable
+  (the compiler does it for a constant power of two) and would be exact for those sizes only:
+  not done.
+
+### What is verified, and what is not
+
+- Verified: everything above on MSVC, clang-cl, GCC, Clang (Linux) and NDK Clang, under ASan,
+  UBSan and TSan, static and shared, through the installed package, and on the Android device.
+- Not verified: the new functions inside the libraries that asked for them (Cyprism's weld keys
+  and its `extractCollisionSource` timing; CyOrbe's `syncEntitySectors`); the ARM64 conversion
+  path under GCC and on Linux ARM64 (same intrinsics, never built here); Windows ARM64, where the
+  portable code is used (syntax check only); the run path on macOS (`@loader_path`, never built);
+  a shared Android package (none is produced).
 
 ## Exhaustive f32 sweep — 2026-11-29
 

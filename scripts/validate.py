@@ -11,6 +11,15 @@ shared flavour, and a quick measurement run.
 Exit code 0 only if every step passed. Zero network access. CySokl is never modified: the
 variants that its installed prefixes do not provide are built in build/deps/ of this repository
 (see scripts/build.py).
+
+The official prefixes (build/install, build/install-shared, and their -linux twins) are what the
+other Cyngine libraries build against, possibly while this script runs. The packages are therefore
+installed and checked in build/staging/, and they replace the official prefixes only at the end,
+file by file, when every step has passed.
+
+    python scripts/validate.py --wsl --no-publish     # check everything, leave the prefixes alone
+    python scripts/validate.py --wsl --publish-only   # later: publish what that run checked
+                                                      # (refused if the sources changed since)
 """
 
 from __future__ import annotations
@@ -65,12 +74,15 @@ class Report:
         self.rows.append((name, ok, time.monotonic() - start, detail))
         return ok
 
+    def passed(self) -> bool:
+        return all(ok for _, ok, _, _ in self.rows)
+
     def print(self) -> bool:
         print("\n" + "=" * 78)
         for name, ok, seconds, detail in self.rows:
             print(f"  {'PASS' if ok else 'FAIL'}  {name:<52} {seconds:7.1f}s  {detail}")
         print("=" * 78)
-        all_ok = all(ok for _, ok, _, _ in self.rows)
+        all_ok = self.passed()
         print("VALIDATION " + ("PASSED" if all_ok else "FAILED"))
         return all_ok
 
@@ -175,9 +187,12 @@ def run_config(cfg: dict, env: dict[str, str]) -> None:
 
 
 def install_and_consume(env: dict[str, str], prefix: Path, shared: bool = False) -> None:
+    """Installs the package into `prefix` (a staging directory, emptied first) and builds the
+    consumer project against it."""
     kind = "shared" if shared else "static"
     host = platform.system().lower()
     build_dir = ROOT / "build" / "validate" / f"install-release-{kind}-{host}"
+    cy.clear_validated(prefix)
     if prefix.exists():
         shutil.rmtree(prefix)
     cysokl = cy.cysokl_prefix(env, config="Release", shared=shared)
@@ -193,6 +208,11 @@ def install_and_consume(env: dict[str, str], prefix: Path, shared: bool = False)
                 if p.is_file() and re.search(r"cyskalyr\w*\.(dll|so(\.[0-9]+)*|dylib)$", p.name)]
         assert libs, "shared library not installed"
         cy.log("shared library installed: " + ", ".join(str(p.relative_to(prefix)) for p in libs))
+        if platform.system() == "Linux":
+            # The library finds its own dependencies (CySokl), without the help of an executable.
+            for lib in libs:
+                listing = subprocess.run(["ldd", str(lib)], env=env, check=True, capture_output=True, text=True).stdout
+                assert "not found" not in listing, f"{lib.name} does not find its dependencies:\n{listing}"
     consumer_build = ROOT / "build" / "validate" / f"consumer-{kind}-{host}"
     if consumer_build.exists():
         shutil.rmtree(consumer_build)
@@ -237,12 +257,15 @@ def windows_arm64_syntax_check(env: dict[str, str]) -> None:
     cy.log(f"Windows ARM64 syntax check OK ({len(sources)} files)")
 
 
-def run_wsl(args: argparse.Namespace) -> None:
+def run_wsl(args: argparse.Namespace, publishing: str) -> None:
+    """`publishing`: "" (publish when everything passes), "--no-publish" or "--publish-only"."""
     wsl = shutil.which("wsl") or shutil.which("wsl.exe")
     if wsl is None:
         raise SystemExit("WSL not available")
     cmd = [wsl, "-d", args.wsl_distro, "--cd", str(ROOT), "--", "python3", "scripts/validate.py",
            "--install-prefix", "build/install-linux"]
+    if publishing:
+        cmd.append(publishing)
     if args.quick:
         cmd.append("--quick")
     if args.only:
@@ -256,9 +279,21 @@ def main() -> int:
     parser.add_argument("--only", default=None, help="run only the matrix configurations whose name contains this")
     parser.add_argument("--no-install", action="store_true", help="skip the install/consumer step")
     parser.add_argument("--install-prefix", default="build/install", help="install prefix (default build/install)")
+    parser.add_argument("--no-publish", action="store_true",
+                        help="check the packages in build/staging/ and leave the official prefixes alone")
+    parser.add_argument("--publish-only", action="store_true",
+                        help="publish the packages checked by an earlier run (same sources), and nothing else")
     parser.add_argument("--wsl", action="store_true", help="Windows: also run the Linux matrix in WSL")
     parser.add_argument("--wsl-distro", default=DEFAULT_WSL_DISTRO)
     args = parser.parse_args()
+
+    if args.publish_only:
+        prefix = (ROOT / args.install_prefix).resolve()
+        for official in (prefix, prefix.with_name(prefix.name + "-shared")):
+            cy.publish_validated(cy.staging_prefix(official), official)
+        if args.wsl and platform.system() == "Windows":
+            run_wsl(args, "--publish-only")
+        return 0
 
     env = cy.build_environment()
     report = Report()
@@ -271,16 +306,33 @@ def main() -> int:
         matrix = [c for c in matrix if args.only in c["name"]]
     for cfg in matrix:
         report.step(f"build+test {cfg['name']}", lambda c=cfg: run_config(c, env))
+    pending: list[tuple[Path, Path]] = []  # (staging, official)
     if not args.no_install:
         prefix = (ROOT / args.install_prefix).resolve()
         shared_prefix = prefix.with_name(prefix.name + "-shared")
-        report.step(f"install ({args.install_prefix}) + find_package consumer", lambda: install_and_consume(env, prefix))
-        report.step(f"install shared ({shared_prefix.name}) + find_package consumer",
-                    lambda: install_and_consume(env, shared_prefix, shared=True))
+        for official, shared in ((prefix, False), (shared_prefix, True)):
+            staging = cy.staging_prefix(official)
+            pending.append((staging, official))
+            report.step(f"install {'shared ' if shared else ''}({official.name}) + find_package consumer",
+                        lambda s=staging, sh=shared: install_and_consume(env, s, shared=sh))
     if platform.system() == "Windows" and cy.has_tool("clang-cl", env) and not args.quick and not args.only:
         report.step("Windows ARM64 syntax check (clang-cl, all sources)", lambda: windows_arm64_syntax_check(env))
     if args.wsl and platform.system() == "Windows":
-        report.step(f"WSL Linux matrix ({args.wsl_distro})", lambda: run_wsl(args))
+        # The Linux run publishes its own prefixes, unless something already failed here.
+        publish_linux = report.passed() and not args.no_publish
+        report.step(f"WSL Linux matrix ({args.wsl_distro})",
+                    lambda: run_wsl(args, "" if publish_linux else "--no-publish"))
+    complete = not args.quick and not args.only
+    if pending and report.passed() and complete:
+        for staging, _ in pending:
+            cy.mark_validated(staging)
+        if not args.no_publish:
+            report.step("publish the validated packages",
+                        lambda: [cy.publish_prefix(staging, official) for staging, official in pending])
+        else:
+            cy.log("packages checked in build/staging/; --publish-only makes them the official prefixes")
+    elif pending:
+        cy.log("partial or failed run: the official prefixes are left as they were")
     return 0 if report.print() else 1
 
 

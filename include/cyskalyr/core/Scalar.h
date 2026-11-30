@@ -22,6 +22,7 @@
 
 #include "cyskalyr/core/Config.h"
 #include "cyskalyr/core/detail/FloatBits.h"
+#include "cyskalyr/simd/ScalarRounding.h"
 
 #include "cysokl/diag/Assert.h"
 
@@ -172,28 +173,113 @@ template <Real T> [[nodiscard]] constexpr T fract(T x) noexcept {
     return x - floor(x);
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Rounding to an integer
+// ---------------------------------------------------------------------------------------------------
+// Each function below gives the value of its namesake above as an integer, in one conversion: it
+// does not build the rounded floating-point value first (a second conversion and a sign copy that
+// only matter when the result stays a float). Same values as the namesake followed by a cast.
+//
+// The i64 functions are defined for every input: values beyond the range of an i64 saturate at its
+// ends (infinities included) and NaN gives 0, on every compiler and CPU. (The plain conversion of
+// such a value is undefined in C++ and gives different results on x86 and on ARM.)
+//
+// They are written without a branch: the range test selects values instead of jumping, so that a
+// loop over an array still vectorises where the CPU converts vectors of floats to integers
+// (AVX-512). On ARM64 one instruction does the whole work, saturation and NaN included: it is
+// used at run time (simd/ScalarRounding.h), and the code below is the compile-time path.
 namespace detail {
 
-template <Real T> [[nodiscard]] constexpr i32 integralToInt(T integral) noexcept {
-    CY_ASSERT_MSG(integral >= T(-2147483648.0) && T(2147483648.0) > integral, "value out of the i32 range");
-    return static_cast<i32>(integral);
+/// 2^63: every T of magnitude below this value truncates to an i64.
+template <Real T> inline constexpr T kI64Range = T(9223372036854775808.0);
+
+/// What a value outside (-2^63, 2^63) becomes: an end of the range, 0 for NaN.
+template <Real T> [[nodiscard]] constexpr i64 saturatedI64(T x) noexcept {
+    return x >= kI64Range<T> ? (std::numeric_limits<i64>::max)()
+                             : (-kI64Range<T> >= x ? (std::numeric_limits<i64>::min)() : i64{0});
 }
 
 } // namespace detail
 
+/// trunc(x) as an i64 (toward zero). Saturates; 0 for NaN.
+template <Real T> [[nodiscard]] constexpr i64 truncToI64(T x) noexcept {
+#if CYSKALYR_HARDWARE_I64_ROUNDING
+    if (!std::is_constant_evaluated()) {
+        return simd::hardware::truncToI64(static_cast<f64>(x)); // one instruction; an f32 widens exactly
+    }
+#endif
+    const bool fits = detail::kI64Range<T> > abs(x);
+    const i64 t = static_cast<i64>(fits ? x : T(0));
+    return fits ? t : detail::saturatedI64(x);
+}
+
+/// floor(x) as an i64. Saturates; 0 for NaN.
+template <Real T> [[nodiscard]] constexpr i64 floorToI64(T x) noexcept {
+#if CYSKALYR_HARDWARE_I64_ROUNDING
+    if (!std::is_constant_evaluated()) {
+        return simd::hardware::floorToI64(static_cast<f64>(x)); // one instruction; an f32 widens exactly
+    }
+#endif
+    const bool fits = detail::kI64Range<T> > abs(x);
+    const T value = fits ? x : T(0);
+    const i64 t = static_cast<i64>(value);
+    // t is trunc(value), which T holds: the conversion back is exact.
+    const i64 floored = t - static_cast<i64>(static_cast<T>(t) > value);
+    return fits ? floored : detail::saturatedI64(x);
+}
+
+/// ceil(x) as an i64. Saturates; 0 for NaN.
+template <Real T> [[nodiscard]] constexpr i64 ceilToI64(T x) noexcept {
+#if CYSKALYR_HARDWARE_I64_ROUNDING
+    if (!std::is_constant_evaluated()) {
+        return simd::hardware::ceilToI64(static_cast<f64>(x)); // one instruction; an f32 widens exactly
+    }
+#endif
+    const bool fits = detail::kI64Range<T> > abs(x);
+    const T value = fits ? x : T(0);
+    const i64 t = static_cast<i64>(value);
+    const i64 raised = t + static_cast<i64>(value > static_cast<T>(t));
+    return fits ? raised : detail::saturatedI64(x);
+}
+
+/// round(x) as an i64 (halfway cases away from zero). Saturates; 0 for NaN.
+template <Real T> [[nodiscard]] constexpr i64 roundToI64(T x) noexcept {
+#if CYSKALYR_HARDWARE_I64_ROUNDING
+    if (!std::is_constant_evaluated()) {
+        return simd::hardware::roundToI64(static_cast<f64>(x)); // one instruction; an f32 widens exactly
+    }
+#endif
+    const bool fits = detail::kI64Range<T> > abs(x);
+    const T value = fits ? x : T(0);
+    const i64 t = static_cast<i64>(value);
+    const T fraction = value - static_cast<T>(t); // exact, in (-1, 1), with the sign of x
+    const i64 rounded = t + static_cast<i64>(fraction >= T(0.5)) - static_cast<i64>(T(-0.5) >= fraction);
+    return fits ? rounded : detail::saturatedI64(x);
+}
+
+// The i32 functions require the result to fit (asserted in debug builds), as before 0.7.0: they
+// convert once, with no range test at all.
+
 /// floor(x) as an i32. Requires the result to fit.
 template <Real T> [[nodiscard]] constexpr i32 floorToInt(T x) noexcept {
-    return detail::integralToInt(floor(x));
+    CY_ASSERT_MSG(x >= T(-2147483648.0) && T(2147483648.0) > x, "floorToInt: value out of the i32 range");
+    const i32 t = static_cast<i32>(x);
+    return t - static_cast<i32>(static_cast<T>(t) > x);
 }
 
 /// ceil(x) as an i32. Requires the result to fit.
 template <Real T> [[nodiscard]] constexpr i32 ceilToInt(T x) noexcept {
-    return detail::integralToInt(ceil(x));
+    CY_ASSERT_MSG(x > T(-2147483649.0) && T(2147483647.0) >= x, "ceilToInt: value out of the i32 range");
+    const i32 t = static_cast<i32>(x);
+    return t + static_cast<i32>(x > static_cast<T>(t));
 }
 
 /// round(x) as an i32 (halfway cases away from zero). Requires the result to fit.
 template <Real T> [[nodiscard]] constexpr i32 roundToInt(T x) noexcept {
-    return detail::integralToInt(round(x));
+    CY_ASSERT_MSG(x > T(-2147483648.5) && T(2147483647.5) > x, "roundToInt: value out of the i32 range");
+    const i32 t = static_cast<i32>(x);
+    const T fraction = x - static_cast<T>(t);
+    return t + static_cast<i32>(fraction >= T(0.5)) - static_cast<i32>(T(-0.5) >= fraction);
 }
 
 // ---------------------------------------------------------------------------------------------------

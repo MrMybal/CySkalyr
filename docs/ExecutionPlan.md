@@ -112,7 +112,8 @@ CySkalyr/
 │   │   └── Math.h                                   # sqrt, cbrt, sin, cos, tan, asin, acos, atan, atan2, exp, log, pow
 │   ├── simd/                                        # SEULS headers autorisés à inclure des intrinsics
 │   │   ├── Simd.h                                   # choix du backend inline : SSE2 | NEON | scalaire
-│   │   └── Float4.h                                 # Float4, Mask4 (+ Int4 si nécessaire)
+│   │   ├── Float4.h                                 # Float4, Mask4 (+ Int4 si nécessaire)
+│   │   └── ScalarRounding.h                         # f64 -> i64 par une instruction (ARM64), jalon 13
 │   ├── linear/
 │   │   ├── Vec2.h, Vec3.h, Vec4.h
 │   │   ├── Quat.h, Rotator.h
@@ -737,6 +738,50 @@ ajoutés ici avant le début des migrations (version 0.6.0).
   `PhysicsToolsRegression.cpp` (base stable, normalisation avec tolérance, vitesses angulaires,
   empreinte), `MigrationToolsRegression.cpp` (`CounterRng`).
 
+### Jalon 13 — Arrondis vers un entier en une conversion ✅
+Les premières migrations ont mesuré ce que coûtent `round` et `floor` quand l'appelant veut un
+entier (2026-11-30, version 0.7.0). Aucun résultat ne change.
+* [x] **Cyprism** — `roundToI64` pour les clés de soudure de son extraction de collision :
+  `static_cast<i64>(cyskalyr::round(x))` lui coûtait 15 à 20 % sur `extractCollisionSource`.
+  Ajoutés avec lui : `truncToI64`, `floorToI64`, `ceilToI64`, pour f32 et f64. `round` et ses
+  voisines rendent un flottant et conservent le signe d'un zéro : une seconde conversion et une
+  copie de signe, inutiles quand on convertit ensuite. Les nouvelles fonctions convertissent une
+  fois et corrigent d'une unité. Elles sont définies partout : saturation aux bornes d'un `i64`,
+  0 pour NaN (la conversion C++ d'une telle valeur est indéfinie et diffère entre x86 et ARM).
+* [x] **CyOrbe** — `sectorOf` sur ce chemin : 25 ns par entité chez elle contre 18 ns pour son
+  ancien code. Mêmes secteurs pour toute position et toute taille. Le noyau par lots `sectorsOf`
+  qu'elle suggérait n'est pas fait : la conversion f64 vers i64 par paquets n'existe que sur
+  AVX-512 et NEON, et l'essentiel du coût de sa boucle est dans son ECS.
+* [x] `floorToInt`, `ceilToInt`, `roundToInt` convertissent une seule fois eux aussi (mêmes
+  valeurs, le résultat doit toujours tenir dans un `i32`) : les fonctions d'empaquetage
+  normalisé de `extra/Packing.h`, qui appellent `roundToInt`, en profitent.
+* [x] **ARM64** — une première version, avec un test de plage écrit comme un branchement, était
+  deux fois plus rapide sur x86-64 mais 35 à 60 % plus lente sur le Quest 3 que l'ancienne
+  écriture, que le compilateur vectorisait. Les fonctions sont maintenant écrites sans
+  branchement, et sur ARM64 elles appellent l'instruction qui fait tout le travail (`FCVTAS`,
+  `FCVTMS`, `FCVTPS`, `FCVTZS` : saturation et 0 pour NaN, exactement leur contrat) depuis
+  `simd/ScalarRounding.h`. Le code portable reste le chemin de la compilation et de x86-64.
+* [x] **Cyprism** — RUNPATH de `libcyskalyr.so` sous Linux (`$ORIGIN`, puis le dossier du CySokl
+  lié) : un programme qui n'appelle que CySkalyr, lié par GCC avec `--as-needed`, ne démarrait
+  pas. La validation exécute désormais `ldd` sur la bibliothèque installée.
+* [x] **Toutes les bibliothèques** — les préfixes officiels ne sont plus vidés avant d'être
+  réécrits : installation et vérification dans `build/staging/`, puis remplacement fichier par
+  fichier à la fin d'une validation entièrement verte (consigne 11). La première validation de
+  ce jalon avait laissé `build/install` sans sa bibliothèque pendant quelques minutes.
+* [x] **Cyprism, Cyveyl** — la règle des faces avant (`cross(b - a, c - a)` sort de la surface :
+  sommets en sens horaire vus de face) n'était écrite que dans `geom/Triangle.h` ; elle est
+  maintenant dans `docs/Conventions.md` et `docs/ConsumerHandoff.md`.
+* **Essayé et écarté** : multiplier par l'inverse de la taille de secteur au lieu de diviser.
+  Aucun gain mesurable (le compilateur le fait déjà pour une taille constante puissance de deux),
+  et ce ne serait exact que pour ces tailles.
+* **Hors périmètre de CySkalyr** : les schémas CyKive des types de CySkalyr sont confiés à CyKive
+  (un en-tête optionnel, nommés par les noms stables `CySkalyr.Vec3`...). Aucune bibliothèque ne
+  spécialise `cykive::TypeSchema` pour un type `cyskalyr::` chez elle.
+* **Validation** : `Contracts.cpp` (valeurs à la compilation, saturation, NaN, comparaison avec
+  la bibliothèque C aux bornes des plages i32 et i64), `ScalarMathRegression.cpp` (balayage des
+  motifs f32, f64 autour des entiers et des moitiés à toutes les échelles),
+  `MigrationToolsRegression.cpp` (`sectorOf` contre sa définition écrite avec la bibliothèque C).
+
 ---
 
 ## 7. Consignes opérationnelles
@@ -762,10 +807,20 @@ ajoutés ici avant le début des migrations (version 0.6.0).
 10. **Un zéro se normalise par une comparaison (`v == 0 ? 0 : v`), jamais par `v + 0`** dans le
     code compilé par MSVC avec plusieurs écritures voisines : son vectoriseur supprime l'addition
     (trouvé au jalon 12).
+11. **Un préfixe officiel (`build/install*`) ne se vide jamais.** Les autres bibliothèques
+    compilent contre lui à tout moment. Les scripts installent dans `build/staging/`, y vérifient
+    le paquet, et ne remplacent le préfixe officiel qu'après une validation entièrement verte,
+    fichier par fichier (`publish_prefix`). `--no-publish` valide sans publier, `--publish-only`
+    publie ensuite ce qui a été validé. Tant qu'un jalon n'est pas commité, on valide avec
+    `--no-publish` : les préfixes restent ceux du dernier commit (trouvé au jalon 13 : un
+    `rmtree` interrompu par un fichier ouvert chez un autre agent a laissé `build/install` sans
+    sa bibliothèque pendant quelques minutes).
+12. **Quand l'appelant veut un entier, il n'arrondit pas en flottant d'abord** : `roundToI64`,
+    `floorToI64`, `ceilToI64`, `truncToI64`, et non `static_cast<i64>(round(x))` (jalon 13).
 
 ---
 
-## 8. État d'exécution (2026-11-30) — plan terminé, jalons 8 à 12 compris
+## 8. État d'exécution (2026-11-30) — plan terminé, jalons 8 à 13 compris
 
 | Étape | État |
 |---|---|
@@ -785,6 +840,7 @@ ajoutés ici avant le début des migrations (version 0.6.0).
 | Jalon 8 — hiérarchies de boîtes et articulations (Cyphys) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 9 — groupes de triangles (Cyprism) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 10 — manques relevés par les dix audits de migration | ✅ terminé le 2026-11-30 (blocs A et B, sauf les noyaux d'animation) : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 |
+| Jalon 13 — arrondis vers un entier, préfixes publiés en dernier | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; `roundToI64` 1,2 ns contre 2,7 (x86-64) et 0,5 contre 1,9 (ARM64) |
 | Jalon 12 — demandes des dix rapports de vérification | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; refit par plages : 17 ns par groupe de 64 points contre 29 ns avec deux appels |
 | Jalon 11 — fonctions élémentaires rapides au choix | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; écart mesuré avec les fonctions exactes : 2 (f32) et 2 (f64) valeurs représentables sous MSVC, 2 et 3 sous glibc, 2 (f32) et 2 (f64) sur l'appareil |
 
@@ -833,6 +889,14 @@ tolérance ; les vitesses angulaires entre repères, exactes et cohérentes avec
 `CounterRng` égal à `pcgHash(seed, key, subkey, n)` ; les mêmes empreintes sur les six chaînes de
 compilation et sur ARM64.
 
+**Vérifié à la fin du jalon 13 (version 0.7.0)** : tout ce qui précède, rejoué sur le nouvel
+arbre (toutes les empreintes inchangées), et : les quatre arrondis vers `i64` et les trois vers
+`i32` identiques à la bibliothèque C sur un balayage des motifs f32 et sur les entiers et moitiés
+f64 à toutes les échelles, saturation et NaN compris, à la compilation comme à l'exécution, sur
+x86-64 et par les instructions dédiées sur ARM64 ; `sectorOf` identique à sa définition pour
+toute position et toute taille ; `libcyskalyr.so` qui trouve CySokl seule ; la publication d'un
+préfixe fichier par fichier, fichier verrouillé compris.
+
 **Non vérifié** : macOS (aucune machine, jamais construit) ; libc++ sous Linux (Clang y a été
 exécuté avec la bibliothèque standard de GCC ; libc++ n'a tourné que sur Android) ; Clang sous
 Linux avec TSan ou en bibliothèque partagée ; Windows ARM64 autrement que par contrôle syntaxique ;
@@ -851,8 +915,8 @@ tableaux (les deux requêtes sur boîtes le contournent jusqu'à 64 boîtes) ; `
 et les logarithmes f64 40 à 55 ns, plus que la bibliothèque C sous Linux et sur ARM64 ; les noyaux
 d'animation demandés par CyKine ne sont pas faits (jalon 10, bloc B).
 
-**Version** : 0.6.0 depuis le 2026-11-30 (jalon 12) : des ajouts, et un seul résultat modifié,
-celui de `CounterRng`. 0.5.0 : jalon 11. 0.4.0 : jalon 10. 0.3.0 : jalons 8 et 9. Ces
+**Version** : 0.7.0 depuis le 2026-11-30 (jalon 13) : des ajouts, aucun résultat modifié.
+0.6.0 : jalon 12, des ajouts, et un seul résultat modifié, celui de `CounterRng`. 0.5.0 : jalon 11. 0.4.0 : jalon 10. 0.3.0 : jalons 8 et 9. Ces
 trois versions n'ajoutent que des fonctions, aucun résultat existant ne change. 0.2.0 : le jalon 7 avait ajouté
 un argument aux fonctions de noyaux exportées, d'où la rupture de compatibilité binaire avec 0.1.0
 (commit `cbc5906`).
@@ -860,7 +924,9 @@ un argument aux fonctions de noyaux exportées, d'où la rupture de compatibilit
 **Commits** : les jalons 0 à 6 sont dans le commit `cbc5906` (branche `main`), le jalon 7 dans le
 commit `ef660dc`, le passage en 0.2.0 et Clang sous Linux dans le commit `0b1c23a`, les jalons 8
 à 10 (version 0.4.0) dans le commit `05bf008`, le jalon 11 (version 0.5.0) dans le commit
-`dde36bf`, le jalon 12 (version 0.6.0) dans le commit qui le suit. Le tout a été fusionné dans `main` le 2026-11-30 : `main` est en 0.5.0. Les commits se font
+`dde36bf`, le jalon 12 (version 0.6.0) dans le commit `578184b`. Le tout a été fusionné dans
+`main` le 2026-11-30 : `main` est en 0.6.0. Le jalon 13 (version 0.7.0) est dans le commit qui
+suit `578184b`. Les commits se font
 sur demande explicite. Les agents des autres bibliothèques lisent les préfixes installés
 (`build/install*`) : une version qui n'est pas commitée est pour eux une version qui bouge.
 CySokl n'a pas été modifié (`git status` propre).

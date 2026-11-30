@@ -168,7 +168,16 @@ def main() -> int:
     parser.add_argument("--measure", action="store_true", help="also run cyskalyr_measurements on the device")
     parser.add_argument("--keep", action="store_true", help=f"keep {REMOTE_DIR} on the device afterwards")
     parser.add_argument("--shared", action="store_true", help="build CySkalyr and CySokl as shared libraries")
+    parser.add_argument("--no-publish", action="store_true",
+                        help="check the package in build/staging/ and leave the official prefix alone")
+    parser.add_argument("--publish-only", action="store_true",
+                        help="publish the package checked by an earlier --run-tests run (same sources)")
     args = parser.parse_args()
+    if args.publish_only:
+        name = f"{args.abi}-shared" if args.shared else args.abi
+        official = (ROOT / (args.install_prefix or f"build/install-android-{name}")).resolve()
+        cy.publish_validated(cy.staging_prefix(official), official)
+        return 0
 
     ndk = find_ndk(args.ndk)
     if ndk is None:
@@ -193,11 +202,26 @@ def main() -> int:
     # Host-side checks of the cross-compiled objects: exported symbols and machine code of the kernels.
     cy.run([cy.tool("ctest", env), "--test-dir", str(build_dir), "-C", args.config, "--output-on-failure",
             "-R", "cyskalyr_kernel_symbols|cyskalyr_header_hygiene"], env)
-    cy.install(build_dir, args.config, prefix, env)
-    cy.log(f"installed Android {args.abi} package to {prefix}")
+    # Installed aside first: the official prefix is replaced file by file, and only once the
+    # device has passed the tests when they were asked for (other projects build against it).
+    staging = cy.staging_prefix(prefix)
+    cy.clear_validated(staging)
+    if staging.exists():
+        shutil.rmtree(staging)
+    cy.install(build_dir, args.config, staging, env)
     if args.run_tests:
-        return run_on_device(build_dir, cysokl, env, args.serial, args.measure, args.keep)
-    cy.log("on-device tests NOT run (pass --run-tests with a device connected)")
+        result = run_on_device(build_dir, cysokl, env, args.serial, args.measure, args.keep)
+        if result != 0:
+            cy.log(f"on-device tests failed: {prefix} is left as it was")
+            return result
+        cy.mark_validated(staging)
+    else:
+        cy.log("on-device tests NOT run (pass --run-tests with a device connected)")
+    if args.no_publish:
+        cy.log(f"package checked in {staging}; --publish-only makes it the official prefix")
+        return 0
+    cy.publish_prefix(staging, prefix)
+    cy.log(f"installed Android {args.abi} package to {prefix}")
     return 0
 
 

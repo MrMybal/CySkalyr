@@ -504,6 +504,53 @@ CYSKALYR_TEST(SectorsTileTheWorld) {
     }
 }
 
+namespace {
+
+/// floor(world / size) on one axis, written with the C library only: the definition of sectorOf.
+i64 referenceSectorAxis(f64 world, f64 size) {
+    const f64 floored = std::floor(world / size);
+    if (std::isnan(floored)) {
+        return 0;
+    }
+    if (floored >= 0x1.0p63) {
+        return std::numeric_limits<i64>::max();
+    }
+    if (floored <= -0x1.0p63) {
+        return std::numeric_limits<i64>::min();
+    }
+    return static_cast<i64>(floored);
+}
+
+} // namespace
+
+CYSKALYR_TEST(SectorOfIsTheFloorOfTheDivision) {
+    // sectorOf converts in one step since 0.7.0; its results are those of the definition, for
+    // positions of every magnitude (not finite ones included) and for sizes that are not powers
+    // of two.
+    cysokl::Pcg32 rng(0x5EC70ull);
+    const f64 sizes[] = {kDefaultSectorSize, 100.0, 0.3, 1.0e-3, 3.7e5, 12800.0, 0x1.0p40};
+    int wrong = 0;
+    const int count = 400000 / kWorkDivisor;
+    for (int i = 0; i < count; ++i) {
+        const f64 size = sizes[i % 7];
+        const f64 wx = randomBitsF64(rng);
+        const f64 scale = randomLogUniform(rng, -4, 70);
+        const f64 wy = randomRange(rng, -1.0, 1.0) * scale;
+        // On a face of a sector, and one step on each side of it.
+        const f64 face = std::floor(randomRange(rng, -1.0e6, 1.0e6)) * size;
+        const int side = rng.rangeInt(-1, 1);
+        const f64 wz = side == 0 ? face : (side > 0 ? nextUp(face) : nextDown(face));
+        const DVec3 world{opaque(wx), opaque(wy), opaque(wz)};
+        const SectorCoord sector = sectorOf(world, size);
+        const SectorCoord expected{referenceSectorAxis(world.x, size), referenceSectorAxis(world.y, size),
+                                   referenceSectorAxis(world.z, size)};
+        if (!(sector == expected) && ++wrong <= 5) {
+            std::fprintf(stderr, "  sectorOf mismatch at (%a, %a, %a), size %a\n", world.x, world.y, world.z, size);
+        }
+    }
+    CHECK_EQ(wrong, 0);
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Packing
 // ---------------------------------------------------------------------------------------------------

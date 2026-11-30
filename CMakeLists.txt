@@ -195,6 +195,18 @@ if(CYSKALYR_BUILD_SHARED)
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
     )
+    # The installed library must find the shared CySokl it was linked with by itself: the run path
+    # of an executable does not apply to the dependencies of the libraries it loads, and a
+    # consumer linked with --as-needed (the default of GCC on Ubuntu) that calls no CySokl function
+    # of its own does not load CySokl directly. First the library's own directory (both packages
+    # installed together), then the directory of the CySokl it was built against.
+    if(APPLE)
+        set_target_properties(cyskalyr PROPERTIES INSTALL_RPATH "@loader_path"
+                                                  INSTALL_RPATH_USE_LINK_PATH ON)
+    elseif(UNIX)
+        set_target_properties(cyskalyr PROPERTIES INSTALL_RPATH "$ORIGIN"
+                                                  INSTALL_RPATH_USE_LINK_PATH ON)
+    endif()
 else()
     add_library(cyskalyr STATIC ${CYSKALYR_SOURCES})
 endif()

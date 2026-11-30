@@ -1,6 +1,6 @@
 # Consumer handoff — Cyngine Core
 
-Contract offered by **CySkalyr 0.6.0** to the layer built on top of it. Everything listed here is
+Contract offered by **CySkalyr 0.7.0** to the layer built on top of it. Everything listed here is
 implemented, tested (see [Validation.md](Validation.md)) and installed by
 `cmake --install <build> --prefix <prefix>`.
 
@@ -9,7 +9,7 @@ implemented, tested (see [Validation.md](Validation.md)) and installed by
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySkalyr 0.6 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
+find_package(CySkalyr 0.7 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
 target_link_libraries(CyngineCore PUBLIC CySkalyr::CySkalyr)
 ```
 
@@ -20,6 +20,13 @@ cmake -S CyngineCore -B CyngineCore/build \
       -DCMAKE_PREFIX_PATH="<abs>/CySkalyr/build/install;<abs>/CySokl/build/install"
 ```
 
+**Building against these prefixes while CySkalyr changes.** The prefixes hold the Release
+configuration only, and they change only when a validated version is published (file by file,
+never emptied: a build that reads them at that moment sees a complete package). For the
+configurations they do not provide (MSVC Debug, sanitizers), build CySkalyr and CySokl into your
+own `build/deps/` from their **last commit** (`git archive HEAD`, or a `git worktree`), never
+from their working tree, which may be half-way through a change.
+
 `python scripts/validate.py` leaves the same prefixes behind: `build/install`,
 `build/install-shared` (Windows), `build/install-linux`, `build/install-linux-shared` (Linux),
 and `scripts/build_android.py` writes `build/install-android-arm64-v8a[-shared]`.
@@ -29,7 +36,7 @@ Installed tree:
 ```text
 <prefix>/include/cyskalyr/...                      public headers
 <prefix>/lib/cyskalyr.lib | libcyskalyr.a          (cyskalyrd.lib / libcyskalyrd.a in Debug)
-<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.6  shared build only
+<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.7  shared build only
 <prefix>/lib/cmake/CySkalyr/CySkalyrConfig.cmake   + CySkalyrConfigVersion.cmake, CySkalyrTargets*.cmake
 <prefix>/share/doc/CySkalyr/LICENSE, README.md
 ```
@@ -64,6 +71,7 @@ Full text with the reasons: [Conventions.md](Conventions.md). The short version:
 | Topic | Convention |
 |---|---|
 | Axes | +X forward, +Y right, +Z up; **left-handed**; 1 unit = 1 cm |
+| Triangles | normal = `cross(b - a, c - a)`, out of the surface: the front shows its vertices **clockwise** |
 | Vectors, matrices | column vectors, column-major storage, `M * v`; `A * B` applies `B` first |
 | Transforms | `world = parent * local`; `Transform` = scale, then rotation, then translation |
 | Quaternions | `(x, y, z, w)`, Hamilton product, `a * b` applies `b` first |
@@ -380,6 +388,29 @@ const DRayInterval span = intersect(raySlabs(DRay(origin, direction)), worldBox)
 - `CounterRng` now has `{seed, key, subkey, counter}`; draw `n` is `pcgHash(seed, key, subkey, n)`.
   **Its numbers are not those of 0.5.0.**
 
+### What the first migrations added (0.7)
+
+```cpp
+const i64 weldKey = roundToI64(position.x * inverseWeldDistance);   // not static_cast<i64>(round(..))
+const i64 cell = floorToI64(world.x / cellSize);                     // not static_cast<i64>(floor(..))
+```
+
+- `truncToI64`, `floorToI64`, `ceilToI64`, `roundToI64` give the value of `trunc`, `floor`, `ceil`
+  and `round` as an `i64` in one conversion. `round` and its siblings return a float and keep the
+  sign of a zero result, which costs a second conversion and a sign copy; when the next step is a
+  cast, that work is wasted (about half of the time of the call).
+- They are defined for **every** input: beyond the range of an `i64` they saturate at its ends,
+  and NaN gives 0. A plain `static_cast<i64>` of such a value is undefined in C++ and does not
+  give the same number on x86 and on ARM: do not write it on a value that is not known to fit.
+- `(i64)(x + 0.5)` is not a rounding: it is wrong for 0.49999999999999994, for negative values,
+  and above 2^52. Replace it by `roundToI64`.
+- `floorToInt`, `ceilToInt`, `roundToInt` (i32, the result must fit) and `sectorOf` convert once
+  as well since 0.7.0, with the same values as before.
+- Measured: `roundToI64` 1.2 ns against 2.7 on x86-64 and 0.5 against 1.9 on ARM64; `sectorOf`
+  5.3 ns against 14.5 and 2.0 against 12.8.
+- The shared library on Linux now carries a run path to the CySokl it was linked with: a program
+  that calls CySkalyr only starts without `LD_LIBRARY_PATH`. Remove any workaround.
+
 ### Pitfalls when a library replaces its own maths
 
 Found by the ten libraries that compared their code with CySkalyr before migrating. None is a
@@ -397,6 +428,11 @@ defect; each is a place where a home-made helper was more lenient, or simply dif
 | `cullSpheresAndCones`, `boundsOfPoints` | read separate arrays (`ConstSphereSoa`, `ConstVec3Soa`) | store the hot data as structure of arrays; an array of structures must be copied first |
 | `sectorOf(position)` | default sector size 65 536 cm (655.36 m), lower faces included | pass the same size everywhere; a power of two keeps every conversion exact |
 | `Quat`, `Vec4` (f32) | aligned on 16 bytes | see below |
+| `Mat4::at(row, column)` | the row comes first, as in a formula; storage is by columns (`m[column][row]`) | a helper that took `(column, row)` compiles unchanged and reads the transpose: check every call |
+| a structure of yours with CySkalyr members | the members have default values, yours may not | give them `{}` (`Vec3 position{};`): without it, designated initialisers that skip a member warn under GCC (`-Wmissing-field-initializers`), in your clients' code too |
+| `static_cast<i64>(round(x))`, `(i64)(x + 0.5)` | the first costs twice what it should; the second is not a rounding (wrong for 0.49999999999999994, for negative values and above 2^52) | `roundToI64`, `floorToI64`, `ceilToI64`, `truncToI64` |
+| triangles | the front shows its vertices clockwise: the normal is `cross(b - a, c - a)` | reverse the vertex order of meshes that come from a right-handed frame |
+| test inputs built with `std::sin` / `std::cos` | the C library differs from one platform to the next: so do the inputs, and every digest after them | build them with `cyskalyr::sin` / `cos` |
 
 **Alignment and MSVC warning C4324.** `Quat` and `Vec4` are aligned on 16 bytes so that the
 128-bit layer can load them directly. A structure of yours that holds one after smaller members is
@@ -451,7 +487,7 @@ anything that must replay.
   `MAJOR.MINOR`.
 - `linkedVersion() == kCySkalyrVersion` checks headers against the linked library;
   `builtAgainstCySoklVersion()` tells which CySokl the library was built with.
-- Frozen within 0.6: the conventions of section 2, the layouts and sizes of the public types,
+- Frozen within 0.7: the conventions of section 2, the layouts and sizes of the public types,
   the `MathError` values, the stable type names, and **the bits of every result** (a change of
   result is a breaking change and bumps the minor version).
 

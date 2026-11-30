@@ -164,6 +164,74 @@ static_assert(detail::toBits(sqrt(-0.0)) == 0x8000000000000000ull && detail::toB
 static_assert(isNaN(sqrt(-1.0)) && isNaN(sqrt(kNaNF)) && sqrt(kInfD) == kInfD && sqrt(kInfF) == kInfF);
 static_assert(sqrt(9.0f) == 3.0f && sqrt(1.0e-45f) == 0x1.6a09e6p-75f && rsqrt(4.0f) == 0.5f && rsqrt(0.25) == 2.0);
 
+// ---------------------------------------------------------------------------------------------------
+// Rounding to an integer in one conversion
+// ---------------------------------------------------------------------------------------------------
+namespace {
+
+/// An integral value as an i64: ends of the range beyond them, 0 for NaN.
+template <Real T> i64 integralAsI64(T integral) {
+    if (std::isnan(integral)) {
+        return 0;
+    }
+    if (integral >= T(9223372036854775808.0)) {
+        return std::numeric_limits<i64>::max();
+    }
+    if (integral <= T(-9223372036854775808.0)) {
+        return std::numeric_limits<i64>::min();
+    }
+    return static_cast<i64>(integral);
+}
+
+template <Real T> bool integerRoundingAgrees(T raw) {
+    const T x = opaque(raw);
+    bool ok = truncToI64(x) == integralAsI64(std::trunc(x)) && floorToI64(x) == integralAsI64(std::floor(x)) &&
+              ceilToI64(x) == integralAsI64(std::ceil(x)) && roundToI64(x) == integralAsI64(std::round(x));
+    // The same values as the float functions of the library followed by a conversion.
+    ok = ok && floorToI64(x) == integralAsI64(floor(x)) && roundToI64(x) == integralAsI64(round(x));
+    if (T(2147483000.0) > std::fabs(x)) { // the i32 forms require the result to fit
+        ok = ok && floorToInt(x) == static_cast<i32>(std::floor(x)) && ceilToInt(x) == static_cast<i32>(std::ceil(x)) &&
+             roundToInt(x) == static_cast<i32>(std::round(x));
+    }
+    return ok;
+}
+
+} // namespace
+
+CYSKALYR_TEST(IntegerRoundingIsTheRoundedFloat) {
+    // f32: a strided sweep of every bit pattern (all of them in exhaustive mode).
+    u64 swept = 0;
+    u64 wrong = 0;
+    forEachF32([&](f32 x) {
+        ++swept;
+        wrong += integerRoundingAgrees(x) ? 0u : 1u;
+    });
+    CHECK_EQ(wrong, u64{0});
+
+    // f64: every bit pattern cannot be visited. Random patterns, then the places where the
+    // functions differ from one another: integers, halves and their neighbours, at every scale
+    // up to the end of the i64 range.
+    cysokl::Pcg32 rng(0x13A13ull);
+    u64 wrongWide = 0;
+    const int count = 2000000 / kWorkDivisor;
+    for (int i = 0; i < count; ++i) {
+        const f64 bits = randomBitsF64(rng);
+        wrongWide += integerRoundingAgrees(bits) ? 0u : 1u;
+        const f64 scale = randomLogUniform(rng, -2, 64);
+        const f64 sign = rng.rangeInt(0, 1) == 0 ? 1.0 : -1.0;
+        const f64 half = std::floor(scale) + 0.5 * static_cast<f64>(rng.rangeInt(0, 2));
+        const int steps = rng.rangeInt(-3, 3);
+        f64 value = sign * half;
+        for (int step = 0; step < (steps > 0 ? steps : -steps); ++step) {
+            value = steps > 0 ? nextUp(value) : nextDown(value);
+        }
+        wrongWide += integerRoundingAgrees(value) ? 0u : 1u;
+    }
+    CHECK_EQ(wrongWide, u64{0});
+    std::printf("       integer rounding: %llu f32 patterns and %d f64 values, no difference\n",
+                static_cast<unsigned long long>(swept), 2 * count);
+}
+
 CYSKALYR_TEST(SqrtIsCorrectlyRoundedOnBothPaths) {
     // The run-time path (hardware sqrt), the compile-time algorithm executed at run time, and
     // the C library must agree bit for bit.

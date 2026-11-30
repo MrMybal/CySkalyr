@@ -118,8 +118,9 @@ int main(int argc, char** argv) {
     }
     // Migration tools: a sector, a packed normal, a base-2 exponential.
     const SectorCoord sector = sectorOf(DVec3{-1.0, 65536.0, 0.0});
+    volatile f64 weldKey = -1234.5;
     if (!(sector == SectorCoord{-1, 1, 0}) || !(unpackOctSnorm16(packOctSnorm16(Vec3::up())) == Vec3::up()) ||
-        cyskalyr::exp2(10.0f) != 1024.0f) {
+        cyskalyr::exp2(10.0f) != 1024.0f || roundToI64(weldKey) != -1235 || floorToI64(weldKey) != -1235) {
         std::fprintf(stderr, "migration tools mismatch\n");
         return 1;
     }

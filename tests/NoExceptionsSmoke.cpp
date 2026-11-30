@@ -66,6 +66,9 @@ int run() {
     expect(pow(opaque(2.0), opaque(10.0)) == 1024.0, "pow");
     expect(nearlyEqual(log(exp(opaque(1.5))), 1.5, 1.0e-12, 1.0e-12), "exp / log");
     expect(floor(opaque(-0.5f)) == -1.0f && roundToInt(opaque(2.5)) == 3, "rounding");
+    expect(roundToI64(opaque(-2.5)) == -3 && floorToI64(opaque(-0.5f)) == -1 && ceilToI64(opaque(1.0e30)) > 0 &&
+               truncToI64(opaque(-7.9)) == -7,
+           "rounding to an i64");
     expect(wrapDegrees(opaque(540.0f)) == 180.0f && clamp(opaque(7), 0, 5) == 5, "wrap / clamp");
     expect(ulpDistance(opaque(1.0f), nextUp(1.0f)) == 1, "ulp arithmetic");
 

@@ -19,6 +19,23 @@ static_assert(cross(Vec3::forward(), Vec3::right()) == Vec3::up());
 The cross product is the usual formula; only its geometric reading is left-handed. This is the
 frame of Unreal Engine.
 
+## Front of a triangle
+
+The normal of the triangle `(a, b, c)` is `normalize(cross(b - a, c - a))`, and it points out of
+the surface. In this left-handed frame the front is the side from which the vertices are seen in
+**clockwise** order (the default of Direct3D; the opposite of glTF and OpenGL, whose frames are
+right-handed).
+
+```cpp
+// A floor seen from above: forward, then right. Its normal is up.
+static_assert(Triangle{Vec3::zero(), Vec3::forward(), Vec3::right()}.scaledNormal() == Vec3::up());
+```
+
+Every library that stores, cooks, draws or collides triangles follows this one rule: a mesh
+converted from another frame by `conventions/CoordinateSystems.h` must have its vertex order
+reversed when the handedness changes, a renderer declares clockwise triangles as front-facing,
+and `geom/Plane.h`, `geom/Triangle.h` and the ray tests return normals on that side.
+
 ## Angles
 
 - **Every angle taken or returned as `f32` / `f64` is in radians.** `radians()`, `degrees()` and

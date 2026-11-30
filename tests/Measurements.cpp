@@ -868,6 +868,72 @@ void measurePhysicsTools() {
     each("halton (base 3)", [&](usize i) { sink(halton(static_cast<u32>(i) * 977u, 3u)); });
 }
 
+/// floor(value) as an i64 the way 0.6.0 computed it in sectorOf: through the rounded f64.
+i64 floorThroughFloat(f64 value) noexcept {
+    if (isNaN(value)) {
+        return 0;
+    }
+    const f64 floored = floor(value);
+    if (floored >= 0x1.0p63) {
+        return std::numeric_limits<i64>::max();
+    }
+    if (-0x1.0p63 > floored) {
+        return std::numeric_limits<i64>::min();
+    }
+    return static_cast<i64>(floored);
+}
+
+void measureIntegerRounding() {
+    header("Rounding to an integer: through the rounded float -> in one conversion (ns per value)");
+    constexpr usize kCount = 4096;
+    cysokl::Pcg32 rng(53);
+    std::vector<f64> values(kCount);
+    std::vector<f32> narrow(kCount);
+    std::vector<DVec3> positions(kCount);
+    std::vector<i64> keys(kCount);
+    std::vector<i32> smallKeys(kCount);
+    std::vector<SectorCoord> sectors(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        const f64 px = static_cast<f64>(rng.rangeFloat(-4.0e6f, 4.0e6f));
+        const f64 py = static_cast<f64>(rng.rangeFloat(-4.0e6f, 4.0e6f));
+        const f64 pz = static_cast<f64>(rng.rangeFloat(-2.0e5f, 2.0e5f));
+        positions[i] = DVec3{px, py, pz};
+        values[i] = px * 100.0; // a weld key: a position times the inverse of the weld distance
+        narrow[i] = rng.rangeFloat(-1.0f, 1.0f) * 32767.0f;
+    }
+    const double n = static_cast<double>(kCount);
+    const auto row = [&](const char* name, const auto& before, const auto& after) {
+        const double beforeNs = nsPerOp(before, n);
+        const double afterNs = nsPerOp(after, n);
+        std::printf("  %-34s %6.2f ns -> %6.2f ns (x%.2f)\n", name, beforeNs, afterNs, beforeNs / afterNs);
+    };
+    const auto fill = [&](auto& out, const auto& one) {
+        return [&out, one] {
+            for (usize i = 0; i < kCount; ++i) {
+                out[i] = one(i);
+            }
+            sink(out[kCount - 1]);
+        };
+    };
+    row("round(f64) as an i64",
+        fill(keys, [&](usize i) { return static_cast<i64>(round(values[i])); }),
+        fill(keys, [&](usize i) { return roundToI64(values[i]); }));
+    row("floor(f64) as an i64",
+        fill(keys, [&](usize i) { return static_cast<i64>(floor(values[i])); }),
+        fill(keys, [&](usize i) { return floorToI64(values[i]); }));
+    row("round(f32) as an i32",
+        fill(smallKeys, [&](usize i) { return static_cast<i32>(round(narrow[i])); }),
+        fill(smallKeys, [&](usize i) { return roundToInt(narrow[i]); }));
+    row("sectorOf (three axes)",
+        fill(sectors,
+             [&](usize i) {
+                 const DVec3& p = positions[i];
+                 return SectorCoord{floorThroughFloat(p.x / kDefaultSectorSize), floorThroughFloat(p.y / kDefaultSectorSize),
+                                    floorThroughFloat(p.z / kDefaultSectorSize)};
+             }),
+        fill(sectors, [&](usize i) { return sectorOf(positions[i]); }));
+}
+
 void measureClusterTools() {
     constexpr usize kCount = 4096;
     cysokl::Pcg32 rng(47);
@@ -1009,6 +1075,7 @@ int run(int argc, char** argv) {
     measureEngineTools();
     measurePhysicsTools();
     measureClusterTools();
+    measureIntegerRounding();
     std::printf("\n");
     return 0;
 }

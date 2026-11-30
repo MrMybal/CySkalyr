@@ -4,6 +4,10 @@
 // includes this file. The operations and their order are the contract documented in
 // batch/Kernels.h: every instruction set returns the same bits as the scalar build.
 //
+// Every "a * b + c" below goes through mulAddF / addMulF / mulAddQ (Wide.h). In the exact units
+// they are a multiplication and an addition; in the fused units (KernelArithmetic::Fused) each of them
+// is one fused instruction, which is the whole difference between the two families.
+//
 // Array tails (count not a multiple of the vector width) go through a zero-padded stack copy and
 // the same vector code: nothing is read or written past the arrays.
 //
@@ -42,22 +46,22 @@ CYSKALYR_KERNEL_INLINE WideRowsA loadRowsA(const float* mat3x4) noexcept {
     return rows;
 }
 
-/// (m0*x + m1*y) + (m2*z + m3)
+/// (m0*x + m1*y) + (m2*z + m3)                 fused: fma(m0, x, m1*y) + fma(m2, z, m3)
 CYSKALYR_KERNEL_INLINE WideF pointRow(const WideF* row, WideF x, WideF y, WideF z) noexcept {
-    return addF(addF(mulF(row[0], x), mulF(row[1], y)), addF(mulF(row[2], z), row[3]));
+    return addF(mulAddF(row[0], x, mulF(row[1], y)), mulAddF(row[2], z, row[3]));
 }
-/// (m0*x + m1*y) + m2*z
+/// (m0*x + m1*y) + m2*z                        fused: fma(m2, z, fma(m0, x, m1*y))
 CYSKALYR_KERNEL_INLINE WideF vectorRow(const WideF* row, WideF x, WideF y, WideF z) noexcept {
-    return addF(addF(mulF(row[0], x), mulF(row[1], y)), mulF(row[2], z));
+    return addMulF(mulAddF(row[0], x, mulF(row[1], y)), row[2], z);
 }
 #if CYSKALYR_KERNEL_WIDE_A_IS_DISTINCT
 // The same two formulas on the vectors of interleaved arrays, where they are another type.
 // (Overloads rather than templates: GCC warns when a vector type is a template argument.)
 CYSKALYR_KERNEL_INLINE WideA pointRow(const WideA* row, WideA x, WideA y, WideA z) noexcept {
-    return addF(addF(mulF(row[0], x), mulF(row[1], y)), addF(mulF(row[2], z), row[3]));
+    return addF(mulAddF(row[0], x, mulF(row[1], y)), mulAddF(row[2], z, row[3]));
 }
 CYSKALYR_KERNEL_INLINE WideA vectorRow(const WideA* row, WideA x, WideA y, WideA z) noexcept {
-    return addF(addF(mulF(row[0], x), mulF(row[1], y)), mulF(row[2], z));
+    return addMulF(mulAddF(row[0], x, mulF(row[1], y)), row[2], z);
 }
 #endif
 
@@ -179,9 +183,9 @@ struct WideColumns {
     WideA m[16];
 };
 
-/// Component r of (c0*x + c1*y) + (c2*z + c3).
+/// Component r of (c0*x + c1*y) + (c2*z + c3).   fused: fma(c0, x, c1*y) + fma(c2, z, c3)
 CYSKALYR_KERNEL_INLINE WideA clipComponent(const WideColumns& c, std::size_t r, WideA x, WideA y, WideA z) noexcept {
-    return addF(addF(mulF(c.m[r], x), mulF(c.m[4 + r], y)), addF(mulF(c.m[8 + r], z), c.m[12 + r]));
+    return addF(mulAddF(c.m[r], x, mulF(c.m[4 + r], y)), mulAddF(c.m[8 + r], z, c.m[12 + r]));
 }
 
 CYSKALYR_KERNEL_INLINE void clipBlock(const WideColumns& columns, const float* in, float* out) noexcept {
@@ -219,6 +223,7 @@ inline constexpr std::size_t kMat4Steps = 4 / kQuads;
 
 /// Column j of a * b = (a.c0*b_j.x + a.c1*b_j.y) + (a.c2*b_j.z + a.c3*b_j.w). The columns of `a`
 /// are repeated in every group; each group of `b` is one of its columns.
+/// Fused: fma(a.c0, b_j.x, a.c1*b_j.y) + fma(a.c2, b_j.z, a.c3*b_j.w).
 void multiplyMat4(const float* a, std::size_t aStep, const float* b, std::size_t bStep, float* out,
                   std::size_t count) noexcept {
     for (std::size_t i = 0; i < count; ++i) {
@@ -229,8 +234,8 @@ void multiplyMat4(const float* a, std::size_t aStep, const float* b, std::size_t
         QuadsF result[kMat4Steps];
         for (std::size_t s = 0; s < kMat4Steps; ++s) {
             const QuadsF columns = loadQ(b + s * kQuadFloats);
-            result[s] = addQ(addQ(mulQ(a0, splatQ0(columns)), mulQ(a1, splatQ1(columns))),
-                             addQ(mulQ(a2, splatQ2(columns)), mulQ(a3, splatQ3(columns))));
+            result[s] = addQ(mulAddQ(a0, splatQ0(columns), mulQ(a1, splatQ1(columns))),
+                             mulAddQ(a2, splatQ2(columns), mulQ(a3, splatQ3(columns))));
         }
         // Stored only now: `out` may be `a` or `b`.
         for (std::size_t s = 0; s < kMat4Steps; ++s) {
@@ -245,6 +250,8 @@ void multiplyMat4(const float* a, std::size_t aStep, const float* b, std::size_t
 /// Row i of a * b: (a_i0*b.r0 + a_i1*b.r1) + a_i2*b.r2, plus a_i3 on the last element, grouped as
 /// (a_i0*b_03 + a_i1*b_13) + (a_i2*b_23 + a_i3). The rows of `b` are repeated in every group; each
 /// group of `a` is one of its rows.
+/// Fused: fma(a_i0, b.r0, a_i1*b.r1) + a_i2*b.r2, the last element being
+/// fma(a_i0, b_03, a_i1*b_13) + fma(a_i2, b_23, a_i3).
 void multiplyMat3x4(const float* a, std::size_t aStep, const float* b, std::size_t bStep, float* out,
                     std::size_t count) noexcept {
     for (std::size_t i = 0; i < count; ++i) {
@@ -257,8 +264,8 @@ void multiplyMat3x4(const float* a, std::size_t aStep, const float* b, std::size
             const QuadsF third = mulQ(splatQ2(rows), b2);
             // The translation joins element 3 only: the others must stay `third` exactly (adding
             // +0 would turn a -0 into +0).
-            const QuadsF tail = blendLane3Q(third, addQ(third, splatQ3(rows)));
-            result[s] = addQ(addQ(mulQ(splatQ0(rows), b0), mulQ(splatQ1(rows), b1)), tail);
+            const QuadsF tail = blendLane3Q(third, mulAddQ(splatQ2(rows), b2, splatQ3(rows)));
+            result[s] = addQ(mulAddQ(splatQ0(rows), b0, mulQ(splatQ1(rows), b1)), tail);
         }
         for (std::size_t s = 0; s < kMat3x4Steps; ++s) {
             storeRowsQ(out, s, result[s]);
@@ -356,7 +363,14 @@ CYSKALYR_KERNEL_INLINE void clearBits(std::uint64_t* bits, std::size_t count) no
     }
 }
 
+/// ((n.x*c.x + n.y*c.y) + n.z*c.z) + d           fused: fma(n.z, c.z, fma(n.x, c.x, n.y*c.y)) + d
+CYSKALYR_KERNEL_INLINE WideF planeDistance(const WidePlanes& planes, std::size_t p, WideF cx, WideF cy,
+                                           WideF cz) noexcept {
+    return addF(addMulF(mulAddF(planes.nx[p], cx, mulF(planes.ny[p], cy)), planes.nz[p], cz), planes.d[p]);
+}
+
 /// One bit per lane: set unless the box is entirely behind a plane.
+/// reach = (|n.x|*e.x + |n.y|*e.y) + |n.z|*e.z   fused: fma(|n.z|, e.z, fma(|n.x|, e.x, |n.y|*e.y))
 CYSKALYR_KERNEL_INLINE unsigned visibleBoxes(const WidePlanes& planes, const float* centerX, const float* centerY,
                                              const float* centerZ, const float* extentX, const float* extentY,
                                              const float* extentZ) noexcept {
@@ -369,10 +383,8 @@ CYSKALYR_KERNEL_INLINE unsigned visibleBoxes(const WidePlanes& planes, const flo
     const WideF zero = splatF(0.0f);
     MaskF culled = cmpGtF(zero, zero);
     for (std::size_t p = 0; p < 6; ++p) {
-        const WideF distance =
-            addF(addF(addF(mulF(planes.nx[p], cx), mulF(planes.ny[p], cy)), mulF(planes.nz[p], cz)), planes.d[p]);
-        const WideF reach = addF(addF(mulF(planes.ax[p], ex), mulF(planes.ay[p], ey)), mulF(planes.az[p], ez));
-        culled = orM(culled, cmpGtF(zero, addF(distance, reach)));
+        const WideF reach = addMulF(mulAddF(planes.ax[p], ex, mulF(planes.ay[p], ey)), planes.az[p], ez);
+        culled = orM(culled, cmpGtF(zero, addF(planeDistance(planes, p, cx, cy, cz), reach)));
     }
     return ~bitsM(culled) & kLaneBits;
 }
@@ -387,9 +399,7 @@ CYSKALYR_KERNEL_INLINE unsigned visibleSpheres(const WidePlanes& planes, const f
     const WideF zero = splatF(0.0f);
     MaskF culled = cmpGtF(zero, zero);
     for (std::size_t p = 0; p < 6; ++p) {
-        const WideF distance =
-            addF(addF(addF(mulF(planes.nx[p], cx), mulF(planes.ny[p], cy)), mulF(planes.nz[p], cz)), planes.d[p]);
-        culled = orM(culled, cmpGtF(zero, addF(distance, r)));
+        culled = orM(culled, cmpGtF(zero, addF(planeDistance(planes, p, cx, cy, cz), r)));
     }
     return ~bitsM(culled) & kLaneBits;
 }

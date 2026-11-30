@@ -4,7 +4,7 @@
 > SIMD de l'écosystème **Cyngine**, bâtie uniquement sur **CySokl 0.2**.
 >
 > **État : conventions validées le 2026-11-29** (section 4, choix recommandés retenus tels quels).
-> L'implémentation a suivi la feuille de route de la section 6, jalon par jalon : **les jalons 0 à 6
+> L'implémentation a suivi la feuille de route de la section 6, jalon par jalon : **les jalons 0 à 7
 > sont terminés** (état détaillé en section 8, preuves dans [Validation.md](Validation.md)).
 
 ---
@@ -23,7 +23,9 @@ Cyngine Core (modules, jobs, mémoire, scène, rendu...)
   transcendantes déterministes), `Vec2/3/4`, `Quat`, `Mat3`, `Mat4`, affine `Mat3x4`, `Rotator`,
   `Transform`, couche SIMD portable 128 bits, géométrie et intersections, noyaux par lots avec
   dispatch à l'exécution, LWC (monde f64 → caméra f32, changement d'origine), distributions
-  aléatoires sur `cysokl::Pcg32`, intégration socle (`hash()`, `CY_STABLE_TYPE_NAME`).
+  aléatoires sur `cysokl::Pcg32`, intégration socle (`hash()`, `CY_STABLE_TYPE_NAME`) ; depuis
+  le jalon 7 : pixels et rayons de picking, décomposition de matrice, tests balayés (sphère,
+  capsule, boîte), multiplication-addition fusionnée sur demande dans les noyaux.
 * **Ne fait PAS** : aucune détection CPU, macro `CY_*`, primitif, PRNG ou conteneur redéfini
   (tout vient de CySokl) ; pas de physique, d'animation (courbes à clés, squelettes), de
   structures spatiales (BVH, octree), de science des couleurs avancée, de sérialisation.
@@ -106,9 +108,11 @@ CySkalyr/
 │   │   ├── Vec2.h, Vec3.h, Vec4.h
 │   │   ├── Quat.h, Rotator.h
 │   │   ├── Mat3.h, Mat4.h, Mat3x4.h
-│   │   └── Transform.h
+│   │   ├── Transform.h
+│   │   └── Decomposition.h                          # matrice -> translation, rotation, échelle
 │   ├── conventions/
 │   │   ├── Projection.h                             # lookBasis, lookAt, viewMatrix, perspective / ortho reversed-Z
+│   │   ├── Screen.h                                 # Viewport, pixels <-> NDC, worldToScreen, screenRay
 │   │   └── CoordinateSystems.h                      # conversions glTF, Unity, Blender (axes + unités)
 │   ├── lwc/
 │   │   └── WorldCoords.h                            # monde f64 -> caméra f32, changement d'origine
@@ -116,7 +120,8 @@ CySkalyr/
 │   │   ├── Aabb.h, Sphere.h, Plane.h, Obb.h, Frustum.h
 │   │   ├── Ray.h                                    # Ray + Segment
 │   │   ├── Triangle.h                               # Triangle + Capsule, points les plus proches
-│   │   └── Intersections.h                          # lancers de rayon, classification par un plan
+│   │   ├── Intersections.h                          # lancers de rayon, classification par un plan
+│   │   └── Sweeps.h                                 # sphère, capsule ou boîte en translation
 │   ├── batch/
 │   │   ├── Kernels.h                                # API par lots (pointeurs + tailles, SoA / AoS)
 │   │   └── Dispatch.h                               # selectKernels, activeKernelBackend, hasKernelBackend
@@ -132,7 +137,8 @@ CySkalyr/
 │       ├── KernelsImpl.inl                          # code générique unique, inclus par chaque TU
 │       ├── KernelsScalar.cpp                        # référence
 │       ├── KernelsSse2.cpp, KernelsSse42.cpp, KernelsAvx2.cpp, KernelsAvx512.cpp
-│       └── KernelsNeon.cpp
+│       ├── KernelsNeon.cpp
+│       └── KernelsAvx2Fma.cpp, KernelsAvx512Fma.cpp, KernelsNeonFma.cpp   # KernelArithmetic::Fused
 ├── examples/
 │   ├── CameraAndCulling.cpp                         # caméra lointaine, LWC, culling par lots
 │   ├── TransformsAndConventions.cpp                 # axes, rotations, hiérarchie, import glTF
@@ -147,6 +153,7 @@ CySkalyr/
 │   ├── ConventionsRegression.cpp                    # caméra, projections, repères
 │   ├── GeometryRegression.cpp
 │   ├── LwcRegression.cpp
+│   ├── EngineToolsRegression.cpp                    # écran, décomposition, distances, balayages
 │   ├── KernelParityRegression.cpp
 │   ├── RandomAndExtrasRegression.cpp
 │   ├── NoExceptionsSmoke.cpp
@@ -359,6 +366,32 @@ le monde, f32 relatif à la caméra pour le rendu.**
 * **Alternative** : installer la configuration Debug dans `CySokl/build/install` (écrit dans le
   dossier de build de CySokl).
 
+### 4.11 Arithmétique fusionnée au choix de l'appelant ✅ (ajout du jalon 7)
+
+**Retenu : le FMA est proposé appel par appel, uniquement dans les noyaux par lots, et n'est
+jamais le comportement par défaut.**
+
+* Chaque noyau qui multiplie accepte un dernier argument `KernelArithmetic::Exact` (défaut) ou
+  `KernelArithmetic::Fused`. `Exact` reste le contrat de 4.9 : mêmes bits partout. `Fused` utilise
+  l'instruction de multiplication-addition fusionnée là où le processeur l'a (AVX2, AVX-512,
+  NEON) ; sur un niveau sans FMA (scalaire, SSE2, SSE4.2) il exécute le noyau exact.
+* Le choix est fait à l'appel, pas à la compilation ni par un état global : un moteur peut garder
+  `Exact` pour la simulation et le réseau, et passer `Fused` pour ce qui ne sert qu'à l'affichage
+  (culling, particules), dans le même binaire et au même moment sur deux threads.
+* Les fusions sont écrites explicitement (intrinsics), aux mêmes endroits dans toutes les unités :
+  le résultat `Fused` est donc lui aussi identique au bit près entre toutes les machines qui ont
+  le FMA, et entre compilateurs (vérifié : même empreinte sur AVX2, AVX-512 et NEON, avec cinq
+  chaînes de compilation). Il diffère du résultat `Exact` dans un cas sur cinq environ, de
+  quelques erreurs d'arrondi au plus, et de celui des vieux processeurs x86 sans FMA.
+* Gain mesuré : 10 à 20 % sur les points entrelacés, les positions clip et les produits de
+  matrices en x86-64, rien sur les tableaux séparés ni sur le culling en AVX-512 ; 20 à 30 % sur le
+  produit `Mat4` et le culling de l'appareil ARM64. C'est une option de rendu, pas un argument
+  pour renoncer à la reproductibilité.
+* **Hors périmètre, volontairement** : le FMA dans le code inline des headers (`Float4`,
+  `Mat4 * Mat4` unitaire, fonctions élémentaires). Ce code est compilé chez le consommateur pour
+  le niveau de base de l'architecture (pas de FMA sur x86-64), et il doit donner le même résultat
+  à la compilation (`constexpr`) et à l'exécution.
+
 ---
 
 ## 5. Spécifications techniques clés
@@ -487,6 +520,32 @@ bilan « vérifié / non vérifié ».
 * **Validation** : matrice complète, contrôle syntaxique Windows ARM64, compilation croisée
   Android (exécution sur appareil si un appareil est branché).
 
+### Jalon 7 — Outils de moteur manquants et arithmétique fusionnée ✅
+Ajouts demandés après le bilan du jalon 6 (ce qu'un moteur réclame le plus tôt).
+* [x] `conventions/Screen.h` : `Viewport`, pixels ↔ NDC, `worldToScreen`, `screenRay` (rayon de
+  picking depuis l'inverse de la matrice vue-projection ; fonctionne avec le plan lointain infini,
+  le plan lointain fini et l'orthographique) ; `toWorld(Ray, origine)` dans `lwc/WorldCoords.h`.
+* [x] `linear/Decomposition.h` : `decompose(Mat3x4 | Mat4 | Mat3)` → translation, rotation,
+  échelle, avec mesure du cisaillement et détection du miroir ; fonction totale (échelle nulle
+  comprise) ; `tryDecompose` qui refuse le non fini et le cisaillement.
+* [x] `geom/Triangle.h` : points les plus proches segment-triangle et segment-boîte,
+  `overlaps(capsule, triangle | boîte)` ; `geom/Intersections.h` : `intersect(rayon, capsule)`.
+* [x] `geom/Sweeps.h` : sphère ou capsule en translation contre plan, sphère, capsule, boîte
+  alignée, triangle ; boîte alignée contre boîte alignée. Résultat : instant du premier contact
+  dans `[0, 1]`, point et normale. Méthode analytique (somme de Minkowski découpée en faces
+  décalées et en capsules d'arêtes), sans itération.
+* [x] Noyaux : unités `KernelsAvx2Fma.cpp`, `KernelsAvx512Fma.cpp`, `KernelsNeonFma.cpp`,
+  argument `KernelArithmetic` (convention 4.11), `fusedKernelsAvailable()`.
+* Écarts par rapport au plan : l'énumération s'appelle `KernelArithmetic` (`Arithmetic` est déjà un
+  concept de `core/Scalar.h`) ; `screenToWorld` et `overlaps(sphère, triangle)` ajoutés ; les
+  balayages commencent par un rejet par boîtes englobantes.
+* **Validation** : `EngineToolsRegression.cpp` (allers-retours écran, décomposition recomposée,
+  distances contre une minimisation en f64, balayages contre une référence par recherche de racine
+  sur la distance en f64) ; `KernelParityRegression.cpp` étendu (résultat fusionné comparé bit à
+  bit à la même formule écrite avec `std::fma`, empreintes fixes, écart borné avec `Exact`) ;
+  contrôle du code machine (FMA présent dans les unités fusionnées, absent ailleurs) ; mesure du
+  gain dans `cyskalyr_measurements`.
+
 ---
 
 ## 7. Consignes opérationnelles
@@ -512,7 +571,7 @@ bilan « vérifié / non vérifié ».
 
 ---
 
-## 8. État d'exécution (2026-11-29) — plan terminé
+## 8. État d'exécution (2026-11-30) — plan terminé, jalon 7 compris
 
 | Étape | État |
 |---|---|
@@ -527,17 +586,34 @@ bilan « vérifié / non vérifié ».
 | Jalon 5 — aléatoire et compléments | ✅ terminé : matrice entièrement verte (14 étapes Windows, 11 étapes Linux, 13 tests par configuration) ; conversion f32 → `Half` vérifiée sur les 2^32 flottants |
 | Jalon 6 — mesures, exemples, multiplateforme, passation | ✅ terminé : matrice entièrement verte (14 étapes Windows, 11 étapes Linux, 16 tests par configuration) ; compilation croisée Android ARM64 et **exécution sur appareil** (Meta Quest 3) : 15 programmes sur 15, mêmes empreintes que sur x86-64 |
 
-**Vérifié à la fin du jalon 6** : résultats identiques au bit près entre MSVC, clang-cl, GCC et
-le Clang du NDK, sur x86-64 (scalaire, SSE2, SSE4.2, AVX2, AVX-512) et sur ARM64 (scalaire, NEON),
-à la compilation comme à l'exécution ; précision des fonctions élémentaires (f32 : 0,5 ulp sur
-les 2^32 entrées ; f64 : moins de 0,81 ulp) ; ASan, UBSan, TSan ; statique et partagé ;
-installation et consommateur `find_package` sous Windows et Linux ; paquet Android installé.
+| Jalon 7 — outils de moteur et arithmétique fusionnée | ✅ terminé le 2026-11-30 : matrice entièrement verte (14 étapes Windows, 11 étapes Linux, 17 tests par configuration) ; Android ARM64 sur appareil : 16 programmes sur 16 ; `scripts/build.py` sans `--compiler` (clang++ sous Windows, hors matrice) : 17 sur 17 après correction du script de contrôle des noyaux |
+
+**Vérifié à la fin du jalon 7** : tout ce qui l'était à la fin du jalon 6, rejoué sur le nouvel
+arbre : résultats identiques au bit près entre MSVC, clang-cl, clang++, GCC et le Clang du NDK, sur
+x86-64 (scalaire, SSE2, SSE4.2, AVX2, AVX-512) et sur ARM64 (scalaire, NEON), à la compilation
+comme à l'exécution ; précision des fonctions élémentaires (f32 : 0,5 ulp sur les 2^32 entrées ;
+f64 : moins de 0,81 ulp) ; ASan, UBSan, TSan ; statique et partagé ; installation et consommateur
+`find_package` sous Windows et Linux ; paquet Android installé. S'y ajoutent : les balayages, les
+distances segment-triangle et segment-boîte et le rayon contre capsule, comparés à une référence
+indépendante en f64 sans aucun désaccord ; les allers-retours écran et la décomposition ; les
+noyaux fusionnés, identiques au bit près à leurs formules sur AVX2, AVX-512 et NEON, et absents du
+code machine des unités exactes.
+
+Après le dernier changement (une tolérance de test resserrée), seules la validation rapide
+(`msvc-release`, `g++-release`, installations) et l'exécution Android ont été rejouées ; la matrice
+complète avait passé deux fois juste avant.
 
 **Non vérifié** : macOS (aucune machine, jamais construit) ; Clang sous Linux (`clang++` n'est
 pas installé dans la distribution WSL ; le seul Clang à ABI Itanium qui a exécuté les tests est
 celui d'Android) ; Windows ARM64 autrement que par contrôle syntaxique ; ARM64 sous sanitizers
 et sur d'autres appareils que le Quest 3 ; la variante partagée pour Android (`--shared`) ;
-AVX-512 sur processeur Intel (seul un AMD Zen 4 a été mesuré).
+AVX-512 sur processeur Intel (seul un AMD Zen 4 a été mesuré) ; les balayages sur une vraie scène
+(mesurés seulement sur des trajectoires dirigées vers l'obstacle) et loin de l'origine en f32.
 
-**Rien n'est commité** : le dépôt est initialisé (`git init`, branche `main`), les commits
-attendent une demande explicite. CySokl n'a pas été modifié (`git status` propre).
+**Points connus** : un contact capsule contre boîte coûte 1,5 µs sur PC et 2,6 µs sur l'appareil
+ARM64 (optimisation possible, voir `ConsumerHandoff.md`, section 8) ; la version reste 0.1.0 alors
+que les fonctions de noyaux exportées ont gagné un argument (rien n'a été publié ni étiqueté).
+
+**Commits** : les jalons 0 à 6 sont dans le commit `cbc5906` (branche `main`). Le jalon 7 est dans
+le commit qui le suit, créé sur la branche `claude/jalon-7-engine-tools-fma`. Les commits se font
+sur demande explicite. CySokl n'a pas été modifié (`git status` propre).

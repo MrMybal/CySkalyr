@@ -12,6 +12,10 @@
 // on ARM64 (an active Sve backend uses the Neon kernels). Whatever the tier, results are the
 // same bits.
 //
+// The Avx2, Avx512 and Neon tiers also have a fused multiply-add variant, used by the calls that
+// pass KernelArithmetic::Fused (batch/Kernels.h); fusedKernelsAvailable() tells whether the active tier
+// is one of them.
+//
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #pragma once
 
@@ -31,5 +35,10 @@ CYSKALYR_API cysokl::CpuBackend selectKernels() noexcept;
 
 /// True when this build of the library contains kernels for `backend` and this CPU can run them.
 [[nodiscard]] CYSKALYR_API bool hasKernelBackend(cysokl::CpuBackend backend) noexcept;
+
+/// True when a call with KernelArithmetic::Fused really uses fused multiply-adds on the active tier
+/// (Avx2, Avx512, Neon). False on Scalar, Sse2 and Sse42, where such a call runs the exact
+/// kernels: its results are then the Exact ones.
+[[nodiscard]] CYSKALYR_API bool fusedKernelsAvailable() noexcept;
 
 } // namespace cyskalyr

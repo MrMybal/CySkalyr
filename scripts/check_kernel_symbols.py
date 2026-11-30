@@ -12,9 +12,11 @@ Compiler-generated constants (MSVC __real@ / __xmm@ ...) and sanitizer bookkeepi
 they are data, identical wherever they are emitted.
 
 With --disassembler (objdump, or dumpbin itself), the machine code is checked too:
-  - no fused multiply-add anywhere (results must be the same bits on every tier);
+  - no fused multiply-add in the exact units (their results must be the same bits on every tier),
+    and fused multiply-adds present in the fused units Kernels<Tier>Fma.cpp (KernelArithmetic::Fused):
+    the two families must not be mixed up by the build;
   - 256-bit registers only in the AVX2 and AVX-512 units, 512-bit registers only in the AVX-512
-    unit, and each of those units does use its registers (the per-file flags reached the right
+    units, and each of those units does use its registers (the per-file flags reached the right
     files).
 
 Usage: check_kernel_symbols.py --tool nm|dumpbin [--tool-path PATH] [--disassembler PATH] OBJECT...
@@ -30,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-KERNEL_OBJECT = re.compile(r"^Kernels(Scalar|Sse2|Sse42|Avx2|Avx512|Neon)\.cpp\.(o|obj)$")
+KERNEL_OBJECT = re.compile(r"^Kernels(Scalar|Sse2|Sse42|Avx2Fma|Avx512Fma|NeonFma|Avx2|Avx512|Neon)\.cpp\.(o|obj)$")
 
 # Data the compilers emit on their own, with a name derived from its content.
 TOLERATED_PREFIXES = (
@@ -40,11 +42,11 @@ TOLERATED_PREFIXES = (
 )
 
 
-def expected_fragment(tier: str, tool: str) -> str:
-    """The part of the mangled name that proves a symbol lives in cyskalyr::kernels::<tier>."""
-    if tool == "dumpbin":
-        return f"@{tier}@kernels@cyskalyr@@"
-    return f"8cyskalyr7kernels{len(tier)}{tier}"
+def expected_fragments(tier: str) -> tuple[str, str]:
+    """The parts of a mangled name that prove a symbol lives in cyskalyr::kernels::<tier>, in the
+    Microsoft and in the Itanium scheme. Both are accepted whatever the tool: clang++ targeting
+    Windows is listed with nm and mangles like MSVC."""
+    return f"@{tier}@kernels@cyskalyr@@", f"8cyskalyr7kernels{len(tier)}{tier}"
 
 
 def external_definitions_nm(tool_path: str, obj: Path) -> list[str]:
@@ -88,16 +90,19 @@ def check_machine_code(disassembler: str, tool: str, obj: Path, tier: str, x86: 
     text = subprocess.run(cmd, check=True, capture_output=True, text=True, errors="replace").stdout
     problems = []
     fused = FMA.findall(text)
-    if fused:
-        problems.append(f"{obj.name}: {len(fused)} fused multiply-add instruction(s)")
+    if tier.endswith("fma"):
+        if not fused:
+            problems.append(f"{obj.name}: no fused multiply-add instruction in a fused unit")
+    elif fused:
+        problems.append(f"{obj.name}: {len(fused)} fused multiply-add instruction(s) in an exact unit")
     if x86:
         ymm = len(re.findall(r"\bymm\d+", text))
         zmm = len(re.findall(r"\bzmm\d+", text))
         if tier in ("scalar", "sse2", "sse42") and (ymm or zmm):
             problems.append(f"{obj.name}: wide registers in a baseline unit (ymm {ymm}, zmm {zmm})")
-        if tier == "avx2" and (zmm or not ymm):
+        if tier in ("avx2", "avx2fma") and (zmm or not ymm):
             problems.append(f"{obj.name}: expected ymm and no zmm (ymm {ymm}, zmm {zmm})")
-        if tier == "avx512" and not zmm:
+        if tier in ("avx512", "avx512fma") and not zmm:
             problems.append(f"{obj.name}: expected zmm registers")
     return problems
 
@@ -112,6 +117,7 @@ def main() -> int:
     tool_path = args.tool_path or args.tool
 
     checked = 0
+    fused_units = 0
     failures: list[str] = []
     # Neon is alone in its family: its presence tells the objects are not x86.
     x86 = not any(KERNEL_OBJECT.match(Path(n).name) and "Neon" in Path(n).name for n in args.objects)
@@ -125,25 +131,29 @@ def main() -> int:
             symbols = external_definitions_nm(tool_path, obj)
         else:
             symbols = external_definitions_dumpbin(tool_path, obj)
-        fragment = expected_fragment(tier, args.tool)
-        accessors = [s for s in symbols if fragment in s and "table" in s]
+        fragments = expected_fragments(tier)
+        own = [s for s in symbols if any(fragment in s for fragment in fragments)]
+        accessors = [s for s in own if "table" in s]
         foreign = [s for s in symbols
-                   if fragment not in s and not s.lstrip("_").startswith(tuple(p.lstrip("_") for p in TOLERATED_PREFIXES))
+                   if s not in own and not s.lstrip("_").startswith(tuple(p.lstrip("_") for p in TOLERATED_PREFIXES))
                    and not s.startswith(TOLERATED_PREFIXES)]
         if len(accessors) != 1:
             failures.append(f"{obj.name}: expected exactly one accessor in cyskalyr::kernels::{tier}, found {accessors}")
         if foreign:
             failures.append(f"{obj.name}: defines external symbols outside cyskalyr::kernels::{tier}: {foreign}")
-        extra = [s for s in symbols if fragment in s and s not in accessors]
+        extra = [s for s in own if s not in accessors]
         if extra:
             failures.append(f"{obj.name}: more than the table accessor is exported: {extra}")
         if args.disassembler:
             failures += check_machine_code(args.disassembler, args.tool, obj, tier, x86)
         checked += 1
         print(f"  {obj.name}: {len(symbols)} external definition(s), accessor {accessors[0] if accessors else '-'}")
+        fused_units += tier.endswith("fma")
 
     if checked == 0:
         failures.append("no kernel object file was given (expected Kernels<Tier>.cpp.o / .obj)")
+    elif checked > 1 and fused_units == 0:
+        failures.append("no fused kernel unit was given (expected Kernels<Tier>Fma.cpp.o / .obj)")
     for failure in failures:
         print("ERROR: " + failure, file=sys.stderr)
     if not failures:

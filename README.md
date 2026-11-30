@@ -51,11 +51,11 @@ const Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));
 |---|---|
 | `core/` | scalars, angles, comparisons in ulps, deterministic `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `exp` `log` `pow` `sqrt` |
 | `simd/` | `Float4`, `Mask4`: SSE2, NEON or scalar, same results |
-| `linear/` | `Vec2/3/4`, `IVec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, `Rotator` and their f64 twins |
-| `conventions/` | view matrices, reversed-depth projections, conversions to glTF / Unity / Blender / Unreal frames |
-| `geom/` | `Aabb`, `Sphere`, `Plane`, `Ray`, `Segment`, `Triangle`, `Capsule`, `Obb`, `Frustum`, ray casts, closest points |
+| `linear/` | `Vec2/3/4`, `IVec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, `Rotator` and their f64 twins; matrix decomposition |
+| `conventions/` | view matrices, reversed-depth projections, pixels and picking rays, conversions to glTF / Unity / Blender / Unreal frames |
+| `geom/` | `Aabb`, `Sphere`, `Plane`, `Ray`, `Segment`, `Triangle`, `Capsule`, `Obb`, `Frustum`, ray casts, closest points, swept sphere / capsule / box |
 | `lwc/` | world f64 to camera f32, conservative bounds, floating origin |
-| `batch/` | array kernels (transforms, matrix products, camera-relative positions, frustum culling) with run-time dispatch |
+| `batch/` | array kernels (transforms, matrix products, camera-relative positions, frustum culling) with run-time dispatch; fused multiply-add on request, per call |
 | `random/` | uniform, normal, exponential, directions, rotations, points in shapes, shuffle, weighted choice |
 | `extra/` | `Color` / `Color8` (exact sRGB), `Half` floats, easing functions and splines |
 

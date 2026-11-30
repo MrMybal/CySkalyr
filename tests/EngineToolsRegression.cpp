@@ -1,0 +1,936 @@
+// CySkalyr - EngineToolsRegression.cpp
+// Jalon 7: screen <-> scene (conventions/Screen.h), matrix decomposition (linear/Decomposition.h),
+// segment against triangle / box, ray against capsule, and the swept tests (geom/Sweeps.h).
+//
+// References are independent of the code under test:
+// - screen: a point projected to a pixel must come back, and lie on the ray of that pixel;
+// - decomposition: the decomposed transform must rebuild the matrix;
+// - distances: minimisation over the segment of the point-to-shape distance (convex in the
+//   segment parameter, hence a ternary search), in f64;
+// - sweeps: the gap between the two shapes is a convex function of time; its first zero is found
+//   by a ternary search for the minimum followed by a bisection, in f64, from the static distance
+//   functions only. The closed-form sweeps must agree with it.
+//
+// Copyright (c) 2026 MrMybal CyberAlien - MIT License
+#include "TestSupport.h"
+
+#include "cyskalyr/conventions/Projection.h"
+#include "cyskalyr/conventions/Screen.h"
+#include "cyskalyr/core/Errors.h"
+#include "cyskalyr/geom/Aabb.h"
+#include "cyskalyr/geom/Intersections.h"
+#include "cyskalyr/geom/Plane.h"
+#include "cyskalyr/geom/Ray.h"
+#include "cyskalyr/geom/Sphere.h"
+#include "cyskalyr/geom/Sweeps.h"
+#include "cyskalyr/geom/Triangle.h"
+#include "cyskalyr/linear/Decomposition.h"
+#include "cyskalyr/linear/Transform.h"
+#include "cyskalyr/lwc/WorldCoords.h"
+
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+namespace cyskalyr::tests {
+
+using namespace cyskalyr::test;
+
+namespace {
+
+// ---------------------------------------------------------------------------------------------------
+// Random inputs (one draw per statement, or a braced list, whose order is defined)
+// ---------------------------------------------------------------------------------------------------
+DVec3 randomVec3(cysokl::Pcg32& rng, f64 range) {
+    return {randomRange(rng, -range, range), randomRange(rng, -range, range), randomRange(rng, -range, range)};
+}
+DVec3 randomUnit(cysokl::Pcg32& rng) {
+    for (;;) {
+        const DVec3 v = randomVec3(rng, 1.0);
+        const f64 squared = lengthSquared(v);
+        if (squared > 0.01 && 1.0 >= squared) {
+            return normalize(v);
+        }
+    }
+}
+DQuat randomRotation(cysokl::Pcg32& rng) {
+    for (;;) {
+        const DQuat q{randomRange(rng, -1.0, 1.0), randomRange(rng, -1.0, 1.0), randomRange(rng, -1.0, 1.0),
+                      randomRange(rng, -1.0, 1.0)};
+        const f64 squared = lengthSquared(q);
+        if (squared > 0.01 && 1.0 >= squared) {
+            return normalize(q);
+        }
+    }
+}
+
+DSphere randomSphere(cysokl::Pcg32& rng, const DVec3& center) {
+    return {center, randomRange(rng, 1.0, 8.0)};
+}
+DCapsule randomCapsule(cysokl::Pcg32& rng, const DVec3& center) {
+    const DVec3 direction = randomUnit(rng);
+    // One capsule in sixteen is a sphere (zero-length axis).
+    const bool flat = rng.rangeInt(0, 15) == 0;
+    const f64 halfLength = randomRange(rng, 0.5, 15.0);
+    const DVec3 half = direction * (flat ? 0.0 : halfLength);
+    return {center - half, center + half, randomRange(rng, 1.0, 6.0)};
+}
+DPlane randomPlane(cysokl::Pcg32& rng, const DVec3& center) {
+    return DPlane::fromPointNormal(center, randomUnit(rng));
+}
+DAabb randomBox(cysokl::Pcg32& rng, const DVec3& center) {
+    const DVec3 extents{randomRange(rng, 1.0, 15.0), randomRange(rng, 1.0, 15.0), randomRange(rng, 1.0, 15.0)};
+    return DAabb::fromCenterExtents(center, extents);
+}
+DTriangle randomTriangle(cysokl::Pcg32& rng, const DVec3& center) {
+    const DVec3 a = center + randomVec3(rng, 25.0);
+    const DVec3 b = center + randomVec3(rng, 25.0);
+    const DVec3 c = center + randomVec3(rng, 25.0);
+    return {a, b, c};
+}
+
+template <Real T> [[nodiscard]] f64 maxAbsDifference(const TMat3x4<T>& a, const TMat3x4<T>& b) {
+    f64 worst = 0.0;
+    for (usize k = 0; k < 4; ++k) {
+        worst = (max)(worst, std::fabs(static_cast<f64>(a.r0[k]) - static_cast<f64>(b.r0[k])));
+        worst = (max)(worst, std::fabs(static_cast<f64>(a.r1[k]) - static_cast<f64>(b.r1[k])));
+        worst = (max)(worst, std::fabs(static_cast<f64>(a.r2[k]) - static_cast<f64>(b.r2[k])));
+    }
+    return worst;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Compile-time contracts
+// ---------------------------------------------------------------------------------------------------
+constexpr Viewport kViewport{100.0f, 50.0f, 800.0f, 600.0f};
+static_assert(kViewport.aspect() == 800.0f / 600.0f && kViewport.center() == Vec2{500.0f, 350.0f});
+static_assert(kViewport.contains(Vec2{100.0f, 50.0f}) && !kViewport.contains(Vec2{900.0f, 50.0f}) &&
+              !kViewport.contains(Vec2{99.0f, 60.0f}));
+// The centre of the viewport is the centre of clip space; the top-left pixel corner is (-1, +1)
+// when +Y is up in clip space and (-1, -1) when it is down.
+static_assert(pixelToNdc(kViewport, ClipSpaceY::Up, Vec2{500.0f, 350.0f}) == Vec2{0.0f, 0.0f});
+static_assert(pixelToNdc(kViewport, ClipSpaceY::Up, Vec2{100.0f, 50.0f}) == Vec2{-1.0f, 1.0f});
+static_assert(pixelToNdc(kViewport, ClipSpaceY::Down, Vec2{100.0f, 50.0f}) == Vec2{-1.0f, -1.0f});
+static_assert(ndcToPixel(kViewport, ClipSpaceY::Up, Vec2{1.0f, -1.0f}) == Vec2{900.0f, 650.0f});
+static_assert(ndcToPixel(kViewport, ClipSpaceY::Down, Vec2{1.0f, -1.0f}) == Vec2{900.0f, 50.0f});
+
+// A camera at the origin looking along +X: a point straight ahead lands on the centre pixel, with
+// the depth near / distance.
+constexpr Mat4 kProjection = perspectiveReversedZ(1.0f, 800.0f / 600.0f, 10.0f, ClipSpaceY::Up);
+constexpr ScreenPoint kAhead = worldToScreen(kProjection, kViewport, ClipSpaceY::Up, Vec3{40.0f, 0.0f, 0.0f});
+static_assert(kAhead.inFront && kAhead.pixel == Vec2{500.0f, 350.0f} && kAhead.depth == 0.25f);
+static_assert(!worldToScreen(kProjection, kViewport, ClipSpaceY::Up, Vec3{-40.0f, 0.0f, 0.0f}).inFront);
+constexpr Ray kCenterRay = screenRay(inverse(kProjection), kViewport, ClipSpaceY::Up, Vec2{500.0f, 350.0f});
+static_assert(1.0e-10f >= distanceSquared(kCenterRay.origin, Vec3{10.0f, 0.0f, 0.0f}) &&
+              1.0e-12f >= distanceSquared(kCenterRay.direction, Vec3{1.0f, 0.0f, 0.0f}));
+
+// Decomposition at compile time: exact for an axis-aligned scale and a translation.
+constexpr Decomposition kScaled = decompose(Mat3x4::fromTRS({1.0f, 2.0f, 3.0f}, Quat::identity(), {2.0f, 4.0f, 8.0f}));
+static_assert(kScaled.transform.translation == Vec3{1.0f, 2.0f, 3.0f} && kScaled.transform.scale == Vec3{2.0f, 4.0f, 8.0f});
+static_assert(kScaled.transform.rotation == Quat::identity() && kScaled.shear == 0.0f && !kScaled.mirrored);
+constexpr Decomposition kMirror = decompose(Mat3::fromScale({1.0f, -1.0f, 1.0f}));
+static_assert(kMirror.mirrored && 0.0f > kMirror.transform.scale.x && kMirror.transform.scale.y > 0.0f);
+
+// Sweeps at compile time. A ball of radius 2 dropped from height 10 by 16: touches the floor after
+// half the way, at the origin.
+constexpr SweepHit kFloor =
+    sweep(Sphere{{0.0f, 0.0f, 10.0f}, 2.0f}, Vec3{0.0f, 0.0f, -16.0f}, Plane{{0.0f, 0.0f, 1.0f}, 0.0f});
+static_assert(kFloor.hit && kFloor.time == 0.5f && kFloor.point == Vec3{0.0f, 0.0f, 0.0f} &&
+              kFloor.normal == Vec3{0.0f, 0.0f, 1.0f});
+static_assert(!sweep(Sphere{{0.0f, 0.0f, 10.0f}, 2.0f}, Vec3{0.0f, 0.0f, -7.0f}, Plane{{0.0f, 0.0f, 1.0f}, 0.0f}).hit);
+static_assert(!sweep(Sphere{{0.0f, 0.0f, 10.0f}, 2.0f}, Vec3{0.0f, 0.0f, 16.0f}, Plane{{0.0f, 0.0f, 1.0f}, 0.0f}).hit);
+// The same ball under the floor rises against it: the normal follows the side of the ball.
+static_assert(sweep(Sphere{{0.0f, 0.0f, -10.0f}, 2.0f}, Vec3{0.0f, 0.0f, 16.0f}, Plane{{0.0f, 0.0f, 1.0f}, 0.0f}).normal ==
+              Vec3{0.0f, 0.0f, -1.0f});
+// A unit box pushed by 4 along +X against a box starting at x = 3: stops after half the way.
+constexpr SweepHit kBoxes = sweep(Aabb{{0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}}, Vec3{4.0f, 0.0f, 0.0f},
+                                  Aabb{{3.0f, 0.0f, 0.0f}, {5.0f, 1.0f, 1.0f}});
+static_assert(kBoxes.hit && kBoxes.time == 0.5f && kBoxes.normal == Vec3{-1.0f, 0.0f, 0.0f});
+// Already overlapping: time 0, even without motion.
+static_assert(sweep(Sphere{{0.0f, 0.0f, 1.0f}, 2.0f}, Vec3{}, Sphere{{0.0f, 0.0f, 0.0f}, 1.0f}).time == 0.0f &&
+              sweep(Sphere{{0.0f, 0.0f, 1.0f}, 2.0f}, Vec3{}, Sphere{{0.0f, 0.0f, 0.0f}, 1.0f}).hit);
+static_assert(!sweep(Sphere{{0.0f, 0.0f, 9.0f}, 2.0f}, Vec3{}, Sphere{{0.0f, 0.0f, 0.0f}, 1.0f}).hit);
+// A vertical capsule sliding sideways into a wall triangle.
+constexpr SweepHit kWall = sweep(Capsule{{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 10.0f}, 1.0f}, Vec3{8.0f, 0.0f, 0.0f},
+                                 Triangle{{5.0f, -50.0f, -50.0f}, {5.0f, 50.0f, -50.0f}, {5.0f, 0.0f, 80.0f}});
+static_assert(kWall.hit && 1.0e-6f >= abs(kWall.time - 0.5f) && kWall.point.x == 5.0f &&
+              1.0e-10f >= distanceSquared(kWall.normal, Vec3{-1.0f, 0.0f, 0.0f}));
+// A ray along a capsule's axis enters through the cap.
+static_assert(intersect(Ray{{-10.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}}, Capsule{{0.0f, 0.0f, 0.0f}, {5.0f, 0.0f, 0.0f}, 2.0f})
+                  .distance == 8.0f);
+static_assert(overlaps(Capsule{{0.0f, 0.0f, -5.0f}, {0.0f, 0.0f, 5.0f}, 0.5f},
+                       Triangle{{-1.0f, -1.0f, 0.0f}, {3.0f, -1.0f, 0.0f}, {-1.0f, 3.0f, 0.0f}}) &&
+              !overlaps(Capsule{{9.0f, 9.0f, -5.0f}, {9.0f, 9.0f, 5.0f}, 0.5f},
+                        Triangle{{-1.0f, -1.0f, 0.0f}, {3.0f, -1.0f, 0.0f}, {-1.0f, 3.0f, 0.0f}}));
+
+// ---------------------------------------------------------------------------------------------------
+// Screen
+// ---------------------------------------------------------------------------------------------------
+/// Projects random points and brings them back, for the three projections and both clip-space Y
+/// directions. `eyeRange` is how far the camera is from the origin (0 = camera-relative rendering).
+template <Real T> void checkScreen(u64 seed, f64 eyeRange, f64 tolerance, f64 nearTolerance, const char* label) {
+    cysokl::Pcg32 rng(seed);
+    const TViewport<T> viewport{T(100), T(50), T(1280), T(720)};
+    const ClipSpaceY clipYs[2] = {ClipSpaceY::Up, ClipSpaceY::Down};
+    f64 worstPoint = 0.0;
+    f64 worstRay = 0.0;
+    f64 worstNear = 0.0;
+    int orientationChecks = 0;
+    for (int kind = 0; kind < 3; ++kind) {
+        for (const ClipSpaceY clipY : clipYs) {
+            for (int i = 0; i < 300; ++i) {
+                const TVec3<T> eye(randomVec3(rng, eyeRange));
+                const TQuat<T> rotation(randomRotation(rng));
+                const T fieldOfView = static_cast<T>(randomRange(rng, 0.5, 1.8));
+                const T nearPlane = static_cast<T>(randomRange(rng, 1.0, 20.0));
+                const T farPlane = nearPlane + static_cast<T>(randomRange(rng, 2000.0, 9000.0));
+                const TMat4<T> projection =
+                    kind == 0   ? perspectiveReversedZ(fieldOfView, viewport.aspect(), nearPlane, clipY)
+                    : kind == 1 ? perspectiveReversedZ(fieldOfView, viewport.aspect(), nearPlane, farPlane, clipY)
+                                : orthographicReversedZ(T(800), T(450), nearPlane, farPlane, clipY);
+                const TMat4<T> viewProjection = projection * viewMatrix(eye, rotation);
+                const TMat4<T> inverseViewProjection = inverse(viewProjection);
+
+                const T depth = static_cast<T>(randomRange(rng, 30.0, 1500.0));
+                const T sideways = static_cast<T>(randomRange(rng, -0.3, 0.3));
+                const T rise = static_cast<T>(randomRange(rng, -0.3, 0.3));
+                const T spread = kind == 2 ? T(500) : depth;
+                const TVec3<T> forward = forwardVector(rotation);
+                const TVec3<T> point = ((eye + forward * depth) + rightVector(rotation) * (sideways * spread)) +
+                                       upVector(rotation) * (rise * spread);
+
+                const TScreenPoint<T> screen = worldToScreen(viewProjection, viewport, clipY, point);
+                if (!CHECK(screen.inFront)) {
+                    continue;
+                }
+                CHECK(screen.depth > T(0) && T(1) >= screen.depth);
+                // To the right of the view axis = larger pixel x; above it = SMALLER pixel y,
+                // whatever the direction of clip-space Y.
+                const TVec2<T> center = viewport.center();
+                if (abs(sideways) > T(0.02) && abs(rise) > T(0.02)) {
+                    CHECK((screen.pixel.x > center.x) == (sideways > T(0)));
+                    CHECK((center.y > screen.pixel.y) == (rise > T(0)));
+                    ++orientationChecks;
+                }
+
+                const f64 scale = static_cast<f64>(depth) + eyeRange;
+                const TVec3<T> back = screenToWorld(inverseViewProjection, viewport, clipY, screen.pixel, screen.depth);
+                worstPoint = (max)(worstPoint, static_cast<f64>(distance(back, point)) / scale);
+
+                const TRay<T> ray = screenRay(inverseViewProjection, viewport, clipY, screen.pixel);
+                CHECK(isNormalized(ray.direction));
+                const TVec3<T> toPoint = point - ray.origin;
+                const T along = dot(toPoint, ray.direction);
+                CHECK(along > T(0));
+                worstRay = (max)(worstRay, static_cast<f64>(length(toPoint - ray.direction * along)) / scale);
+                // The ray starts on the near plane.
+                const f64 originDepth = static_cast<f64>(dot(ray.origin - eye, forward));
+                worstNear = (max)(worstNear, std::fabs(originDepth - static_cast<f64>(nearPlane)) /
+                                                 (static_cast<f64>(nearPlane) + eyeRange));
+
+                // The centre pixel looks along the view axis; a point behind the camera is not drawn
+                // by a perspective projection.
+                const TRay<T> axis = screenRay(inverseViewProjection, viewport, clipY, center);
+                worstRay = (max)(worstRay, static_cast<f64>(distance(axis.direction, forward)));
+                if (kind != 2) {
+                    CHECK(!worldToScreen(viewProjection, viewport, clipY, eye - forward * depth).inFront);
+                }
+            }
+        }
+    }
+    std::printf("       screen %s: point %.3g, ray %.3g, near plane %.3g (relative), %d orientation checks\n", label,
+                worstPoint, worstRay, worstNear, orientationChecks);
+    CHECK(tolerance >= worstPoint);
+    CHECK(tolerance >= worstRay);
+    CHECK(nearTolerance >= worstNear);
+    CHECK(orientationChecks > 1000);
+}
+
+CYSKALYR_TEST(ScreenPointsAndRaysRoundTrip) {
+    checkScreen<f64>(701, 5000.0, 1.0e-9, 1.0e-9, "f64, camera 50 m from the origin");
+    // In f32 the near plane of the orthographic projection is far - (far - near): with a far plane
+    // thousands of times further than the near plane, that difference keeps about three digits.
+    checkScreen<f32>(702, 0.0, 1.0e-4, 2.0e-3, "f32, camera-relative");
+}
+
+CYSKALYR_TEST(PickingRayGoesBackToWorldSpace) {
+    // Camera 10 000 km from the origin: the ray is computed in camera-relative f32, then moved to
+    // f64 world space.
+    const DVec3 cameraOrigin{1.0e9, -2.0e9, 3.0e8};
+    const Ray relative{{10.0f, 2.0f, -3.0f}, normalize(Vec3{1.0f, 2.0f, -2.0f})};
+    const DRay world = toWorld(relative, cameraOrigin);
+    CHECK((world.origin == DVec3{1.0e9 + 10.0, -2.0e9 + 2.0, 3.0e8 - 3.0}));
+    CHECK(isNormalized(world.direction));
+    CHECK(1.0e-7 >= distance(world.direction, DVec3(relative.direction)));
+    // And back.
+    const Ray again = toCameraRelative(world, cameraOrigin);
+    CHECK(again.origin == relative.origin);
+    CHECK(1.0e-6f >= distance(again.direction, relative.direction));
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Decomposition
+// ---------------------------------------------------------------------------------------------------
+template <Real T> void checkDecomposition(u64 seed, f64 tolerance, const char* label) {
+    cysokl::Pcg32 rng(seed);
+    f64 worstMatrix = 0.0;
+    f64 worstShear = 0.0;
+    int mirrors = 0;
+    const int count = 20000 / kWorkDivisor;
+    for (int i = 0; i < count; ++i) {
+        const TVec3<T> translation(randomVec3(rng, 500.0));
+        const TQuat<T> rotation(randomRotation(rng));
+        const f64 scaleX = std::fabs(randomLogUniform(rng, -3, 4));
+        const f64 scaleY = std::fabs(randomLogUniform(rng, -3, 4));
+        const f64 scaleZ = std::fabs(randomLogUniform(rng, -3, 4));
+        const u32 signs = rng.nextU32();
+        const bool positive = i % 2 == 0;
+        const TVec3<T> scale{static_cast<T>(positive || (signs & 1u) == 0 ? scaleX : -scaleX),
+                             static_cast<T>(positive || (signs & 2u) == 0 ? scaleY : -scaleY),
+                             static_cast<T>(positive || (signs & 4u) == 0 ? scaleZ : -scaleZ)};
+        const TMat3x4<T> matrix = TMat3x4<T>::fromTRS(translation, rotation, scale);
+        const TDecomposition<T> result = decompose(matrix);
+
+        const f64 magnitude = static_cast<f64>(maxComponent(abs(scale)));
+        worstMatrix = (max)(worstMatrix, maxAbsDifference(result.transform.toMat3x4(), matrix) / magnitude);
+        worstShear = (max)(worstShear, static_cast<f64>(result.shear));
+        CHECK(isNormalized(result.transform.rotation));
+        CHECK(result.transform.translation == translation);
+        const bool mirrored = T(0) > (scale.x * scale.y) * scale.z;
+        CHECK(result.mirrored == mirrored);
+        CHECK((T(0) > result.transform.scale.x) == mirrored);
+        CHECK(result.transform.scale.y > T(0) && result.transform.scale.z > T(0));
+        mirrors += mirrored ? 1 : 0;
+        if (positive) {
+            // No mirror, no negative scale: the transform itself comes back.
+            CHECK(sameRotation(result.transform.rotation, rotation, static_cast<T>(tolerance * 10.0)));
+            CHECK(nearlyEqual(result.transform.scale, scale, T(0), static_cast<T>(tolerance * 10.0)));
+        }
+        // The Mat4 and Mat3 overloads see the same matrix.
+        const TDecomposition<T> fromMat4 = decompose(matrix.toMat4());
+        CHECK(fromMat4.transform == result.transform && fromMat4.mirrored == result.mirrored);
+        const TDecomposition<T> fromMat3 = decompose(matrix.linear());
+        CHECK(fromMat3.transform.rotation == result.transform.rotation &&
+              fromMat3.transform.scale == result.transform.scale && fromMat3.transform.translation == TVec3<T>::zero());
+        // The strict variant accepts it.
+        const cysokl::Result<TTransform<T>> strict = tryDecompose(matrix);
+        CHECK(strict.ok());
+    }
+    std::printf("       decomposition %s: rebuilt matrix %.3g (relative), shear of pure TRS %.3g, %d mirrors of %d\n",
+                label, worstMatrix, worstShear, mirrors, count);
+    CHECK(tolerance >= worstMatrix);
+    CHECK(tolerance >= worstShear);
+    CHECK(mirrors > count / 8);
+}
+
+CYSKALYR_TEST(DecompositionRebuildsTheMatrix) {
+    checkDecomposition<f64>(711, 1.0e-12, "f64");
+    checkDecomposition<f32>(712, 2.0e-5, "f32");
+}
+
+CYSKALYR_TEST(DecompositionIsTotal) {
+    // Every combination of zero scales: finite result, unit rotation, same matrix.
+    cysokl::Pcg32 rng(713);
+    for (int i = 0; i < 400; ++i) {
+        const DQuat rotation = randomRotation(rng);
+        const DVec3 translation = randomVec3(rng, 100.0);
+        const DVec3 full{randomRange(rng, 0.5, 4.0), randomRange(rng, 0.5, 4.0), randomRange(rng, 0.5, 4.0)};
+        for (u32 zeroMask = 1; zeroMask < 8; ++zeroMask) {
+            const DVec3 scale{(zeroMask & 1u) != 0 ? 0.0 : full.x, (zeroMask & 2u) != 0 ? 0.0 : full.y,
+                              (zeroMask & 4u) != 0 ? 0.0 : full.z};
+            const DMat3x4 matrix = DMat3x4::fromTRS(translation, rotation, scale);
+            const DDecomposition result = decompose(matrix);
+            CHECK(isFinite(result.transform));
+            CHECK(isNormalized(result.transform.rotation));
+            CHECK(!result.mirrored);
+            CHECK(1.0e-12 >= maxAbsDifference(result.transform.toMat3x4(), matrix));
+            const Decomposition single = decompose(Mat3x4(matrix));
+            CHECK(isFinite(single.transform) && isNormalized(single.transform.rotation));
+            CHECK(2.0e-5 >= maxAbsDifference(single.transform.toMat3x4(), Mat3x4(matrix)));
+        }
+    }
+    // The zero matrix.
+    const Decomposition nothing = decompose(Mat3x4::fromScale(Vec3::zero()));
+    CHECK(nothing.transform.rotation == Quat::identity() && nothing.transform.scale == Vec3::zero());
+}
+
+CYSKALYR_TEST(DecompositionReportsShear) {
+    cysokl::Pcg32 rng(714);
+    int sheared = 0;
+    for (int i = 0; i < 2000; ++i) {
+        // A rotated child under a non-uniformly scaled parent: the product has shear.
+        const DVec3 parentScale{randomRange(rng, 0.2, 5.0), randomRange(rng, 0.2, 5.0), randomRange(rng, 0.2, 5.0)};
+        const DQuat childRotation = randomRotation(rng);
+        const DQuat parentRotation = randomRotation(rng);
+        const DMat3x4 matrix = DMat3x4::fromTRS(DVec3::zero(), parentRotation, parentScale) *
+                               DMat3x4::fromTRS({1.0, 2.0, 3.0}, childRotation, DVec3::one());
+        const DDecomposition result = decompose(matrix);
+        CHECK(isFinite(result.transform) && isNormalized(result.transform.rotation));
+        CHECK(result.shear >= 0.0 && 1.0 >= result.shear);
+        // The X axis of the matrix keeps its direction, and the translation is untouched.
+        const DVec3 axis = normalize(matrix.column(0));
+        CHECK(1.0e-12 >= distance(forwardVector(result.transform.rotation), axis));
+        CHECK(result.transform.translation == matrix.translation());
+        const cysokl::Result<DTransform> strict = tryDecompose(matrix, 1.0e-3);
+        if (result.shear > 1.0e-3) {
+            ++sheared;
+            CHECK(!strict.ok() && strict.code() == toErrorCode(MathError::DegenerateInput));
+        } else {
+            CHECK(strict.ok());
+        }
+    }
+    CHECK(sheared > 1500);
+
+    Mat3x4 broken = Mat3x4::identity();
+    broken.r1.y = Constants<f32>::infinity;
+    CHECK(tryDecompose(broken).code() == toErrorCode(MathError::NonFiniteInput));
+    Mat4 projective = Mat4::identity();
+    projective.c0.w = 1.0f;
+    CHECK(tryDecompose(projective).code() == toErrorCode(MathError::DegenerateInput));
+    CHECK(tryDecompose(Mat4::fromTRS({1.0f, 2.0f, 3.0f}, Quat::identity(), {2.0f, 2.0f, 2.0f})).ok());
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Segment against triangle / box
+// ---------------------------------------------------------------------------------------------------
+/// Minimum over the segment of the distance from its points to `shape` (a convex function of the
+/// parameter): ternary search.
+template <typename Shape> [[nodiscard]] f64 referenceSegmentDistance(const DSegment& segment, const Shape& shape) {
+    f64 low = 0.0;
+    f64 high = 1.0;
+    for (int i = 0; i < 90; ++i) {
+        const f64 first = low + (high - low) / 3.0;
+        const f64 second = high - (high - low) / 3.0;
+        if (distanceSquared(shape, segment.pointAt(first)) > distanceSquared(shape, segment.pointAt(second))) {
+            low = first;
+        } else {
+            high = second;
+        }
+    }
+    return std::sqrt(distanceSquared(shape, segment.pointAt((low + high) * 0.5)));
+}
+
+[[nodiscard]] Triangle narrowed(const DTriangle& shape) {
+    return Triangle(shape);
+}
+[[nodiscard]] Aabb narrowed(const DAabb& shape) {
+    return Aabb(shape);
+}
+
+template <typename Shape, typename MakeShape>
+void checkSegmentDistance(const char* label, u64 seed, MakeShape&& makeShape) {
+    cysokl::Pcg32 rng(seed);
+    f64 worst = 0.0;
+    f64 worstOnShapes = 0.0;
+    f64 worstSingle = 0.0;
+    int crossing = 0;
+    int apart = 0;
+    const int count = 40000 / kWorkDivisor;
+    for (int i = 0; i < count; ++i) {
+        const Shape shape = makeShape(rng);
+        const DVec3 start = randomVec3(rng, 60.0);
+        const DVec3 end = randomVec3(rng, 60.0);
+        const DSegment segment{start, end};
+        const f64 reference = referenceSegmentDistance(segment, shape);
+
+        const DPointPair pair = closestPoints(segment, shape);
+        const f64 found = std::sqrt(pair.distanceSquared());
+        worst = (max)(worst, std::fabs(found - reference));
+        CHECK(std::sqrt(distanceSquared(segment, shape)) == found);
+        // The two points are on their shapes.
+        worstOnShapes = (max)(worstOnShapes, std::sqrt(distanceSquared(segment, pair.onFirst)));
+        worstOnShapes = (max)(worstOnShapes, std::sqrt(distanceSquared(shape, pair.onSecond)));
+        (reference > 1.0e-9 ? apart : crossing) += 1;
+
+        using SingleShape = decltype(narrowed(shape));
+        const SingleShape singleShape = narrowed(shape);
+        const f32 single = cyskalyr::sqrt(distanceSquared(Segment(segment), singleShape));
+        worstSingle = (max)(worstSingle, std::fabs(static_cast<f64>(single) - reference));
+    }
+    std::printf("       segment / %s: %d crossing, %d apart; distance error %.3g (f64), %.3g (f32); points off their "
+                "shapes by %.3g\n",
+                label, crossing, apart, worst, worstSingle, worstOnShapes);
+    CHECK(1.0e-8 >= worst);
+    CHECK(1.0e-9 >= worstOnShapes);
+    CHECK(2.0e-3 >= worstSingle);
+    CHECK(crossing > count / 100 && apart > count / 4);
+}
+
+CYSKALYR_TEST(SegmentDistancesMatchAMinimisation) {
+    checkSegmentDistance<DTriangle>("triangle", 721, [](cysokl::Pcg32& rng) {
+        const DVec3 center = randomVec3(rng, 20.0);
+        return randomTriangle(rng, center);
+    });
+    checkSegmentDistance<DAabb>("box", 722, [](cysokl::Pcg32& rng) {
+        const DVec3 center = randomVec3(rng, 20.0);
+        return randomBox(rng, center);
+    });
+}
+
+CYSKALYR_TEST(SegmentDistanceSpecialCases) {
+    const Triangle triangle{{0.0f, 0.0f, 0.0f}, {4.0f, 0.0f, 0.0f}, {0.0f, 4.0f, 0.0f}};
+    // Through the face: the crossing point, twice.
+    const PointPair through = closestPoints(Segment{{1.0f, 1.0f, -2.0f}, {1.0f, 1.0f, 2.0f}}, triangle);
+    CHECK((through.onFirst == Vec3{1.0f, 1.0f, 0.0f}) && through.onSecond == through.onFirst);
+    // Parallel above the face: distance 3, whichever point of the segment is reported.
+    CHECK_EQ(distanceSquared(Segment{{0.5f, 0.5f, 3.0f}, {1.5f, 0.5f, 3.0f}}, triangle), 9.0f);
+    // In the plane of the triangle, across it: distance 0 (through an edge).
+    CHECK_EQ(distanceSquared(Segment{{-1.0f, 1.0f, 0.0f}, {5.0f, 1.0f, 0.0f}}, triangle), 0.0f);
+    // A segment reduced to a point, and a degenerate triangle (a segment).
+    CHECK_EQ(distanceSquared(Segment{{1.0f, 1.0f, 5.0f}, {1.0f, 1.0f, 5.0f}}, triangle), 25.0f);
+    const Triangle flat{{0.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, {4.0f, 0.0f, 0.0f}};
+    CHECK_EQ(distanceSquared(Segment{{1.0f, 3.0f, 0.0f}, {3.0f, 3.0f, 0.0f}}, flat), 9.0f);
+
+    const Aabb box{{0.0f, 0.0f, 0.0f}, {2.0f, 2.0f, 2.0f}};
+    CHECK_EQ(distanceSquared(Segment{{-3.0f, 1.0f, 1.0f}, {5.0f, 1.0f, 1.0f}}, box), 0.0f);      // through
+    CHECK_EQ(distanceSquared(Segment{{0.5f, 0.5f, 0.5f}, {1.0f, 1.0f, 1.0f}}, box), 0.0f);       // inside
+    CHECK_EQ(distanceSquared(Segment{{-1.0f, 5.0f, 1.0f}, {3.0f, 5.0f, 1.0f}}, box), 9.0f);      // above a face
+    CHECK_EQ(distanceSquared(Segment{{3.0f, 5.0f, -1.0f}, {5.0f, 3.0f, -1.0f}}, box), 9.0f);     // nearest to a corner
+    CHECK(overlaps(Capsule{{-1.0f, 5.0f, 1.0f}, {3.0f, 5.0f, 1.0f}, 3.0f}, box));
+    CHECK(!overlaps(box, Capsule{{-1.0f, 5.0f, 1.0f}, {3.0f, 5.0f, 1.0f}, 2.9f}));
+    CHECK(overlaps(Sphere{{1.0f, 1.0f, 2.0f}, 2.0f}, triangle) && !overlaps(triangle, Sphere{{1.0f, 1.0f, 2.1f}, 2.0f}));
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Sweeps: reference by root finding on the gap between the shapes
+// ---------------------------------------------------------------------------------------------------
+// Distance between the "cores" of two shapes (centre of a sphere, axis of a capsule, the box, the
+// triangle or the plane themselves), from the static queries only.
+[[nodiscard]] f64 coreDistance(const DVec3& point, const DPlane& obstacle) {
+    return std::fabs(signedDistance(obstacle, point));
+}
+[[nodiscard]] f64 coreDistance(const DVec3& point, const DSphere& obstacle) {
+    return distance(point, obstacle.center);
+}
+[[nodiscard]] f64 coreDistance(const DVec3& point, const DCapsule& obstacle) {
+    return std::sqrt(distanceSquared(obstacle.axis(), point));
+}
+[[nodiscard]] f64 coreDistance(const DVec3& point, const DAabb& obstacle) {
+    return std::sqrt(distanceSquared(obstacle, point));
+}
+[[nodiscard]] f64 coreDistance(const DVec3& point, const DTriangle& obstacle) {
+    return std::sqrt(distanceSquared(obstacle, point));
+}
+[[nodiscard]] f64 coreDistance(const DSegment& axis, const DPlane& obstacle) {
+    const f64 first = signedDistance(obstacle, axis.a);
+    const f64 second = signedDistance(obstacle, axis.b);
+    return first * second > 0.0 ? (min)(std::fabs(first), std::fabs(second)) : 0.0;
+}
+[[nodiscard]] f64 coreDistance(const DSegment& axis, const DSphere& obstacle) {
+    return std::sqrt(distanceSquared(axis, obstacle.center));
+}
+[[nodiscard]] f64 coreDistance(const DSegment& axis, const DCapsule& obstacle) {
+    return std::sqrt(distanceSquared(axis, obstacle.axis()));
+}
+[[nodiscard]] f64 coreDistance(const DSegment& axis, const DAabb& obstacle) {
+    return std::sqrt(distanceSquared(axis, obstacle));
+}
+[[nodiscard]] f64 coreDistance(const DSegment& axis, const DTriangle& obstacle) {
+    return std::sqrt(distanceSquared(axis, obstacle));
+}
+[[nodiscard]] f64 pointDistance(const DVec3& core, const DVec3& point) {
+    return distance(core, point);
+}
+[[nodiscard]] f64 pointDistance(const DSegment& core, const DVec3& point) {
+    return std::sqrt(distanceSquared(core, point));
+}
+
+[[nodiscard]] f64 radiusOf(const DPlane&) {
+    return 0.0;
+}
+[[nodiscard]] f64 radiusOf(const DAabb&) {
+    return 0.0;
+}
+[[nodiscard]] f64 radiusOf(const DTriangle&) {
+    return 0.0;
+}
+[[nodiscard]] f64 radiusOf(const DSphere& shape) {
+    return shape.radius;
+}
+[[nodiscard]] f64 radiusOf(const DCapsule& shape) {
+    return shape.radius;
+}
+[[nodiscard]] DVec3 coreAt(const DSphere& moving, const DVec3& shift) {
+    return moving.center + shift;
+}
+[[nodiscard]] DSegment coreAt(const DCapsule& moving, const DVec3& shift) {
+    return {moving.a + shift, moving.b + shift};
+}
+
+struct Reference {
+    bool hit = false;
+    f64 time = 0.0;
+    /// How far the case is from changing its answer: the gap at the start, the smallest gap of a
+    /// miss, or the deepest overlap reached by a hit.
+    f64 margin = 0.0;
+};
+
+/// First zero in [0, 1] of the convex function `gap` (negative = overlapping).
+template <typename Gap> [[nodiscard]] Reference referenceSweep(const Gap& gap) {
+    const f64 start = gap(0.0);
+    if (0.0 >= start) {
+        return {true, 0.0, -start};
+    }
+    f64 low = 0.0;
+    f64 high = 1.0;
+    for (int i = 0; i < 70; ++i) {
+        const f64 first = low + (high - low) / 3.0;
+        const f64 second = high - (high - low) / 3.0;
+        if (gap(first) > gap(second)) {
+            low = first;
+        } else {
+            high = second;
+        }
+    }
+    const f64 lowest = (low + high) * 0.5;
+    const f64 smallest = gap(lowest);
+    if (smallest > 0.0) {
+        return {false, 0.0, smallest};
+    }
+    f64 outside = 0.0;
+    f64 inside = lowest;
+    for (int i = 0; i < 60; ++i) {
+        const f64 middle = (outside + inside) * 0.5;
+        (gap(middle) > 0.0 ? outside : inside) = middle;
+    }
+    return {true, inside, (min)(start, -smallest)};
+}
+
+template <typename Moving, typename Obstacle> struct SweepCase {
+    Moving moving;
+    DVec3 displacement;
+    Obstacle obstacle;
+};
+
+/// Cases aimed roughly at the obstacle, so that hits and misses are both frequent.
+template <typename Moving, typename Obstacle, typename MakeMoving, typename MakeObstacle>
+[[nodiscard]] std::vector<SweepCase<Moving, Obstacle>> makeSweepCases(u64 seed, int count, MakeMoving&& makeMoving,
+                                                                     MakeObstacle&& makeObstacle) {
+    cysokl::Pcg32 rng(seed);
+    std::vector<SweepCase<Moving, Obstacle>> cases;
+    cases.reserve(static_cast<usize>(count));
+    for (int i = 0; i < count; ++i) {
+        const DVec3 from = randomVec3(rng, 70.0);
+        const DVec3 target = randomVec3(rng, 30.0);
+        const Moving moving = makeMoving(rng, from);
+        const Obstacle obstacle = makeObstacle(rng, target);
+        const f64 reach = randomRange(rng, 0.2, 1.6);
+        const DVec3 scatter = randomVec3(rng, 25.0);
+        // One case in thirty-two does not move at all.
+        const bool still = rng.rangeInt(0, 31) == 0;
+        cases.push_back({moving, still ? DVec3::zero() : (target - from) * reach + scatter, obstacle});
+    }
+    return cases;
+}
+
+struct SweepTolerances {
+    f64 margin; ///< cases closer than this to changing their answer are not compared
+    f64 time;
+    f64 length;
+};
+
+// The same shape in the precision T. (Plain overloads: a template template parameter constrained
+// by a concept crashes the Clang 18 of the Android NDK.)
+template <Real T> [[nodiscard]] TSphere<T> inPrecision(const DSphere& shape) {
+    return TSphere<T>(shape);
+}
+template <Real T> [[nodiscard]] TCapsule<T> inPrecision(const DCapsule& shape) {
+    return TCapsule<T>(shape);
+}
+template <Real T> [[nodiscard]] TPlane<T> inPrecision(const DPlane& shape) {
+    return TPlane<T>(shape);
+}
+template <Real T> [[nodiscard]] TAabb<T> inPrecision(const DAabb& shape) {
+    return TAabb<T>(shape);
+}
+template <Real T> [[nodiscard]] TTriangle<T> inPrecision(const DTriangle& shape) {
+    return TTriangle<T>(shape);
+}
+
+template <Real T, typename Moving, typename Obstacle>
+void checkSweeps(const char* label, const std::vector<SweepCase<Moving, Obstacle>>& cases,
+                 const SweepTolerances& tolerance) {
+    int hits = 0;
+    int misses = 0;
+    int borderline = 0;
+    int disagreements = 0;
+    f64 worstTime = 0.0;
+    f64 worstContact = 0.0;
+    f64 worstNormal = 0.0;
+    for (const auto& c : cases) {
+        const f64 radii = radiusOf(c.moving) + radiusOf(c.obstacle);
+        const Reference reference = referenceSweep(
+            [&](f64 time) { return coreDistance(coreAt(c.moving, c.displacement * time), c.obstacle) - radii; });
+        const TSweepHit<T> hit =
+            sweep(inPrecision<T>(c.moving), TVec3<T>(c.displacement), inPrecision<T>(c.obstacle));
+        if (tolerance.margin > reference.margin) {
+            ++borderline;
+            continue;
+        }
+        if (hit.hit != reference.hit) {
+            if (disagreements++ == 0) {
+                std::printf("       %s: first disagreement: sweep %d at %.9g, reference %d at %.9g (margin %.3g)\n", label,
+                            hit.hit ? 1 : 0, static_cast<f64>(hit.time), reference.hit ? 1 : 0, reference.time,
+                            reference.margin);
+            }
+            continue;
+        }
+        if (!hit.hit) {
+            ++misses;
+            continue;
+        }
+        ++hits;
+        const f64 time = static_cast<f64>(hit.time);
+        worstTime = (max)(worstTime, std::fabs(time - reference.time));
+        if (reference.time > 0.0) {
+            // At the reported time: the contact point is on the obstacle's surface and on the moving
+            // shape's surface, and the normal leads from it to the moving shape's core.
+            const DVec3 point(hit.point);
+            const DVec3 normal(hit.normal);
+            const auto core = coreAt(c.moving, c.displacement * time);
+            worstContact = (max)(worstContact, std::fabs(coreDistance(point, c.obstacle) - radiusOf(c.obstacle)));
+            worstContact = (max)(worstContact, std::fabs(pointDistance(core, point) - radiusOf(c.moving)));
+            worstNormal = (max)(worstNormal, std::fabs(length(normal) - 1.0));
+            worstNormal = (max)(worstNormal, pointDistance(core, point + normal * radiusOf(c.moving)) /
+                                                 (max)(radiusOf(c.moving), 1.0));
+            // A first contact is never reached while moving away from the obstacle.
+            CHECK(tolerance.length * length(c.displacement) >= dot(normal, c.displacement));
+        }
+    }
+    std::printf("       %-20s %s: %d hits, %d misses, %d borderline; time %.3g, contact %.3g, normal %.3g\n", label,
+                sizeof(T) == 8 ? "f64" : "f32", hits, misses, borderline, worstTime, worstContact, worstNormal);
+    CHECK_EQ(disagreements, 0);
+    CHECK(tolerance.time >= worstTime);
+    CHECK(tolerance.length >= worstContact);
+    CHECK(tolerance.length >= worstNormal);
+    const int total = static_cast<int>(cases.size());
+    CHECK(hits > total / 16 && misses > total / 8);
+    CHECK(total / 4 > borderline);
+}
+
+constexpr SweepTolerances kDoubleTolerance{1.0e-3, 1.0e-9, 1.0e-9};
+constexpr SweepTolerances kSingleTolerance{0.1, 2.0e-4, 1.0e-2};
+
+template <typename Moving, typename Obstacle, typename MakeMoving, typename MakeObstacle>
+void checkSweepPair(const char* label, u64 seed, int count, MakeMoving&& makeMoving, MakeObstacle&& makeObstacle) {
+    const auto cases = makeSweepCases<Moving, Obstacle>(seed, count / kWorkDivisor, makeMoving, makeObstacle);
+    checkSweeps<f64, Moving, Obstacle>(label, cases, kDoubleTolerance);
+    checkSweeps<f32, Moving, Obstacle>(label, cases, kSingleTolerance);
+}
+
+CYSKALYR_TEST(SphereSweepsMatchTheGapFunction) {
+    checkSweepPair<DSphere, DPlane>("sphere / plane", 731, 24000, randomSphere, randomPlane);
+    checkSweepPair<DSphere, DSphere>("sphere / sphere", 732, 24000, randomSphere, randomSphere);
+    checkSweepPair<DSphere, DCapsule>("sphere / capsule", 733, 24000, randomSphere, randomCapsule);
+    checkSweepPair<DSphere, DAabb>("sphere / box", 734, 24000, randomSphere, randomBox);
+    checkSweepPair<DSphere, DTriangle>("sphere / triangle", 735, 24000, randomSphere, randomTriangle);
+}
+
+CYSKALYR_TEST(CapsuleSweepsMatchTheGapFunction) {
+    checkSweepPair<DCapsule, DPlane>("capsule / plane", 741, 24000, randomCapsule, randomPlane);
+    checkSweepPair<DCapsule, DSphere>("capsule / sphere", 742, 24000, randomCapsule, randomSphere);
+    checkSweepPair<DCapsule, DCapsule>("capsule / capsule", 743, 24000, randomCapsule, randomCapsule);
+    checkSweepPair<DCapsule, DAabb>("capsule / box", 744, 12000, randomCapsule, randomBox);
+    checkSweepPair<DCapsule, DTriangle>("capsule / triangle", 745, 16000, randomCapsule, randomTriangle);
+}
+
+CYSKALYR_TEST(BoxSweepMatchesTheGapFunction) {
+    cysokl::Pcg32 rng(751);
+    int hits = 0;
+    int misses = 0;
+    int borderline = 0;
+    f64 worstTime = 0.0;
+    const int count = 24000 / kWorkDivisor;
+    for (int i = 0; i < count; ++i) {
+        const DVec3 from = randomVec3(rng, 70.0);
+        const DVec3 target = randomVec3(rng, 30.0);
+        const DAabb moving = randomBox(rng, from);
+        const DAabb obstacle = randomBox(rng, target);
+        const f64 reach = randomRange(rng, 0.2, 1.6);
+        const DVec3 scatter = randomVec3(rng, 25.0);
+        // One case in eight moves along a single axis.
+        const usize axis = static_cast<usize>(rng.rangeInt(0, 23));
+        DVec3 displacement = (target - from) * reach + scatter;
+        if (3 > axis) {
+            const f64 kept = displacement[axis];
+            displacement = DVec3::zero();
+            displacement[axis] = kept;
+        }
+        // Signed distance between two boxes: the gaps along the three axes combined when they are
+        // apart, minus the depth of the shallowest overlap when they intersect.
+        const auto gap = [&](f64 time) {
+            const DAabb moved = translated(moving, displacement * time);
+            f64 squared = 0.0;
+            f64 deepest = -Constants<f64>::infinity;
+            for (usize k = 0; k < 3; ++k) {
+                const f64 apart = (max)(obstacle.lower[k] - moved.upper[k], moved.lower[k] - obstacle.upper[k]);
+                deepest = (max)(deepest, apart);
+                squared += apart > 0.0 ? apart * apart : 0.0;
+            }
+            return squared > 0.0 ? std::sqrt(squared) : deepest;
+        };
+        const Reference reference = referenceSweep(gap);
+        const DSweepHit hit = sweep(moving, displacement, obstacle);
+        const SweepHit single = sweep(Aabb(moving), Vec3(displacement), Aabb(obstacle));
+        if (0.05 > reference.margin) {
+            ++borderline;
+            continue;
+        }
+        CHECK(hit.hit == reference.hit);
+        CHECK(single.hit == reference.hit);
+        if (!hit.hit || !reference.hit) {
+            ++misses;
+            continue;
+        }
+        ++hits;
+        worstTime = (max)(worstTime, std::fabs(hit.time - reference.time));
+        CHECK(2.0e-3 >= std::fabs(static_cast<f64>(single.time) - reference.time));
+        if (reference.time > 0.0) {
+            // The normal is an axis, against the motion; the contact point is on the obstacle and on
+            // the moving box at that time.
+            CHECK(lengthSquared(hit.normal) == 1.0 && 0.0 > dot(hit.normal, displacement));
+            CHECK(1.0e-9 >= std::sqrt(distanceSquared(obstacle, hit.point)));
+            CHECK(1.0e-6 >= std::sqrt(distanceSquared(translated(moving, displacement * hit.time), hit.point)));
+        }
+    }
+    std::printf("       box / box: %d hits, %d misses, %d borderline; time error %.3g\n", hits, misses, borderline,
+                worstTime);
+    CHECK(1.0e-9 >= worstTime);
+    CHECK(hits > count / 8 && misses > count / 8);
+}
+
+CYSKALYR_TEST(RayAgainstCapsuleMatchesTheGapFunction) {
+    cysokl::Pcg32 rng(761);
+    int hits = 0;
+    int misses = 0;
+    f64 worst = 0.0;
+    f64 worstSingle = 0.0;
+    const f64 range = 400.0; // the reference looks this far along the ray
+    const int count = 24000 / kWorkDivisor;
+    for (int i = 0; i < count; ++i) {
+        const DVec3 origin = randomVec3(rng, 70.0);
+        const DVec3 target = randomVec3(rng, 30.0);
+        const DCapsule capsule = randomCapsule(rng, target);
+        const DVec3 scatter = randomVec3(rng, 12.0);
+        const DRay ray = DRay::fromTo(origin, target + scatter);
+        const Reference reference = referenceSweep([&](f64 time) {
+            return std::sqrt(distanceSquared(capsule.axis(), ray.pointAt(time * range))) - capsule.radius;
+        });
+        const TRayHit<f64> hit = intersect(ray, capsule);
+        const RayHit single = intersect(Ray(ray), Capsule(capsule));
+        if (0.1 > reference.margin) {
+            continue;
+        }
+        CHECK(hit.hit == reference.hit);
+        CHECK(single.hit == reference.hit);
+        if (!hit.hit || !reference.hit) {
+            ++misses;
+            continue;
+        }
+        ++hits;
+        worst = (max)(worst, std::fabs(hit.distance - reference.time * range));
+        worstSingle = (max)(worstSingle, std::fabs(static_cast<f64>(single.distance) - reference.time * range));
+        CHECK(contains(DCapsule{capsule.a, capsule.b, capsule.radius + 1.0e-6}, ray.pointAt(hit.distance)));
+    }
+    std::printf("       ray / capsule: %d hits, %d misses; distance error %.3g (f64), %.3g (f32)\n", hits, misses, worst,
+                worstSingle);
+    CHECK(1.0e-6 >= worst);
+    CHECK(5.0e-2 >= worstSingle);
+    CHECK(hits > count / 8 && misses > count / 8);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Same bits on every platform
+// ---------------------------------------------------------------------------------------------------
+void addHit(Digest& digest, const SweepHit& hit) {
+    digest.add(u64{hit.hit ? 1u : 0u});
+    if (hit.hit) {
+        digest.add(hit.time);
+        digest.add(hit.point.x);
+        digest.add(hit.point.y);
+        digest.add(hit.point.z);
+        digest.add(hit.normal.x);
+        digest.add(hit.normal.y);
+        digest.add(hit.normal.z);
+    }
+}
+
+CYSKALYR_TEST(ResultsAreTheSameEverywhere) {
+    // Fixed number of cases (not scaled by the build type): the digest is compared with a constant.
+    cysokl::Pcg32 rng(771);
+    Digest digest;
+    int hits = 0;
+    for (int i = 0; i < 3000; ++i) {
+        const DVec3 from = randomVec3(rng, 70.0);
+        const DVec3 target = randomVec3(rng, 30.0);
+        const Sphere ball(randomSphere(rng, from));
+        const Capsule body(randomCapsule(rng, from));
+        const Aabb crate(randomBox(rng, from));
+        const Plane plane(randomPlane(rng, target));
+        const Sphere sphere(randomSphere(rng, target));
+        const Capsule capsule(randomCapsule(rng, target));
+        const Aabb box(randomBox(rng, target));
+        const Triangle triangle(randomTriangle(rng, target));
+        const f64 reach = randomRange(rng, 0.2, 1.6);
+        const DVec3 scatter = randomVec3(rng, 25.0);
+        const Vec3 move((target - from) * reach + scatter);
+
+        const SweepHit results[] = {
+            sweep(ball, move, plane),    sweep(ball, move, sphere), sweep(ball, move, capsule), sweep(ball, move, box),
+            sweep(ball, move, triangle), sweep(body, move, plane),  sweep(body, move, sphere),  sweep(body, move, capsule),
+            sweep(body, move, box),      sweep(body, move, triangle), sweep(crate, move, box),
+        };
+        for (const SweepHit& hit : results) {
+            addHit(digest, hit);
+            hits += hit.hit ? 1 : 0;
+        }
+        const PointPair nearTriangle = closestPoints(body.axis(), triangle);
+        const PointPair nearBox = closestPoints(body.axis(), box);
+        digest.add(nearTriangle.distanceSquared());
+        digest.add(nearBox.distanceSquared());
+
+        // A decomposition and a picking ray on the same inputs.
+        const Quat rotation(randomRotation(rng));
+        const Vec3 scale{static_cast<f32>(randomRange(rng, -3.0, 3.0)), static_cast<f32>(randomRange(rng, 0.1, 3.0)),
+                         static_cast<f32>(randomRange(rng, 0.1, 3.0))};
+        const Decomposition parts = decompose(Mat3x4::fromTRS(Vec3(target), rotation, scale));
+        digest.add(parts.transform.rotation.x);
+        digest.add(parts.transform.rotation.y);
+        digest.add(parts.transform.rotation.z);
+        digest.add(parts.transform.rotation.w);
+        digest.add(parts.transform.scale.x);
+        digest.add(parts.transform.scale.y);
+        digest.add(parts.transform.scale.z);
+        digest.add(parts.shear);
+
+        const f32 fieldOfView = static_cast<f32>(randomRange(rng, 0.5, 1.8));
+        const f32 pixelX = static_cast<f32>(randomRange(rng, 0.0, 1920.0));
+        const f32 pixelY = static_cast<f32>(randomRange(rng, 0.0, 1080.0));
+        const Viewport viewport{0.0f, 0.0f, 1920.0f, 1080.0f};
+        const Mat4 viewProjection = perspectiveReversedZ(fieldOfView, viewport.aspect(), 10.0f, ClipSpaceY::Up) *
+                                    viewMatrix(Vec3::zero(), rotation);
+        const Ray ray = screenRay(inverse(viewProjection), viewport, ClipSpaceY::Up, Vec2{pixelX, pixelY});
+        digest.add(ray.origin.x);
+        digest.add(ray.origin.y);
+        digest.add(ray.origin.z);
+        digest.add(ray.direction.x);
+        digest.add(ray.direction.y);
+        digest.add(ray.direction.z);
+        const ScreenPoint screen = worldToScreen(viewProjection, viewport, ClipSpaceY::Up, ray.pointAt(500.0f));
+        digest.add(screen.pixel.x);
+        digest.add(screen.pixel.y);
+        digest.add(screen.depth);
+    }
+    std::printf("       engine tools: %d sweep hits of %d, digest 0x%016llX\n", hits, 3000 * 11,
+                static_cast<unsigned long long>(digest.value()));
+    CHECK(hits > 3000);
+    CHECK_EQ(digest.value(), u64{0xF14F37F211D0B339ull}); // identical on every platform
+}
+
+} // namespace
+
+} // namespace cyskalyr::tests
+
+int main(int argc, char** argv) {
+    return cyskalyr::test::runAll("cyskalyr_engine_tools_regression", argc, argv);
+}

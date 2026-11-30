@@ -517,6 +517,165 @@ void measureLayoutSensitivity() {
     (void)selectKernels();
 }
 
+/// The same kernels with KernelArithmetic::Exact and KernelArithmetic::Fused, on every tier that
+/// has a fused multiply-add.
+void measureFusedArithmetic() {
+    header("Fused arithmetic (KernelArithmetic::Fused) against exact");
+    std::printf("  ns per element; (xN) = speed-up of the fused kernel over the exact one\n");
+    constexpr usize kCount = 4096;
+    constexpr usize kMatrices = 1024;
+    cysokl::Pcg32 rng(2027);
+    const Mat3x4 matrix =
+        Mat3x4::fromTRS(Vec3{100.0f, 200.0f, 300.0f}, Quat::fromAxisAngle(normalize(Vec3{1.0f, 2.0f, 3.0f}), 0.7f),
+                        Vec3{1.5f, 2.0f, 0.5f});
+    const Mat4 projection = perspectiveReversedZ(radians(70.0f), 16.0f / 9.0f, 10.0f, ClipSpaceY::Up) *
+                            viewMatrix(Vec3{10.0f, 20.0f, 30.0f}, Quat::fromAxisAngle(Vec3::up(), 0.3f));
+    const Frustum frustum = Frustum::fromViewProjection(projection);
+    std::vector<Vec3> in(kCount);
+    std::vector<Vec3> out(kCount);
+    std::vector<Vec4> clip(kCount);
+    std::vector<f32> x(kCount), y(kCount), z(kCount), ox(kCount), oy(kCount), oz(kCount);
+    std::vector<f32> ex(kCount), ey(kCount), ez(kCount), radius(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        in[i] = Vec3{randomCoordinate(rng), randomCoordinate(rng), randomCoordinate(rng)};
+        x[i] = in[i].x;
+        y[i] = in[i].y;
+        z[i] = in[i].z;
+        ex[i] = rng.rangeFloat(10.0f, 400.0f);
+        ey[i] = rng.rangeFloat(10.0f, 400.0f);
+        ez[i] = rng.rangeFloat(10.0f, 400.0f);
+        radius[i] = rng.rangeFloat(10.0f, 400.0f);
+    }
+    std::vector<Mat4> a4(kMatrices), o4(kMatrices);
+    std::vector<Mat3x4> a3(kMatrices), o3(kMatrices);
+    for (usize i = 0; i < kMatrices; ++i) {
+        a3[i] = Mat3x4::fromTRS(Vec3{randomCoordinate(rng), randomCoordinate(rng), randomCoordinate(rng)},
+                                Quat::fromAxisAngle(Vec3::up(), rng.rangeFloat(-3.0f, 3.0f)), Vec3{1.0f, 2.0f, 3.0f});
+        a4[i] = a3[i].toMat4();
+    }
+    std::vector<u64> bits(visibilityWordCount(kCount));
+
+    const auto both = [](const char* name, usize count, const auto& kernel) {
+        const double n = static_cast<double>(count);
+        const double exact = nsPerOp([&] { kernel(KernelArithmetic::Exact); }, n);
+        const double fused = nsPerOp([&] { kernel(KernelArithmetic::Fused); }, n);
+        std::printf("    %-30s exact %5.2f | fused %5.2f (x%.2f)\n", name, exact, fused, exact / fused);
+    };
+    int tiers = 0;
+    for (const CpuBackend tier : kTiers) {
+        if (!hasKernelBackend(tier)) {
+            continue;
+        }
+        cysokl::setMaxCpuBackend(tier);
+        (void)selectKernels();
+        if (!fusedKernelsAvailable()) {
+            continue;
+        }
+        ++tiers;
+        std::printf("  %s\n", cysokl::toString(tier));
+        both("transformPoints (Mat3x4, AoS)", kCount, [&](KernelArithmetic mode) {
+            transformPoints(matrix, in.data(), out.data(), kCount, mode);
+            sink(out[kCount / 2]);
+        });
+        both("transformPoints (Mat3x4, SoA)", kCount, [&](KernelArithmetic mode) {
+            transformPoints(matrix, ConstVec3Soa{x.data(), y.data(), z.data()}, Vec3Soa{ox.data(), oy.data(), oz.data()},
+                            kCount, mode);
+            sink(ox[kCount / 2]);
+        });
+        both("transformPointsToClip (Mat4)", kCount, [&](KernelArithmetic mode) {
+            transformPointsToClip(projection, in.data(), clip.data(), kCount, mode);
+            sink(clip[kCount / 2]);
+        });
+        both("multiply (Mat4 * Mat4[])", kMatrices, [&](KernelArithmetic mode) {
+            multiply(projection, a4.data(), o4.data(), kMatrices, mode);
+            sink(o4[kMatrices / 2]);
+        });
+        both("multiply (Mat3x4 * Mat3x4[])", kMatrices, [&](KernelArithmetic mode) {
+            multiply(matrix, a3.data(), o3.data(), kMatrices, mode);
+            sink(o3[kMatrices / 2]);
+        });
+        both("cullAabbs", kCount, [&](KernelArithmetic mode) {
+            sink(cullAabbs(frustum, ConstAabbSoa{x.data(), y.data(), z.data(), ex.data(), ey.data(), ez.data()},
+                           bits.data(), kCount, mode));
+        });
+        both("cullSpheres", kCount, [&](KernelArithmetic mode) {
+            sink(cullSpheres(frustum, ConstSphereSoa{x.data(), y.data(), z.data(), radius.data()}, bits.data(), kCount,
+                             mode));
+        });
+    }
+    cysokl::resetMaxCpuBackend();
+    (void)selectKernels();
+    if (tiers == 0) {
+        std::printf("  no tier with a fused multiply-add on this machine: Fused runs the exact kernels\n");
+    }
+}
+
+/// Swept tests, decomposition and picking: one call each, on 1024 random inputs.
+void measureEngineTools() {
+    header("Engine tools (one call, f32)");
+    cysokl::Pcg32 rng(12);
+    constexpr usize kCount = 1024;
+    std::vector<Sphere> balls(kCount);
+    std::vector<Capsule> bodies(kCount);
+    std::vector<Aabb> crates(kCount);
+    std::vector<Vec3> moves(kCount);
+    std::vector<Triangle> triangles(kCount);
+    std::vector<Aabb> boxes(kCount);
+    std::vector<Mat3x4> matrices(kCount);
+    std::vector<Vec2> pixels(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        const Vec3 from{rng.rangeFloat(-70.0f, 70.0f), rng.rangeFloat(-70.0f, 70.0f), rng.rangeFloat(-70.0f, 70.0f)};
+        const Vec3 target{rng.rangeFloat(-30.0f, 30.0f), rng.rangeFloat(-30.0f, 30.0f), rng.rangeFloat(-30.0f, 30.0f)};
+        const Vec3 half{rng.rangeFloat(-10.0f, 10.0f), rng.rangeFloat(-10.0f, 10.0f), rng.rangeFloat(-10.0f, 10.0f)};
+        const Vec3 extents{rng.rangeFloat(1.0f, 15.0f), rng.rangeFloat(1.0f, 15.0f), rng.rangeFloat(1.0f, 15.0f)};
+        const Vec3 a{rng.rangeFloat(-25.0f, 25.0f), rng.rangeFloat(-25.0f, 25.0f), rng.rangeFloat(-25.0f, 25.0f)};
+        const Vec3 b{rng.rangeFloat(-25.0f, 25.0f), rng.rangeFloat(-25.0f, 25.0f), rng.rangeFloat(-25.0f, 25.0f)};
+        const Vec3 c{rng.rangeFloat(-25.0f, 25.0f), rng.rangeFloat(-25.0f, 25.0f), rng.rangeFloat(-25.0f, 25.0f)};
+        const f32 size = rng.rangeFloat(1.0f, 6.0f);
+        const Quat rotation = randomRotation(rng);
+        balls[i] = Sphere{from, size};
+        bodies[i] = Capsule{from - half, from + half, size};
+        crates[i] = Aabb::fromCenterExtents(from, extents);
+        moves[i] = (target - from) * 1.2f;
+        triangles[i] = Triangle{target + a, target + b, target + c};
+        boxes[i] = Aabb::fromCenterExtents(target, extents);
+        matrices[i] = Mat3x4::fromTRS(target, rotation, extents);
+        pixels[i] = Vec2{rng.rangeFloat(0.0f, 1920.0f), rng.rangeFloat(0.0f, 1080.0f)};
+    }
+    const double n = static_cast<double>(kCount);
+    const auto each = [&](const char* name, const auto& call) {
+        const double ns = nsPerOp(
+            [&] {
+                for (usize i = 0; i < kCount; ++i) {
+                    call(i);
+                }
+            },
+            n);
+        std::printf("  %-34s %8.2f ns\n", name, ns);
+    };
+    each("sweep(Sphere, Triangle)", [&](usize i) { sink(sweep(balls[i], moves[i], triangles[i])); });
+    each("sweep(Sphere, Aabb)", [&](usize i) { sink(sweep(balls[i], moves[i], boxes[i])); });
+    each("sweep(Capsule, Triangle)", [&](usize i) { sink(sweep(bodies[i], moves[i], triangles[i])); });
+    each("sweep(Capsule, Aabb)", [&](usize i) { sink(sweep(bodies[i], moves[i], boxes[i])); });
+    each("sweep(Capsule, Capsule)",
+         [&](usize i) { sink(sweep(bodies[i], moves[i], Capsule{triangles[i].a, triangles[i].b, 3.0f})); });
+    each("sweep(Aabb, Aabb)", [&](usize i) { sink(sweep(crates[i], moves[i], boxes[i])); });
+    // Moving away from the obstacle: rejected by the bounding boxes.
+    each("sweep(Capsule, Triangle), far", [&](usize i) { sink(sweep(bodies[i], -moves[i], triangles[i])); });
+    each("sweep(Capsule, Aabb), far", [&](usize i) { sink(sweep(bodies[i], -moves[i], boxes[i])); });
+    each("closestPoints(Segment, Triangle)", [&](usize i) { sink(closestPoints(bodies[i].axis(), triangles[i])); });
+    each("closestPoints(Segment, Aabb)", [&](usize i) { sink(closestPoints(bodies[i].axis(), boxes[i])); });
+    each("intersect(Ray, Capsule)", [&](usize i) {
+        sink(intersect(Ray{balls[i].center, Vec3{1.0f, 0.0f, 0.0f}}, Capsule{triangles[i].a, triangles[i].b, 3.0f}));
+    });
+    each("decompose(Mat3x4)", [&](usize i) { sink(decompose(matrices[i])); });
+    const Viewport viewport{0.0f, 0.0f, 1920.0f, 1080.0f};
+    const Mat4 inverseViewProjection =
+        inverse(perspectiveReversedZ(radians(70.0f), viewport.aspect(), 10.0f, ClipSpaceY::Up) *
+                viewMatrix(Vec3::zero(), Quat::fromAxisAngle(Vec3::up(), 0.3f)));
+    each("screenRay", [&](usize i) { sink(screenRay(inverseViewProjection, viewport, ClipSpaceY::Up, pixels[i])); });
+}
+
 int run(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--quick") == 0) {
@@ -533,9 +692,11 @@ int run(int argc, char** argv) {
     }
     std::printf("\n");
     measureKernels();
+    measureFusedArithmetic();
     measureLayoutSensitivity();
     measureElementaryFunctions();
     measureInlineTypes();
+    measureEngineTools();
     std::printf("\n");
     return 0;
 }

@@ -143,6 +143,61 @@ transformPoints(model, localPositions, worldPositions, count);
   that way in the scene.
 - Results are the same bits on every tier and equal to the one-element functions: a kernel can
   replace a loop anywhere without changing behaviour.
+- **Fused multiply-add is an explicit, per-call choice**: pass `KernelArithmetic::Fused` as the
+  last argument of a kernel that multiplies. Proposed rule for Core: `Exact` (the default) for
+  everything that feeds simulation, networking, replays or saved data; `Fused` only for what is
+  drawn and thrown away (culling, particles, debug shapes). Expose it to the game as a setting of
+  the renderer, not of the engine. `fusedKernelsAvailable()` is worth logging next to
+  `activeKernelBackend()`. Contract and measured gain:
+  [SimdAndDeterminism.md](SimdAndDeterminism.md), section 7.
+
+### Picking and screen positions
+
+```cpp
+#include <cyskalyr/conventions/Screen.h>
+const Viewport viewport{0.0f, 0.0f, width, height};                 // pixels, origin top-left, +y down
+const Mat4 viewProjection = projection * view;                      // camera-relative
+const Ray ray = screenRay(inverse(viewProjection), viewport, ClipSpaceY::Up, mousePixel);
+const DRay worldRay = toWorld(ray, cameraOrigin);                   // back to f64 world space
+const ScreenPoint label = worldToScreen(viewProjection, viewport, ClipSpaceY::Up, relativePoint);
+```
+
+`screenRay` works with the infinite, finite and orthographic projections; the ray starts on the
+near plane. `clipY` must be the value the projection was built with. Keep the matrices
+camera-relative: in f32 the inverse of a view-projection matrix built far from the origin loses
+the precision picking needs.
+
+### Matrix decomposition
+
+```cpp
+#include <cyskalyr/linear/Decomposition.h>
+const Decomposition parts = decompose(importedMatrix);              // Mat3x4, affine Mat4 or Mat3
+cysokl::Result<Transform> strict = tryDecompose(importedMatrix);    // fails on shear, NaN, infinity
+```
+
+`decompose` never fails: a zero scale gives a valid rotation, a mirror comes back as a negative
+X scale, and a matrix with shear gives the closest `Transform` with `parts.shear` telling how far
+it was (the largest cosine between two axes). Asset import should use `tryDecompose` and keep a
+`Mat3x4` for the nodes it refuses.
+
+### Swept tests
+
+```cpp
+#include <cyskalyr/geom/Sweeps.h>
+const SweepHit hit = sweep(capsule, displacement, triangle);        // also Plane, Sphere, Capsule, Aabb
+if (hit) { position += displacement * hit.time; slideAlong(hit.normal); }
+```
+
+Moving sphere or capsule against plane, sphere, capsule, box and triangle; moving box against
+box. Translation only. `time` is the fraction of the displacement at the first contact (0 when
+already overlapping), `point` is on the obstacle, `normal` points from the obstacle to the moving
+shape. Closed form, no iteration and no tolerance to tune; results are the same bits everywhere.
+Also new: `closestPoints(segment, triangle | box)`, `overlaps(capsule, triangle | box)`,
+`overlaps(sphere, triangle)`, `intersect(ray, capsule)`.
+
+These are narrow-phase tests: a path that stays away from the obstacle is rejected by one
+bounding-box test, but a contact costs up to a microsecond and a half for a capsule against a box
+(figures in [Validation.md](Validation.md)). Core's broad phase must select the candidates.
 
 ### Errors
 
@@ -173,6 +228,7 @@ anything that must replay.
 | All inline functions | pure: no shared state |
 | Batch kernels | thread-safe, re-entrant |
 | `selectKernels` | thread-safe; may be called while kernels run |
+| `KernelArithmetic::Exact` and `Fused` | may be mixed freely between calls and between threads |
 | Random distributions | not thread-safe per generator (the generator is the state) |
 
 ## 6. ABI and stability guarantees (0.x)
@@ -198,6 +254,13 @@ anything that must replay.
 - No SVE kernels (an SVE machine runs the NEON kernels) and no 32-bit targets.
 - The kernels cover the operations listed above only: there is no batch quaternion, skinning
   or matrix-inverse kernel yet.
+- `KernelArithmetic::Fused` is reproducible among CPUs that have a fused multiply-add, not with
+  the others, and never equal to `Exact`. Its gain is small (0 to 20 % measured on one x86-64
+  machine). Do not use it for anything that leaves the frame.
+- The swept tests translate, they do not rotate, and there is no moving box against a triangle
+  nor any oriented box. A capsule against a box is the slow one (about sixty to eighty
+  elementary tests when the path comes near). With a zero radius the contact normal is not
+  meaningful: cast a ray instead.
 - Kernel speed depends on where the arrays are in memory (results never do): see "Speed depends
   on where the arrays are" in [SimdAndDeterminism.md](SimdAndDeterminism.md). Align large
   structure-of-arrays buffers to 64 bytes.
@@ -208,6 +271,7 @@ anything that must replay.
 ## 8. Proposed follow-ups
 
 In rough order of value for Core: batch skinning (`Mat3x4` palettes), batch quaternion
-operations (`slerp`, `rotate`), a 256-entry sRGB table helper, sphere and cone light culling
-against clusters, a faster NEON path for interleaved `Vec3` arrays, SVE kernels, an ARM64 and a
-macOS runner in CI.
+operations (`slerp`, `rotate`), a faster capsule-against-box sweep (only the pieces that face the
+motion), sweeps against oriented boxes, a 256-entry sRGB table helper, damping helpers
+(`smoothDamp`, critically damped spring), sphere and cone light culling against clusters, a
+faster NEON path for interleaved `Vec3` arrays, SVE kernels, an ARM64 and a macOS runner in CI.

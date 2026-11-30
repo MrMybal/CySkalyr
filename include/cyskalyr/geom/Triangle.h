@@ -204,6 +204,171 @@ template <Real T> [[nodiscard]] constexpr bool overlaps(const TCapsule<T>& first
     return reach * reach >= distanceSquared(first.axis(), second.axis());
 }
 
+// ---------------------------------------------------------------------------------------------------
+// A segment against a triangle or a box
+// ---------------------------------------------------------------------------------------------------
+/// A pair of closest points between two shapes. When the shapes intersect, both are the same point
+/// of the intersection.
+template <Real T> struct TPointPair {
+    TVec3<T> onFirst{};
+    TVec3<T> onSecond{};
+
+    [[nodiscard]] constexpr T distanceSquared() const noexcept { return cyskalyr::distanceSquared(onFirst, onSecond); }
+};
+
+using PointPair = TPointPair<f32>;
+using DPointPair = TPointPair<f64>;
+
+namespace detail {
+
+/// Keeps in `best` the pair (onFirst, onSecond) when it is closer than the current one.
+template <Real T>
+constexpr void keepCloser(TPointPair<T>& best, T& bestSquared, const TVec3<T>& onFirst,
+                          const TVec3<T>& onSecond) noexcept {
+    const T squared = distanceSquared(onFirst, onSecond);
+    if (bestSquared > squared) {
+        bestSquared = squared;
+        best = {onFirst, onSecond};
+    }
+}
+
+/// Edge `index` (0 to 11) of the box [lower, upper]: four edges along each axis, from the lower
+/// to the upper end of that axis.
+template <Real T>
+[[nodiscard]] constexpr TSegment<T> boxEdge(const TVec3<T>& lower, const TVec3<T>& upper, usize index) noexcept {
+    const usize axis = index / 4;
+    const usize u = (axis + 1) % 3;
+    const usize v = (axis + 2) % 3;
+    TVec3<T> start = lower;
+    if ((index & 1u) != 0) {
+        start[u] = upper[u];
+    }
+    if ((index & 2u) != 0) {
+        start[v] = upper[v];
+    }
+    TVec3<T> end = start;
+    end[axis] = upper[axis];
+    return {start, end};
+}
+
+/// Where the segment crosses the triangle: its parameter in [0, 1], or -1 when it does not (a
+/// segment lying in the plane of the triangle does not cross it).
+template <Real T>
+[[nodiscard]] constexpr T crossingParameter(const TSegment<T>& segment, const TTriangle<T>& triangle) noexcept {
+    const TVec3<T> direction = segment.b - segment.a;
+    const TVec3<T> edge1 = triangle.b - triangle.a;
+    const TVec3<T> edge2 = triangle.c - triangle.a;
+    const TVec3<T> p = cross(direction, edge2);
+    const T determinant = dot(edge1, p);
+    const T tolerance = T(64) * Constants<T>::epsilon;
+    if (!(determinant * determinant >
+          (tolerance * tolerance) * ((lengthSquared(edge1) * lengthSquared(edge2)) * lengthSquared(direction)))) {
+        return T(-1);
+    }
+    const T inverse = T(1) / determinant;
+    const TVec3<T> s = segment.a - triangle.a;
+    const T u = dot(s, p) * inverse;
+    if (!(u >= T(0) && T(1) >= u)) {
+        return T(-1);
+    }
+    const TVec3<T> q = cross(s, edge1);
+    const T v = dot(direction, q) * inverse;
+    if (!(v >= T(0) && T(1) >= u + v)) {
+        return T(-1);
+    }
+    const T t = dot(edge2, q) * inverse;
+    return t >= T(0) && T(1) >= t ? t : T(-1);
+}
+
+} // namespace detail
+
+/// The closest points of a segment (first) and a triangle (second).
+template <Real T>
+[[nodiscard]] constexpr TPointPair<T> closestPoints(const TSegment<T>& segment, const TTriangle<T>& triangle) noexcept {
+    const T crossing = detail::crossingParameter(segment, triangle);
+    if (crossing >= T(0)) {
+        const TVec3<T> point = segment.pointAt(crossing);
+        return {point, point};
+    }
+    // Disjoint convex shapes: the minimum is reached at an end of the segment, or on an edge of
+    // the triangle.
+    TPointPair<T> best{segment.a, closestPoint(triangle, segment.a)};
+    T bestSquared = best.distanceSquared();
+    detail::keepCloser(best, bestSquared, segment.b, closestPoint(triangle, segment.b));
+    const TVec3<T> vertices[3] = {triangle.a, triangle.b, triangle.c};
+    for (usize i = 0; i < 3; ++i) {
+        const SegmentPair<T> pair = closestPoints(segment, TSegment<T>{vertices[i], vertices[(i + 1) % 3]});
+        detail::keepCloser(best, bestSquared, pair.pointOnFirst, pair.pointOnSecond);
+    }
+    return best;
+}
+template <Real T>
+[[nodiscard]] constexpr T distanceSquared(const TSegment<T>& segment, const TTriangle<T>& triangle) noexcept {
+    return closestPoints(segment, triangle).distanceSquared();
+}
+
+/// The closest points of a segment (first) and a non-empty box (second).
+template <Real T>
+[[nodiscard]] constexpr TPointPair<T> closestPoints(const TSegment<T>& segment, const TAabb<T>& box) noexcept {
+    // Does the segment enter the box? Clip its parameter range against the three slabs.
+    const TVec3<T> direction = segment.b - segment.a;
+    T entry = T(0);
+    T exit = T(1);
+    bool crosses = true;
+    for (usize axis = 0; axis < 3 && crosses; ++axis) {
+        const T o = segment.a[axis];
+        const T d = direction[axis];
+        if (d == T(0)) {
+            crosses = o >= box.lower[axis] && box.upper[axis] >= o;
+            continue;
+        }
+        const T first = (box.lower[axis] - o) / d;
+        const T second = (box.upper[axis] - o) / d;
+        entry = (max)(entry, (min)(first, second));
+        exit = (min)(exit, (max)(first, second));
+        crosses = exit >= entry;
+    }
+    if (crosses) {
+        const TVec3<T> point = clamp(segment.pointAt(entry), box.lower, box.upper);
+        return {point, point};
+    }
+    // Disjoint: the minimum is reached at an end of the segment, or on one of the twelve edges.
+    TPointPair<T> best{segment.a, closestPoint(box, segment.a)};
+    T bestSquared = best.distanceSquared();
+    detail::keepCloser(best, bestSquared, segment.b, closestPoint(box, segment.b));
+    for (usize edge = 0; edge < 12; ++edge) {
+        const SegmentPair<T> pair = closestPoints(segment, detail::boxEdge(box.lower, box.upper, edge));
+        detail::keepCloser(best, bestSquared, pair.pointOnFirst, pair.pointOnSecond);
+    }
+    return best;
+}
+template <Real T>
+[[nodiscard]] constexpr T distanceSquared(const TSegment<T>& segment, const TAabb<T>& box) noexcept {
+    return closestPoints(segment, box).distanceSquared();
+}
+
+template <Real T>
+[[nodiscard]] constexpr bool overlaps(const TCapsule<T>& capsule, const TTriangle<T>& triangle) noexcept {
+    return capsule.radius * capsule.radius >= distanceSquared(capsule.axis(), triangle);
+}
+template <Real T>
+[[nodiscard]] constexpr bool overlaps(const TTriangle<T>& triangle, const TCapsule<T>& capsule) noexcept {
+    return overlaps(capsule, triangle);
+}
+template <Real T> [[nodiscard]] constexpr bool overlaps(const TCapsule<T>& capsule, const TAabb<T>& box) noexcept {
+    return capsule.radius * capsule.radius >= distanceSquared(capsule.axis(), box);
+}
+template <Real T> [[nodiscard]] constexpr bool overlaps(const TAabb<T>& box, const TCapsule<T>& capsule) noexcept {
+    return overlaps(capsule, box);
+}
+/// A sphere against a triangle (the sphere against a box is in Sphere.h).
+template <Real T> [[nodiscard]] constexpr bool overlaps(const TSphere<T>& sphere, const TTriangle<T>& triangle) noexcept {
+    return sphere.radius * sphere.radius >= distanceSquared(triangle, sphere.center);
+}
+template <Real T> [[nodiscard]] constexpr bool overlaps(const TTriangle<T>& triangle, const TSphere<T>& sphere) noexcept {
+    return overlaps(sphere, triangle);
+}
+
 } // namespace cyskalyr
 
 CY_STABLE_TYPE_NAME(cyskalyr::Triangle, "CySkalyr.Triangle");

@@ -61,6 +61,23 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    // The same kernel with fused multiply-adds (where the CPU has them): within rounding of the exact one.
+    transformPoints(placement, points, moved, 7, KernelArithmetic::Fused);
+    for (int i = 0; i < 7; ++i) {
+        if (!nearlyEqual(moved[i], transformPoint(placement, points[i]), 1.0e-3f, 1.0e-5f)) {
+            std::fprintf(stderr, "fused batch kernel mismatch at element %d\n", i);
+            return 1;
+        }
+    }
+    // Engine tools: a swept capsule stopped by a wall, and the matrix above taken apart again.
+    const SweepHit wall = sweep(Capsule{Vec3::zero(), Vec3{0.0f, 0.0f, 10.0f}, 1.0f}, Vec3{8.0f, 0.0f, 0.0f},
+                                Aabb{Vec3{5.0f, -5.0f, -5.0f}, Vec3{9.0f, 5.0f, 15.0f}});
+    const Decomposition parts = decompose(placement);
+    if (!wall.hit || !nearlyEqual(wall.time, 0.5f, 1.0e-6f) ||
+        !nearlyEqual(parts.transform.scale, Vec3{2.0f, 2.0f, 2.0f}, 1.0e-5f) || parts.mirrored) {
+        std::fprintf(stderr, "engine tools mismatch\n");
+        return 1;
+    }
     constexpr f32 compileTime = cyskalyr::sin(0.5f); // qualified: ::sin from <cmath> is also visible here
     volatile f32 input = 0.5f;
     const f32 runTime = cyskalyr::sin(input);

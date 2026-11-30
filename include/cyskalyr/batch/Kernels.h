@@ -18,6 +18,14 @@
 // kernels perform the same IEEE operations in the same order, with no fused multiply-add. The
 // only exception is the payload and sign of a NaN result, which may differ.
 //
+// That is KernelArithmetic::Exact, the default. Every kernel that multiplies also accepts
+// KernelArithmetic::Fused as its last argument, for work whose result does not have to be reproduced
+// elsewhere (what is only drawn: culling, particles, debug shapes):
+//
+//   const usize visible = cullAabbs(frustum, boxes, bits, count, KernelArithmetic::Fused);
+//
+// See `KernelArithmetic` below for what it changes and what it keeps.
+//
 // Arrays: any length (0 included), any alignment, nothing is read or written past `count`
 // elements. `out` may be exactly `in` (in-place) where the element types match; partially
 // overlapping arrays are not supported. The kernels are thread-safe and never allocate.
@@ -34,6 +42,28 @@
 #include "cyskalyr/linear/Vec4.h"
 
 namespace cyskalyr {
+
+// ---------------------------------------------------------------------------------------------------
+// Exact or fused arithmetic
+// ---------------------------------------------------------------------------------------------------
+/// How a kernel computes its "a * b + c" steps. Chosen per call: both can be used at the same
+/// time, from different threads, in the same program.
+enum class KernelArithmetic : u8 {
+    /// A multiplication, then an addition, each rounded: the same bits on every CPU, every
+    /// instruction set and every compiler, and the same bits as the one-element functions.
+    /// Use it for anything that must be reproduced: simulation, networking, replays, saved data.
+    Exact = 0,
+    /// One fused multiply-add where the CPU has it (AVX2, AVX-512 and NEON tiers; see
+    /// fusedKernelsAvailable() in batch/Dispatch.h), rounded once: slightly faster and slightly
+    /// more accurate. The result differs from Exact by a rounding error (about one unit in the
+    /// last place per fused step), and a box or a sphere exactly on the edge of a frustum may be
+    /// classified the other way.
+    /// It is still reproducible among the fused tiers: the fusions are written by hand at fixed
+    /// places (documented with each formula in src/kernels/KernelsImpl.inl), so AVX2, AVX-512 and
+    /// NEON machines return the same bits as each other, whatever the compiler. On a tier
+    /// without the instruction (Scalar, Sse2, Sse42) the call runs the Exact kernel.
+    Fused = 1,
+};
 
 // ---------------------------------------------------------------------------------------------------
 // Structure-of-arrays views (non-owning: three or more parallel arrays of `count` elements)
@@ -79,35 +109,49 @@ struct ConstSphereSoa {
 // Points and directions
 // ---------------------------------------------------------------------------------------------------
 /// out[i] = transformPoint(m, in[i]).
-CYSKALYR_API void transformPoints(const Mat3x4& m, const Vec3* in, Vec3* out, usize count) noexcept;
+CYSKALYR_API void transformPoints(const Mat3x4& m, const Vec3* in, Vec3* out, usize count,
+                                  KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
 /// out[i] = transformVector(m, in[i]) (linear part only, not normalised).
-CYSKALYR_API void transformVectors(const Mat3x4& m, const Vec3* in, Vec3* out, usize count) noexcept;
+CYSKALYR_API void transformVectors(const Mat3x4& m, const Vec3* in, Vec3* out, usize count,
+                                   KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
 /// Same through an affine Mat4 (its last row is ignored, as in transformPoint).
-CYSKALYR_API void transformPoints(const Mat4& m, const Vec3* in, Vec3* out, usize count) noexcept;
-CYSKALYR_API void transformVectors(const Mat4& m, const Vec3* in, Vec3* out, usize count) noexcept;
+CYSKALYR_API void transformPoints(const Mat4& m, const Vec3* in, Vec3* out, usize count,
+                                  KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
+CYSKALYR_API void transformVectors(const Mat4& m, const Vec3* in, Vec3* out, usize count,
+                                   KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
 /// Same on separate x / y / z arrays; each output array may be the matching input array.
-CYSKALYR_API void transformPoints(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& out, usize count) noexcept;
-CYSKALYR_API void transformVectors(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& out, usize count) noexcept;
+CYSKALYR_API void transformPoints(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& out, usize count,
+                                  KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
+CYSKALYR_API void transformVectors(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& out, usize count,
+                                   KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
 /// out[i] = m * Vec4(in[i], 1): homogeneous clip-space positions, without the perspective divide.
-CYSKALYR_API void transformPointsToClip(const Mat4& m, const Vec3* in, Vec4* out, usize count) noexcept;
+CYSKALYR_API void transformPointsToClip(const Mat4& m, const Vec3* in, Vec4* out, usize count,
+                                        KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
 
 // ---------------------------------------------------------------------------------------------------
 // Matrix products
 // ---------------------------------------------------------------------------------------------------
 /// out[i] = a[i] * b[i]. `out` may be `a` or `b`.
-CYSKALYR_API void multiply(const Mat4* a, const Mat4* b, Mat4* out, usize count) noexcept;
+CYSKALYR_API void multiply(const Mat4* a, const Mat4* b, Mat4* out, usize count,
+                           KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
 /// out[i] = a * b[i] (one parent, many children). `out` may be `b`.
-CYSKALYR_API void multiply(const Mat4& a, const Mat4* b, Mat4* out, usize count) noexcept;
+CYSKALYR_API void multiply(const Mat4& a, const Mat4* b, Mat4* out, usize count,
+                           KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
 /// out[i] = a[i] * b. `out` may be `a`.
-CYSKALYR_API void multiply(const Mat4* a, const Mat4& b, Mat4* out, usize count) noexcept;
-CYSKALYR_API void multiply(const Mat3x4* a, const Mat3x4* b, Mat3x4* out, usize count) noexcept;
-CYSKALYR_API void multiply(const Mat3x4& a, const Mat3x4* b, Mat3x4* out, usize count) noexcept;
-CYSKALYR_API void multiply(const Mat3x4* a, const Mat3x4& b, Mat3x4* out, usize count) noexcept;
+CYSKALYR_API void multiply(const Mat4* a, const Mat4& b, Mat4* out, usize count,
+                           KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
+CYSKALYR_API void multiply(const Mat3x4* a, const Mat3x4* b, Mat3x4* out, usize count,
+                           KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
+CYSKALYR_API void multiply(const Mat3x4& a, const Mat3x4* b, Mat3x4* out, usize count,
+                           KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
+CYSKALYR_API void multiply(const Mat3x4* a, const Mat3x4& b, Mat3x4* out, usize count,
+                           KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
 
 // ---------------------------------------------------------------------------------------------------
 // Large world coordinates
 // ---------------------------------------------------------------------------------------------------
-/// out[i] = toCameraRelative(world[i], origin): subtracted in f64, rounded once to f32.
+/// out[i] = toCameraRelative(world[i], origin): subtracted in f64, rounded once to f32. (No
+/// multiplication here, hence no KernelArithmetic argument: the result is always exact.)
 CYSKALYR_API void worldToCameraRelative(const DVec3* world, const DVec3& origin, Vec3* out, usize count) noexcept;
 CYSKALYR_API void worldToCameraRelative(const ConstDVec3Soa& world, const DVec3& origin, const Vec3Soa& out,
                                         usize count) noexcept;
@@ -127,9 +171,10 @@ CYSKALYR_API void worldToCameraRelative(const ConstDVec3Soa& world, const DVec3&
 /// Bit i of `visibleBits` = overlapsBox(frustum, centre i, extents i): cleared only when the box
 /// is entirely behind one plane. Writes visibilityWordCount(count) words (the unused bits of the
 /// last one are 0) and returns the number of bits set.
-CYSKALYR_API usize cullAabbs(const Frustum& frustum, const ConstAabbSoa& boxes, u64* visibleBits, usize count) noexcept;
+CYSKALYR_API usize cullAabbs(const Frustum& frustum, const ConstAabbSoa& boxes, u64* visibleBits, usize count,
+                             KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
 /// Bit i of `visibleBits` = overlaps(frustum, sphere i). Same output contract as cullAabbs.
-CYSKALYR_API usize cullSpheres(const Frustum& frustum, const ConstSphereSoa& spheres, u64* visibleBits,
-                               usize count) noexcept;
+CYSKALYR_API usize cullSpheres(const Frustum& frustum, const ConstSphereSoa& spheres, u64* visibleBits, usize count,
+                               KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
 
 } // namespace cyskalyr

@@ -216,7 +216,8 @@ def windows_arm64_syntax_check(env: dict[str, str]) -> None:
     Windows ARM64 / NEON code paths without needing the ARM64 MSVC libraries."""
     clang_cl = cy.tool("clang-cl", env)
     cysokl_include = cy.cysokl_prefix(env, config="Release") / "include"
-    x86_kernels = {"KernelsSse2.cpp", "KernelsSse42.cpp", "KernelsAvx2.cpp", "KernelsAvx512.cpp"}
+    x86_kernels = {"KernelsSse2.cpp", "KernelsSse42.cpp", "KernelsAvx2.cpp", "KernelsAvx512.cpp",
+                   "KernelsAvx2Fma.cpp", "KernelsAvx512Fma.cpp"}
     sources = sorted(s for s in [*(ROOT / "src").rglob("*.cpp"), *(ROOT / "tests").glob("*.cpp"),
                                  *(ROOT / "examples").glob("*.cpp")] if s.name not in x86_kernels)
     failures = []

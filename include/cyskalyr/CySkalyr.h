@@ -16,6 +16,7 @@
 #include "cyskalyr/simd/Float4.h"
 #include "cyskalyr/simd/Simd.h"
 
+#include "cyskalyr/linear/Decomposition.h"
 #include "cyskalyr/linear/Forward.h"
 #include "cyskalyr/linear/Mat3.h"
 #include "cyskalyr/linear/Mat3x4.h"
@@ -29,6 +30,7 @@
 
 #include "cyskalyr/conventions/CoordinateSystems.h"
 #include "cyskalyr/conventions/Projection.h"
+#include "cyskalyr/conventions/Screen.h"
 
 #include "cyskalyr/geom/Aabb.h"
 #include "cyskalyr/geom/Frustum.h"
@@ -37,6 +39,7 @@
 #include "cyskalyr/geom/Plane.h"
 #include "cyskalyr/geom/Ray.h"
 #include "cyskalyr/geom/Sphere.h"
+#include "cyskalyr/geom/Sweeps.h"
 #include "cyskalyr/geom/Triangle.h"
 
 #include "cyskalyr/lwc/WorldCoords.h"

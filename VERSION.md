@@ -29,3 +29,12 @@ Requires CySokl 0.2.
   shuffle, weighted choice); `extra/`: `Color` / `Color8` / `Hsv`, `Half` and `HalfVec2/3/4`,
   easing functions and Bezier / Hermite / Catmull-Rom splines.
 - **Jalon 6** — measurement program, examples, Android build script, documentation.
+- **Jalon 7** — `conventions/Screen.h` (`Viewport`, pixels to and from normalised device
+  coordinates, `worldToScreen`, `screenToWorld`, `screenRay`) and `toWorld(Ray, origin)`;
+  `linear/Decomposition.h` (`decompose`, `tryDecompose`); `geom/Sweeps.h` (moving sphere or capsule
+  against plane, sphere, capsule, box and triangle; moving box against box), with
+  `closestPoints(segment, triangle | box)`, `overlaps(capsule | sphere, triangle)`,
+  `overlaps(capsule, box)` and `intersect(ray, capsule)`; `KernelArithmetic::Fused`, an optional
+  last argument of the batch kernels that multiply, and `fusedKernelsAvailable()`.
+  The exported kernel functions gained that argument: code built against the headers of an
+  earlier 0.1.0 tree must be recompiled. No result of an existing function changed.

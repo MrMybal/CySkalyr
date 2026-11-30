@@ -37,7 +37,8 @@ static_assert(sizeof(Mat3x4) == 12 * sizeof(f32) && sizeof(Mat4) == 16 * sizeof(
 static_assert(sizeof(std::uint64_t) == sizeof(u64) && sizeof(std::size_t) == sizeof(usize));
 
 struct Selection {
-    const KernelTable* table;
+    const KernelTable* table; ///< KernelArithmetic::Exact
+    const KernelTable* fused; ///< KernelArithmetic::Fused: `table` again on a tier without fused multiply-add
     CpuBackend backend;
 };
 
@@ -58,6 +59,20 @@ struct Selection {
     }
 }
 
+/// The fused multiply-add kernels of one tier, or nullptr when the tier has none.
+[[nodiscard]] const KernelTable* fusedTableOf(CpuBackend backend) noexcept {
+    switch (backend) {
+#if CYSKALYR_KERNELS_X64
+    case CpuBackend::Avx2: return &kernels::avx2fma::table();
+    case CpuBackend::Avx512: return &kernels::avx512fma::table();
+#endif
+#if CYSKALYR_KERNELS_NEON
+    case CpuBackend::Neon: return &kernels::neonfma::table();
+#endif
+    default: return nullptr;
+    }
+}
+
 /// The best tier with kernels that `active` allows. cysokl only reports tiers the CPU and the
 /// operating system support, and its tiers are ordered inside one family.
 [[nodiscard]] Selection selectionFor(CpuBackend active) noexcept {
@@ -67,9 +82,10 @@ struct Selection {
     }
 #endif
     if (const KernelTable* table = tableOf(active)) {
-        return {table, active};
+        const KernelTable* fused = fusedTableOf(active);
+        return {table, fused != nullptr ? fused : table, active};
     }
-    return {&kernels::scalar::table(), CpuBackend::Scalar};
+    return {&kernels::scalar::table(), &kernels::scalar::table(), CpuBackend::Scalar};
 }
 
 // The table and its tier are published as one pointer to an immutable Selection, so a reader
@@ -99,8 +115,9 @@ std::atomic<const Selection*> gSelection{nullptr};
     return select();
 }
 
-[[nodiscard]] const KernelTable& active() noexcept {
-    return *current().table;
+[[nodiscard]] const KernelTable& active(KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept {
+    const Selection& selection = current();
+    return arithmetic == KernelArithmetic::Fused ? *selection.fused : *selection.table;
 }
 
 [[nodiscard]] const f32* floats(const Vec3* p) noexcept {
@@ -170,85 +187,92 @@ bool hasKernelBackend(cysokl::CpuBackend backend) noexcept {
     return tableOf(backend) != nullptr && cysokl::cpuInfo().supports(backend);
 }
 
+bool fusedKernelsAvailable() noexcept {
+    const Selection& selection = current();
+    return selection.fused != selection.table;
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Points and directions
 // ---------------------------------------------------------------------------------------------------
-void transformPoints(const Mat3x4& m, const Vec3* in, Vec3* out, usize count) noexcept {
+void transformPoints(const Mat3x4& m, const Vec3* in, Vec3* out, usize count, KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "transformPoints: null array");
-    active().transformPoints(floats(&m), floats(in), floats(out), count);
+    active(arithmetic).transformPoints(floats(&m), floats(in), floats(out), count);
 }
 
-void transformVectors(const Mat3x4& m, const Vec3* in, Vec3* out, usize count) noexcept {
+void transformVectors(const Mat3x4& m, const Vec3* in, Vec3* out, usize count, KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "transformVectors: null array");
-    active().transformVectors(floats(&m), floats(in), floats(out), count);
+    active(arithmetic).transformVectors(floats(&m), floats(in), floats(out), count);
 }
 
-void transformPoints(const Mat4& m, const Vec3* in, Vec3* out, usize count) noexcept {
+void transformPoints(const Mat4& m, const Vec3* in, Vec3* out, usize count, KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "transformPoints: null array");
     const Rows rows = rowsOf(m);
-    active().transformPoints(rows.m, floats(in), floats(out), count);
+    active(arithmetic).transformPoints(rows.m, floats(in), floats(out), count);
 }
 
-void transformVectors(const Mat4& m, const Vec3* in, Vec3* out, usize count) noexcept {
+void transformVectors(const Mat4& m, const Vec3* in, Vec3* out, usize count, KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "transformVectors: null array");
     const Rows rows = rowsOf(m);
-    active().transformVectors(rows.m, floats(in), floats(out), count);
+    active(arithmetic).transformVectors(rows.m, floats(in), floats(out), count);
 }
 
-void transformPoints(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& out, usize count) noexcept {
+void transformPoints(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& out, usize count,
+                     KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (in.x != nullptr && in.y != nullptr && in.z != nullptr && out.x != nullptr &&
                                  out.y != nullptr && out.z != nullptr),
                   "transformPoints: null array");
-    active().transformPointsSoa(floats(&m), in.x, in.y, in.z, out.x, out.y, out.z, count);
+    active(arithmetic).transformPointsSoa(floats(&m), in.x, in.y, in.z, out.x, out.y, out.z, count);
 }
 
-void transformVectors(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& out, usize count) noexcept {
+void transformVectors(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& out, usize count,
+                      KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (in.x != nullptr && in.y != nullptr && in.z != nullptr && out.x != nullptr &&
                                  out.y != nullptr && out.z != nullptr),
                   "transformVectors: null array");
-    active().transformVectorsSoa(floats(&m), in.x, in.y, in.z, out.x, out.y, out.z, count);
+    active(arithmetic).transformVectorsSoa(floats(&m), in.x, in.y, in.z, out.x, out.y, out.z, count);
 }
 
-void transformPointsToClip(const Mat4& m, const Vec3* in, Vec4* out, usize count) noexcept {
+void transformPointsToClip(const Mat4& m, const Vec3* in, Vec4* out, usize count, KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "transformPointsToClip: null array");
-    active().transformPointsToClip(floats(&m), floats(in), reinterpret_cast<f32*>(out), count);
+    active(arithmetic).transformPointsToClip(floats(&m), floats(in), reinterpret_cast<f32*>(out), count);
 }
 
 // ---------------------------------------------------------------------------------------------------
 // Matrix products
 // ---------------------------------------------------------------------------------------------------
-void multiply(const Mat4* a, const Mat4* b, Mat4* out, usize count) noexcept {
+void multiply(const Mat4* a, const Mat4* b, Mat4* out, usize count, KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (a != nullptr && b != nullptr && out != nullptr), "multiply: null array");
-    active().multiplyMat4(floats(a), 16, floats(b), 16, floats(out), count);
+    active(arithmetic).multiplyMat4(floats(a), 16, floats(b), 16, floats(out), count);
 }
 
-void multiply(const Mat4& a, const Mat4* b, Mat4* out, usize count) noexcept {
+void multiply(const Mat4& a, const Mat4* b, Mat4* out, usize count, KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (b != nullptr && out != nullptr), "multiply: null array");
     const Mat4 fixed = a; // `a` may be an element of `out`
-    active().multiplyMat4(floats(&fixed), 0, floats(b), 16, floats(out), count);
+    active(arithmetic).multiplyMat4(floats(&fixed), 0, floats(b), 16, floats(out), count);
 }
 
-void multiply(const Mat4* a, const Mat4& b, Mat4* out, usize count) noexcept {
+void multiply(const Mat4* a, const Mat4& b, Mat4* out, usize count, KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (a != nullptr && out != nullptr), "multiply: null array");
     const Mat4 fixed = b;
-    active().multiplyMat4(floats(a), 16, floats(&fixed), 0, floats(out), count);
+    active(arithmetic).multiplyMat4(floats(a), 16, floats(&fixed), 0, floats(out), count);
 }
 
-void multiply(const Mat3x4* a, const Mat3x4* b, Mat3x4* out, usize count) noexcept {
+void multiply(const Mat3x4* a, const Mat3x4* b, Mat3x4* out, usize count, KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (a != nullptr && b != nullptr && out != nullptr), "multiply: null array");
-    active().multiplyMat3x4(floats(a), 12, floats(b), 12, floats(out), count);
+    active(arithmetic).multiplyMat3x4(floats(a), 12, floats(b), 12, floats(out), count);
 }
 
-void multiply(const Mat3x4& a, const Mat3x4* b, Mat3x4* out, usize count) noexcept {
+void multiply(const Mat3x4& a, const Mat3x4* b, Mat3x4* out, usize count, KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (b != nullptr && out != nullptr), "multiply: null array");
     const Mat3x4 fixed = a;
-    active().multiplyMat3x4(floats(&fixed), 0, floats(b), 12, floats(out), count);
+    active(arithmetic).multiplyMat3x4(floats(&fixed), 0, floats(b), 12, floats(out), count);
 }
 
-void multiply(const Mat3x4* a, const Mat3x4& b, Mat3x4* out, usize count) noexcept {
+void multiply(const Mat3x4* a, const Mat3x4& b, Mat3x4* out, usize count, KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (a != nullptr && out != nullptr), "multiply: null array");
     const Mat3x4 fixed = b;
-    active().multiplyMat3x4(floats(a), 12, floats(&fixed), 0, floats(out), count);
+    active(arithmetic).multiplyMat3x4(floats(a), 12, floats(&fixed), 0, floats(out), count);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -271,23 +295,25 @@ void worldToCameraRelative(const ConstDVec3Soa& world, const DVec3& origin, cons
 // ---------------------------------------------------------------------------------------------------
 // Frustum culling
 // ---------------------------------------------------------------------------------------------------
-usize cullAabbs(const Frustum& frustum, const ConstAabbSoa& boxes, u64* visibleBits, usize count) noexcept {
+usize cullAabbs(const Frustum& frustum, const ConstAabbSoa& boxes, u64* visibleBits, usize count,
+                KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (boxes.centerX != nullptr && boxes.centerY != nullptr && boxes.centerZ != nullptr &&
                                  boxes.extentX != nullptr && boxes.extentY != nullptr && boxes.extentZ != nullptr &&
                                  visibleBits != nullptr),
                   "cullAabbs: null array");
     const Planes planes = planesOf(frustum);
-    active().cullAabbs(planes.p, boxes.centerX, boxes.centerY, boxes.centerZ, boxes.extentX, boxes.extentY,
+    active(arithmetic).cullAabbs(planes.p, boxes.centerX, boxes.centerY, boxes.centerZ, boxes.extentX, boxes.extentY,
                        boxes.extentZ, visibleBits, count);
     return countBits(visibleBits, count);
 }
 
-usize cullSpheres(const Frustum& frustum, const ConstSphereSoa& spheres, u64* visibleBits, usize count) noexcept {
+usize cullSpheres(const Frustum& frustum, const ConstSphereSoa& spheres, u64* visibleBits, usize count,
+                  KernelArithmetic arithmetic) noexcept {
     CY_ASSERT_MSG(count == 0 || (spheres.centerX != nullptr && spheres.centerY != nullptr &&
                                  spheres.centerZ != nullptr && spheres.radius != nullptr && visibleBits != nullptr),
                   "cullSpheres: null array");
     const Planes planes = planesOf(frustum);
-    active().cullSpheres(planes.p, spheres.centerX, spheres.centerY, spheres.centerZ, spheres.radius, visibleBits,
+    active(arithmetic).cullSpheres(planes.p, spheres.centerX, spheres.centerY, spheres.centerZ, spheres.radius, visibleBits,
                          count);
     return countBits(visibleBits, count);
 }

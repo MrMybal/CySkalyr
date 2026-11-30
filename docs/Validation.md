@@ -39,11 +39,12 @@ install + consumer step.
 | `cyskalyr_conventions_regression` | 2 | `lookBasis` / `lookRotation` / `lookAt` / `viewMatrix` (view space is the camera frame), reversed-depth perspective with and without far plane (depth 1 on the near plane, `near / distance` beyond, field-of-view edges on the screen edges, `ClipSpaceY`), orthographic, depth precision at 10 km; frames glTF / Unity / Blender: axis mapping, handedness, units, and "converting commutes with rotating / transforming" |
 | `cyskalyr_geometry_regression` | 3 | shapes at compile time (layouts, empty box as the neutral element, plane winding, exact ray casts); `Aabb` / `Sphere` operations against brute force on random points, `Sphere::fromPoints` always containing its points (radius measured against the optimum); closest points (plane, segment, ray, triangle, pair of segments) against sampled candidates and independent constructions; **oriented boxes: the 15 separating axes against an independent reference** (an edge of one box meets the other, evaluated on slightly grown and shrunk boxes: 20 000 random pairs); ray casts against plane / sphere / box / oriented box / triangle checked by re-evaluating the hit point, degenerate rays (parallel to a face, origin inside, grazing); frustum planes extracted from reversed-depth projections (finite and infinite far plane, both `ClipSpaceY`), against the clip-space definition on random points |
 | `cyskalyr_lwc_regression` | 3 | world f64 to camera f32: error of at most 0.5 ulp of the relative vector at 1e12 cm and beyond, against up to 984 m when the subtraction is done in f32; camera-relative matrices and transforms; **bounds rounded outward** (the f32 box / sphere contains the f64 one, checked exactly); floating origin: exact shifts with power-of-two cells, rebasing without drift, resolution helpers |
+| `cyskalyr_engine_tools_regression` | 7 | pixels, `worldToScreen`, `screenToWorld` and `screenRay` on the three projections and both clip-space Y directions (round trips, orientation, ray origin on the near plane, back to f64 world space); `decompose` / `tryDecompose` (rebuilt matrix, mirrors, zero scales, shear, non-finite input); `closestPoints(segment, triangle | box)` against a minimisation; the ten sphere and capsule sweeps and the box sweep against root finding on the gap between the shapes, in f64 and f32 (hit / miss, time, contact point, normal); `intersect(ray, capsule)`; closed-form cases at compile time; a cross-platform digest |
 | `cyskalyr_random_and_extras_regression` | 5 | random distributions: ranges, then mean, variance and higher moments within five standard errors on 400 000 samples (uniform, normal, exponential), directions uniform over the circle, the sphere (ten equal-area bands, eight octants), the hemisphere, the cone (uniform in solid angle) and the cosine-weighted hemisphere, rotations uniform over the 3-sphere, points uniform in boxes, balls, triangles and segments, the 24 orders of a four-element shuffle equally often, weighted choice; digests of 2 000 rounds of every distribution for `Pcg32` and `Xoshiro256`; compile time equals run time. `Half`: all 65 536 values exact and round-tripping, float to half against an independent reference on every 1021st of the 2^32 floats and around every tie (all 2^32 with `CYSKALYR_TEST_EXHAUSTIVE=1`). Colours: sRGB curves against their definition in f64, monotonic, inverse of each other, **all 256 byte values round-trip**, HSV, premultiplication. Easing: the 30 functions exact at 0 and 1, relations between In / Out / InOut, monotonic families, continuity, f32 against f64. Splines: Bezier against De Casteljau, derivatives against finite differences, Hermite and Catmull-Rom end conditions |
 | `cyskalyr_example_*` (3) | 6 | the programs of `examples/` return 0 only if their own checks pass (kernel against one-element function on 10 000 boxes, conventions, a cross-platform digest) |
-| `cyskalyr_kernel_parity_regression` | 4 | every batch kernel on **every tier the machine can run**, forced in turn with `cysokl::setMaxCpuBackend`, against the one-element functions: 0 ulp, for every length from 0 to 67 plus 127 to 4099, five offsets, in place or not, on data with zeros of both signs, denormals, huge values, infinities and NaN; culling with points placed on the frustum planes; canaries after every output and exact-size inputs; digests of the expected results; dispatch follows CySokl; four threads running kernels while the tier is switched |
-| `cyskalyr_kernel_symbols` | 4 | object files of `src/kernels/`: each exports only its table accessor; no fused multiply-add instruction; 256-bit registers only in the AVX2 / AVX-512 units, 512-bit only in the AVX-512 unit |
-| `cyskalyr_no_exceptions_smoke` | 0 to 5 | the public API compiled with `-fno-exceptions -fno-rtti` / `/EHs-c- /GR-` |
+| `cyskalyr_kernel_parity_regression` | 4 | every batch kernel on **every tier the machine can run**, forced in turn with `cysokl::setMaxCpuBackend`, against the one-element functions: 0 ulp, for every length from 0 to 67 plus 127 to 4099, five offsets, in place or not, on data with zeros of both signs, denormals, huge values, infinities and NaN; culling with points placed on the frustum planes; canaries after every output and exact-size inputs; digests of the expected results; dispatch follows CySokl; four threads running kernels while the tier is switched **Jalon 7:** the same kernels with `KernelArithmetic::Fused` against their fused formulas written with `std::fma` (0 ulp on the tiers that have a fused multiply-add, the exact results on the others), a digest, and a bound on the distance to the exact results |
+| `cyskalyr_kernel_symbols` | 4 | object files of `src/kernels/`: each exports only its table accessor; no fused multiply-add instruction; 256-bit registers only in the AVX2 / AVX-512 units, 512-bit only in the AVX-512 unit **Jalon 7:** fused multiply-add instructions required in the three fused units (`Kernels*Fma.cpp`), still forbidden in the exact ones |
+| `cyskalyr_no_exceptions_smoke` | 0 to 7 | the public API compiled with `-fno-exceptions -fno-rtti` / `/EHs-c- /GR-` |
 | `cyskalyr_header_hygiene` | 0 | no OS header in `include/cyskalyr/`; intrinsics only under `include/cyskalyr/simd/` |
 | `cyskalyr_header_check` (build) | 0 | every public header compiled alone, twice, without exceptions or RTTI, warnings as errors |
 
@@ -461,6 +462,186 @@ reproducible across platforms nor usable at compile time; this is the price of b
 - **Android shared build**: `build_android.py --shared` exists and was not run in this session.
 - **AVX-512 on Intel**: only AMD Zen 4 was measured; relative speeds of the tiers may differ.
 - The sanitizer configurations run the sampled sweeps with 16 times fewer samples.
+
+## Jalon 7 — 2026-11-30
+
+Engine tools (picking, matrix decomposition, swept tests) and fused arithmetic on request.
+`python scripts/validate.py --wsl`: **every step passes** (17 tests per configuration: the 16 of
+Jalon 6 and `cyskalyr_engine_tools_regression`).
+
+| Scope | Result |
+|---|---|
+| `msvc-debug`, `msvc-release`, `msvc-asan`, `msvc-shared-debug`, `msvc-release-scalar` | 17/17 tests pass |
+| `clangcl-release`, `clangcl-asan-ubsan`, `clangcl-shared-asan-ubsan` | 17/17 pass |
+| `g++-debug`, `g++-release`, `g++-asan-ubsan`, `g++-tsan`, `g++-shared-asan-ubsan`, `g++-shared-tsan`, `g++-release-scalar` | 17/17 pass |
+| install + `find_package` consumer (static and shared, MSVC and GCC), now calling a fused kernel, a sweep and a decomposition | pass |
+| Windows ARM64 syntax check, policies, generated tables | pass |
+| **Android ARM64** (`python scripts/build_android.py --run-tests --measure`, NDK r27, Clang 18.0.3, Meta Quest 3) | cross-compiled, kernel objects checked on the host (fused units included), **16/16 programs pass on the device** |
+| `python scripts/build.py` with no `--compiler` (clang++ targeting Windows, outside the matrix) | 17/17 pass, after the fix described below |
+
+Order of the runs, for the record: the full matrix passed twice (before and after the two fixes
+listed under "Findings"). One constant of the new test was then tightened (the f64 tolerance of
+the sweeps, from 1e-6 to 1e-9, the measured error being 1e-12); after that change
+`validate.py --quick --wsl` (policies, `msvc-release`, `g++-release`, the four install + consumer
+steps) and the Android run on the device were repeated, not the whole matrix. The other
+configurations run the same test on fewer samples.
+
+Digests, identical with MSVC 19.40, clang-cl 19.1.5, clang++ 19.1.5, GCC 13.3 and NDK Clang 18 on ARM64:
+
+| Stream | Digest |
+|---|---|
+| 3 000 rounds of the eleven sweeps, two closest-point queries, a decomposition and a picking ray, in f32 | `0xF14F37F211D0B339` |
+| fused kernels (`KernelArithmetic::Fused`): transforms, products and culling masks | `0x1DF7A5E827A606CA` |
+
+The digests of the earlier milestones are unchanged: adding the fused units did not move one bit
+of an exact result.
+
+### Screen, decomposition, distances
+
+| Check | f64 | f32 |
+|---|---|---|
+| point -> pixel -> point (`worldToScreen`, `screenToWorld`), relative to the distance | 6.5e-16 | 1.7e-05 |
+| distance from the point to the ray of its pixel (`screenRay`) | 1.0e-15 | 7.8e-06 |
+| ray origin on the near plane | 6.5e-16 | 6.5e-04 |
+| matrix rebuilt from its decomposition, relative to its largest scale (scales over seven binary orders of magnitude, mirrors included) | 1.0e-15 | 5.2e-07 |
+| `closestPoints(segment, triangle)` against a minimisation (883 crossing, 39117 apart), in cm | 4.7e-14 | 1.1e-05 |
+| `closestPoints(segment, box)` against a minimisation (2092 crossing, 37908 apart), in cm | 4.3e-14 | 1.0e-05 |
+| `intersect(ray, capsule)` against root finding (5383 hits, 18262 misses), in cm over up to 400 cm | 6.9e-12 | 2.3e-03 |
+
+The three projections (infinite, finite far plane, orthographic) and both clip-space Y directions
+are covered; "to the right is a larger pixel x, above is a smaller pixel y" is checked on every
+sample. The f32 figure for the near plane comes from the orthographic projection, whose near
+plane is `far - (far - near)` with a far plane up to 9 000 times further than the near one.
+
+`decompose` is also checked on every combination of zero scales (finite result, unit rotation,
+same matrix), on sheared matrices (the X axis keeps its direction, `tryDecompose` refuses them)
+and on non-finite and non-affine input.
+
+### Swept tests against an independent reference
+
+The gap between two convex shapes in translation is a convex function of time. The reference
+finds its first zero in f64 by a ternary search for the minimum followed by a bisection, using
+only the static distance functions; it shares no code with the closed-form sweeps. Shapes are
+1 to 30 cm in size, displacements up to a few hundred centimetres. Cases closer than 1e-3 cm (f64)
+or 0.1 cm (f32) to changing their answer (grazing paths, contacts at the very end of the move)
+are not compared: their answer legitimately depends on the last bits.
+
+| Pair | hits / misses compared | time error f64 | time error f32 | contact error f64 (cm) | contact error f32 (cm) |
+|---|---|---|---|---|---|
+| sphere / plane | 13133 / 10865 | 3.7e-15 | 4.8e-06 | 4.0e-14 | 2.1e-05 |
+| sphere / sphere | 2844 / 21156 | 5.1e-14 | 4.5e-06 | 4.8e-13 | 3.0e-04 |
+| sphere / capsule | 3789 / 20211 | 3.6e-14 | 5.7e-06 | 8.5e-13 | 4.2e-04 |
+| sphere / box | 6719 / 17279 | 2.2e-14 | 6.4e-06 | 9.9e-13 | 7.2e-04 |
+| sphere / triangle | 4008 / 19990 | 9.1e-14 | 1.3e-05 | 1.4e-12 | 1.0e-03 |
+| capsule / plane | 14251 / 9747 | 3.7e-15 | 1.9e-06 | 3.7e-14 | 2.2e-05 |
+| capsule / sphere | 3800 / 20199 | 2.1e-14 | 5.1e-06 | 4.7e-13 | 2.1e-04 |
+| capsule / capsule | 4982 / 19016 | 9.9e-14 | 9.8e-06 | 1.0e-12 | 3.4e-04 |
+| capsule / box | 4046 / 7954 | 3.9e-14 | 7.1e-06 | 1.6e-12 | 6.2e-04 |
+| capsule / triangle | 3407 / 12593 | 2.1e-14 | 9.2e-06 | 1.2e-12 | 5.2e-04 |
+| box / box | 9171 / 14756 | 1.8e-15 | below 2e-3 (checked) | on both boxes within 1e-6 | - |
+
+**No disagreement on hit / miss** in any compared case. "Contact error" is how far the reported
+point is from the obstacle's surface and from the moving shape's surface at the reported time,
+and how far the normal is from pointing at the moving shape's core.
+
+### Fused arithmetic: what it changes and what it brings
+
+- On the tiers with a fused multiply-add (AVX2 and AVX-512 on x86-64, NEON on the Android device)
+  every kernel returns the bits of its fused formula written with `std::fma`: 0 ulp, for twenty
+  array lengths from 0 to 1 000, in place and not, with special values in the inputs.
+- On the tiers without one (scalar, SSE2, SSE4.2, and scalar on ARM64) `Fused` returns the exact
+  results, bit for bit.
+- The same digest comes out of the AVX2, AVX-512 and NEON kernels and of the five toolchains
+  above: the fused mode is reproducible among the machines that have the instruction.
+- Against the exact arithmetic, on values of ordinary magnitude: 299 results of 1 490 differ
+  (20 %), by at most 2.66 rounding errors of the terms of the sum.
+- `cyskalyr_kernel_symbols` now requires fused multiply-add instructions in the three fused units
+  and still forbids them in the six exact ones.
+
+Speed, `cyskalyr_measurements`, 4 096 elements per call (1 024 matrices), same machines as Jalon 6:
+
+| Kernel (ns per element: exact, fused) | Windows MSVC, avx2 | Windows MSVC, avx512 | Linux GCC, avx2 | Linux GCC, avx512 | Android Clang, neon |
+|---|---|---|---|---|---|
+| `transformPoints (Mat3x4, AoS)` | 0.33, 0.28 (x1.18) | 0.32, 0.28 (x1.14) | 0.35, 0.31 (x1.13) | 0.35, 0.31 (x1.13) | 1.49, 1.41 (x1.06) |
+| `transformPoints (Mat3x4, SoA)` | 0.17, 0.15 (x1.13) | 0.20, 0.20 (x1.00) | 0.25, 0.24 (x1.04) | 0.27, 0.27 (x1.00) | 1.18, 1.08 (x1.09) |
+| `transformPointsToClip (Mat4)` | 0.43, 0.36 (x1.19) | 0.42, 0.35 (x1.20) | 0.47, 0.40 (x1.17) | 0.47, 0.39 (x1.21) | 2.15, 1.97 (x1.09) |
+| `multiply (Mat4 * Mat4[])` | 1.73, 1.54 (x1.12) | 1.72, 1.55 (x1.11) | 1.97, 1.71 (x1.15) | 1.94, 1.70 (x1.14) | 6.72, 5.09 (x1.32) |
+| `multiply (Mat3x4 * Mat3x4[])` | 1.76, 1.53 (x1.15) | 1.75, 1.52 (x1.15) | 2.02, 1.77 (x1.14) | 1.98, 1.77 (x1.12) | 5.30, 5.48 (x0.97) |
+| `cullAabbs` | 0.69, 0.63 (x1.10) | 0.65, 0.65 (x1.00) | 0.82, 0.73 (x1.12) | 0.58, 0.59 (x0.98) | 5.83, 4.83 (x1.21) |
+| `cullSpheres` | 0.47, 0.39 (x1.21) | 0.39, 0.39 (x1.00) | 0.55, 0.47 (x1.17) | 0.36, 0.36 (x1.00) | 3.04, 2.39 (x1.27) |
+
+Reading: the fused kernels are x0.97 to x1.32 the speed of the exact ones. The gain is real on
+interleaved points, clip-space positions and matrix products (10 to 20 % on x86-64), and absent
+where the kernel is limited by memory or already saturated (separate arrays, culling on AVX-512).
+On the ARM64 device it helps the `Mat4` product and culling (20 to 30 %), a little or not at all
+elsewhere; figures on that device move by about 5 % from one run to the next. This is an option
+for rendering-only work, not a reason to give up reproducibility.
+
+### Cost of the engine tools
+
+| One call (ns) | Windows MSVC | Linux GCC | Android ARM64 |
+|---|---|---|---|
+| `sweep(Sphere, Triangle)` | 76 | 72 | 186 |
+| `sweep(Sphere, Aabb)` | 293 | 403 | 490 |
+| `sweep(Capsule, Triangle)` | 254 | 290 | 700 |
+| `sweep(Capsule, Aabb)` | 1518 | 2015 | 2588 |
+| `sweep(Capsule, Capsule)` | 104 | 90 | 274 |
+| `sweep(Aabb, Aabb)` | 18 | 31 | 26 |
+| `sweep(Capsule, Triangle), far` | 18 | 18 | 31 |
+| `sweep(Capsule, Aabb), far` | 22 | 24 | 33 |
+| `closestPoints(Segment, Triangle)` | 60 | 83 | 151 |
+| `closestPoints(Segment, Aabb)` | 322 | 314 | 587 |
+| `intersect(Ray, Capsule)` | 20 | 9 | 27 |
+| `decompose(Mat3x4)` | 46 | 30 | 58 |
+| `screenRay` | 8 | 6 | 13 |
+
+The two "far" lines are a capsule moving away from the obstacle: one bounding-box test. The other
+sweep figures are paths aimed at the obstacle, most of which touch it: the expensive case. A
+capsule against a box is the slow one (the box dragged along the capsule's axis is six grown
+boxes, twenty-four faces, thirty-two cylinders and sixteen balls, and the contact then needs a
+segment-against-box query, itself twelve segment pairs); it is a candidate for optimisation.
+
+### Findings worth knowing
+
+- **The NDK's Clang 18 crashes** (access violation in the front end) on a template template
+  parameter constrained by a concept (`template <Real> class Shape`). MSVC, clang-cl 19 and GCC 13
+  accept it. Only the new test file used the construct; it now uses plain overloads. The library
+  headers never did.
+- **`scripts/build.py` without `--compiler`** picks clang++ targeting Windows, a configuration
+  outside the matrix. There CMake reports the symbols with `nm`, but they are mangled the
+  Microsoft way: `check_kernel_symbols.py` looked for Itanium names and failed on correct object
+  files. The script now accepts both manglings with either tool. This was already failing before
+  Jalon 7.
+- The first version of the box and triangle sweeps tested each corner ball three times (once per
+  edge capsule). Splitting the capsules into cylinders and balls removed a quarter of the cost of
+  a capsule-against-box contact (2.0 to 1.5 microseconds on the Windows machine), and a path that
+  stays away from the obstacle is now rejected by one bounding-box test. The results are the same
+  (the digest did not change).
+- `Arithmetic` was already a concept of `core/Scalar.h`: the enumeration is `KernelArithmetic`.
+
+### What is verified at the end of Jalon 7
+
+- Everything listed at the end of Jalon 6, re-run on the new tree.
+- Swept tests, closest points and ray / capsule against an independent f64 reference; screen
+  round trips; decomposition; all of them at compile time too (`static_assert` on closed-form
+  cases) and with a cross-platform digest.
+- The fused kernels bit for bit against their formulas on AVX2, AVX-512 (x86-64, AMD Zen 4) and
+  NEON (one Android device), and their absence from the exact units in the machine code.
+
+### What is not verified
+
+- Everything listed as not verified at the end of Jalon 6 (macOS, Linux Clang, Windows ARM64
+  beyond a syntax check, ARM64 under sanitizers and on other devices, the Android shared build,
+  AVX-512 on Intel).
+- **`std::fma` is the reference of the fused tests**: on the five toolchains above it is correctly
+  rounded and the digests agree, which the test would not show on a platform whose C library
+  were wrong in the same way as the kernel (none is known).
+- The fused kernels on an x86 CPU with AVX2 but without FMA3: cysokl does not select the Avx2 tier
+  on such a CPU, so the case cannot arise, and it has not been simulated.
+- Sweeps are compared on shapes of a few centimetres to a few tens of centimetres near the
+  origin. At thousands of units from the origin f32 loses the corresponding digits: sweep in
+  coordinates relative to the moving shape, as for rendering.
+- The speed of the sweeps was measured on aimed paths only, not on a real scene.
 
 ## Exhaustive f32 sweep — 2026-11-29
 

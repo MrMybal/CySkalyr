@@ -72,5 +72,16 @@ const KernelTable& table() noexcept;
 namespace neon {
 const KernelTable& table() noexcept;
 }
+// The fused units (KernelArithmetic::Fused): the same kernels, with every a * b + c of the formulas
+// above computed by one fused multiply-add (the exact formulas are in KernelsImpl.inl).
+namespace avx2fma {
+const KernelTable& table() noexcept;
+}
+namespace avx512fma {
+const KernelTable& table() noexcept;
+}
+namespace neonfma {
+const KernelTable& table() noexcept;
+}
 
 } // namespace cyskalyr::kernels

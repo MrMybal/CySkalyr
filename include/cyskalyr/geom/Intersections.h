@@ -184,6 +184,82 @@ template <Real T>
     return {true, distance, u, v, determinant > T(0)};
 }
 
+namespace detail {
+
+// The functions below follow a point that starts at `origin` and moves by `motion` per unit of
+// time (`motion` need not be a unit vector, and may be zero). They return the first time t >= 0
+// at which the point is inside the shape, 0 when it starts inside, or -1 when it never enters.
+
+/// The earlier of two times, where a negative value means "never".
+template <Real T> [[nodiscard]] constexpr T earliest(T a, T b) noexcept {
+    return T(0) > a ? b : (T(0) > b ? a : (min)(a, b));
+}
+
+/// Into the ball of radius `radius` centred on the origin, for a point starting at `offset`.
+/// Also the entry into a disc when `offset` and `motion` are the parts perpendicular to an axis.
+template <Real T>
+[[nodiscard]] constexpr T entryIntoBall(const TVec3<T>& offset, const TVec3<T>& motion, T radius) noexcept {
+    const T c = lengthSquared(offset) - radius * radius;
+    if (T(0) >= c) {
+        return T(0);
+    }
+    const T b = dot(offset, motion);
+    if (!(T(0) > b)) {
+        return T(-1); // moving away, or not moving
+    }
+    const T discriminant = b * b - lengthSquared(motion) * c;
+    if (!(discriminant >= T(0))) {
+        return T(-1);
+    }
+    // The smaller root (-b - root) / a, written without the cancellation of -b - root.
+    return c / (sqrt(discriminant) - b);
+}
+
+/// Through the side of the cylinder of axis [start, end] and radius `radius`, without its two
+/// end discs: -1 when the point enters elsewhere, or when the axis has no length.
+template <Real T>
+[[nodiscard]] constexpr T entryIntoCylinder(const TVec3<T>& origin, const TVec3<T>& motion, const TVec3<T>& start,
+                                            const TVec3<T>& end, T radius) noexcept {
+    const TVec3<T> axis = end - start;
+    const T axisSquared = lengthSquared(axis);
+    if (!(axisSquared > T(0))) {
+        return T(-1);
+    }
+    // The same question as for a ball, in the plane perpendicular to the axis, kept only when the
+    // entry point is between the two ends.
+    const TVec3<T> offset = origin - start;
+    const T offsetAlong = dot(offset, axis) / axisSquared;
+    const T motionAlong = dot(motion, axis) / axisSquared;
+    const T side = entryIntoBall(offset - axis * offsetAlong, motion - axis * motionAlong, radius);
+    if (side >= T(0)) {
+        const T along = offsetAlong + side * motionAlong;
+        if (along >= T(0) && T(1) >= along) {
+            return side;
+        }
+    }
+    return T(-1);
+}
+
+/// Into the capsule of axis [start, end] and radius `radius`: a ball at each end and the cylinder
+/// between them.
+template <Real T>
+[[nodiscard]] constexpr T entryIntoCapsule(const TVec3<T>& origin, const TVec3<T>& motion, const TVec3<T>& start,
+                                           const TVec3<T>& end, T radius) noexcept {
+    const T ends = earliest(entryIntoBall(origin - start, motion, radius), entryIntoBall(origin - end, motion, radius));
+    return earliest(ends, entryIntoCylinder(origin, motion, start, end, radius));
+}
+
+} // namespace detail
+
+/// The first point of the ray inside the capsule: distance 0 when the origin is inside.
+template <Real T> [[nodiscard]] constexpr TRayHit<T> intersect(const TRay<T>& ray, const TCapsule<T>& capsule) noexcept {
+    const T distance = detail::entryIntoCapsule(ray.origin, ray.direction, capsule.a, capsule.b, capsule.radius);
+    if (!(distance >= T(0))) {
+        return {};
+    }
+    return {true, distance};
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Plane classification
 // ---------------------------------------------------------------------------------------------------

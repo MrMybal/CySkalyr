@@ -25,6 +25,8 @@ Exceptions, by design:
   generate different default NaNs).
 - `std::fmod` and `std::sqrt` are used at run time: both are exact by definition, and the tests
   compare them bit for bit with CySkalyr's own compile-time algorithms.
+- A batch kernel called with `KernelArithmetic::Fused` uses fused multiply-adds. It is an explicit
+  request made at the call site, never a default, and it has its own, weaker contract (section 7).
 
 ### What the consumer must do
 
@@ -94,6 +96,8 @@ choose the C library's non-deterministic function. Write `cyskalyr::sin(x)`, use
 | f64 elementary functions | < 1 ulp | against `long double` where it is wider than f64 (x86-64 Linux); exact mpmath vectors within one representable value everywhere |
 | Inline SIMD (`Vec4`, `Quat`, `Mat4`, `Mat3x4`, `Transform`) against the scalar formulas | 0 ulp | run-time results against compile-time results and against the formulas written lane by lane |
 | Batch kernels, every tier against the one-element functions | 0 ulp | `cyskalyr_kernel_parity_regression`, every tier forced in turn (section 6) |
+| Batch kernels with `KernelArithmetic::Fused`, every tier that has a fused multiply-add against the fused formulas | 0 ulp | same program, against the formulas written with `std::fma` (section 7) |
+| The same against the exact kernels | a few rounding errors of the terms; not specified bit for bit | measured, bounded by the test (section 7) |
 | Any platform against any other | 0 ulp | digests of fixed input sets, identical on every toolchain |
 
 The measured values are in [Validation.md](Validation.md).
@@ -159,8 +163,9 @@ execute AVX instructions on a CPU that has none. Therefore the kernel units incl
 header and no standard-library template**; their helpers have internal linkage and are
 force-inlined; each unit exports exactly one symbol, `cyskalyr::kernels::<tier>::table()`.
 `scripts/check_kernel_symbols.py` (CTest `cyskalyr_kernel_symbols`) verifies it on the object
-files, and checks their machine code as well: no fused multiply-add instruction in any unit,
-256-bit registers only in the AVX2 / AVX-512 units, 512-bit registers only in the AVX-512 unit.
+files, and checks their machine code as well: no fused multiply-add instruction in the exact
+units, at least one in each fused unit (section 7), 256-bit registers only in the AVX2 / AVX-512
+units, 512-bit registers only in the AVX-512 units.
 
 ## 6. Contract of the batch kernels
 
@@ -209,3 +214,64 @@ denormals, huge values, infinities and NaN; inputs end exactly at the end of the
 about a third of the objects are points placed **on** a frustum plane, where the outcome depends on the
 last bit of every operation. Digests of the expected results are compared with constants, so the
 values are also identical between compilers and operating systems.
+
+## 7. Fused arithmetic, on request (`KernelArithmetic::Fused`)
+
+A fused multiply-add computes `a * b + c` with **one** rounding instead of two. It is a little
+faster and a little more accurate, and it gives other bits: this is why the library never uses it
+on its own. Every batch kernel that multiplies takes a last argument for the callers who want it:
+
+```cpp
+cullAabbs(frustum, boxes, visibleBits, count);                            // KernelArithmetic::Exact
+cullAabbs(frustum, boxes, visibleBits, count, KernelArithmetic::Fused);   // fused multiply-adds
+```
+
+**The choice is made per call**, not at build time and not through a global switch: the same
+program can keep `Exact` for what must be reproduced (simulation, networking, replays, anything
+saved) and pass `Fused` for what is only drawn (culling, particles, debug geometry), at the same
+time on different threads.
+
+What `Fused` guarantees:
+
+- **Where the CPU has the instruction** (the Avx2, Avx512 and Neon tiers;
+  `fusedKernelsAvailable()` tells), the kernels return the bits of these formulas, in which
+  `fma(a, b, c)` is the correctly rounded `a * b + c`:
+
+  | Kernel | Fused formula |
+  |---|---|
+  | `transformPoints`, `transformPointsToClip` | `fma(m0, x, m1*y) + fma(m2, z, m3)` |
+  | `transformVectors` | `fma(m2, z, fma(m0, x, m1*y))` |
+  | `multiply` (`Mat4`) | column j: `fma(a.c0, b_j.x, a.c1*b_j.y) + fma(a.c2, b_j.z, a.c3*b_j.w)` |
+  | `multiply` (`Mat3x4`) | `fma(a_i0, b_0j, a_i1*b_1j) + a_i2*b_2j`, last column `fma(a_i0, b_03, a_i1*b_13) + fma(a_i2, b_23, a_i3)` |
+  | `cullAabbs`, `cullSpheres` | distance `fma(n.z, c.z, fma(n.x, c.x, n.y*c.y)) + d`, reach `fma(|n.z|, e.z, fma(|n.x|, e.x, |n.y|*e.y))` |
+
+  The fusions are written by hand with intrinsics, at the same places in every fused unit, and the
+  compiler is still forbidden to contract anything else. So **the fused result is itself the same
+  on every machine that has the instruction and with every compiler**: an AVX2 PC, an AVX-512 PC
+  and an ARM64 device agree bit for bit.
+- **Where it has not** (the Scalar, Sse2 and Sse42 tiers: x86 processors older than about 2013, or
+  a limit set with `cysokl::setMaxCpuBackend`), the call runs the exact kernel. Nothing fails; the
+  result is simply the `Exact` one.
+- Against `Exact`, a fused result differs by rounding only: about one result in five differs, by
+  at most a few rounding errors of the terms of the sum (measured: 2.7; the test allows 4). For
+  culling, an object exactly on the edge of the frustum may be classified the other way.
+- `worldToCameraRelative` has no such argument: it does not multiply.
+
+What is deliberately **not** offered:
+
+- A fused multiply-add in the inline code of the headers (`Float4`, one `Mat4 * Mat4`, the
+  elementary functions). That code is compiled by the consumer for the baseline of the
+  architecture, which has no such instruction on x86-64, and it must return the same result at
+  compile time (`constexpr`) and at run time.
+- A build option that would turn it on everywhere: a consumer could then lose reproducibility
+  without one line of its code saying so.
+
+Implementation: `src/kernels/KernelsAvx2Fma.cpp`, `KernelsAvx512Fma.cpp` and `KernelsNeonFma.cpp`
+compile the same `KernelsImpl.inl` with `CYSKALYR_KERNEL_FUSED`, which turns the three helpers
+`mulAddF`, `addMulF` and `mulAddQ` of `Wide.h` into one instruction each. FMA3 is part of
+cysokl's Avx2 tier, so any CPU that selects the AVX2 kernels can run the fused ones; no CPU
+detection is added.
+
+How much it brings is measured, not assumed: see the Jalon 7 section of
+[Validation.md](Validation.md). On the development machine the gain is 0 to 20 % depending on the
+kernel.

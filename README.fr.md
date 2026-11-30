@@ -52,11 +52,11 @@ const Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));
 |---|---|
 | `core/` | scalaires, angles, comparaisons en ulps, `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `exp` `log` `pow` `sqrt` déterministes |
 | `simd/` | `Float4`, `Mask4` : SSE2, NEON ou scalaire, mêmes résultats |
-| `linear/` | `Vec2/3/4`, `IVec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, `Rotator` et leurs homologues f64 |
-| `conventions/` | matrices de vue, projections à profondeur inversée, conversions vers les repères glTF / Unity / Blender / Unreal |
-| `geom/` | `Aabb`, `Sphere`, `Plane`, `Ray`, `Segment`, `Triangle`, `Capsule`, `Obb`, `Frustum`, lancers de rayon, points les plus proches |
+| `linear/` | `Vec2/3/4`, `IVec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, `Rotator` et leurs homologues f64 ; décomposition de matrice |
+| `conventions/` | matrices de vue, projections à profondeur inversée, pixels et rayons de picking, conversions vers les repères glTF / Unity / Blender / Unreal |
+| `geom/` | `Aabb`, `Sphere`, `Plane`, `Ray`, `Segment`, `Triangle`, `Capsule`, `Obb`, `Frustum`, lancers de rayon, points les plus proches, balayages de sphère / capsule / boîte |
 | `lwc/` | monde f64 vers caméra f32, bornes conservatrices, origine flottante |
-| `batch/` | noyaux sur tableaux (transformations, produits de matrices, positions relatives à la caméra, culling par frustum) avec dispatch à l'exécution |
+| `batch/` | noyaux sur tableaux (transformations, produits de matrices, positions relatives à la caméra, culling par frustum) avec dispatch à l'exécution ; multiplication-addition fusionnée sur demande, appel par appel |
 | `random/` | lois uniforme, normale, exponentielle, directions, rotations, points dans des formes, mélange, tirage pondéré |
 | `extra/` | `Color` / `Color8` (sRGB exact), flottants `Half`, fonctions d'accélération et splines |
 

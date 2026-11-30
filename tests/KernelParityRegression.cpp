@@ -8,6 +8,10 @@
 // canaries after every output), and the dispatch is safe to use and to switch from several
 // threads (ThreadSanitizer).
 //
+// The opt-in fused arithmetic (KernelArithmetic::Fused) has its own contract, checked the same
+// way: on the tiers that have a fused multiply-add, the kernels return the bits of the documented
+// formulas written with std::fma; on the others they return the exact results.
+//
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #include "TestSupport.h"
 
@@ -17,6 +21,7 @@
 
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -663,6 +668,319 @@ CYSKALYR_TEST(CullingMatchesTheScalarTests) {
         CHECK_EQ(cullSpheres(Frustum{}, ConstSphereSoa{}, &word, 0), usize{0});
         CHECK_EQ(word, u64{0x1234});
     });
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Fused arithmetic (KernelArithmetic::Fused)
+// ---------------------------------------------------------------------------------------------------
+// The formulas of the fused kernels, as documented in src/kernels/KernelsImpl.inl, written with the
+// correctly rounded std::fma of the C library.
+f32 fusedPointRow(const Vec4& row, const Vec3& p) {
+    return std::fma(row.x, p.x, row.y * p.y) + std::fma(row.z, p.z, row.w);
+}
+f32 fusedVectorRow(const Vec4& row, const Vec3& v) {
+    return std::fma(row.z, v.z, std::fma(row.x, v.x, row.y * v.y));
+}
+Vec3 fusedTransformPoint(const Mat3x4& m, const Vec3& p) {
+    return {fusedPointRow(m.r0, p), fusedPointRow(m.r1, p), fusedPointRow(m.r2, p)};
+}
+Vec3 fusedTransformVector(const Mat3x4& m, const Vec3& v) {
+    return {fusedVectorRow(m.r0, v), fusedVectorRow(m.r1, v), fusedVectorRow(m.r2, v)};
+}
+Vec3 fusedTransformPoint(const Mat4& m, const Vec3& p) {
+    return {fusedPointRow(m.row(0), p), fusedPointRow(m.row(1), p), fusedPointRow(m.row(2), p)};
+}
+Vec3 fusedTransformVector(const Mat4& m, const Vec3& v) {
+    return {fusedVectorRow(m.row(0), v), fusedVectorRow(m.row(1), v), fusedVectorRow(m.row(2), v)};
+}
+Vec4 fusedClip(const Mat4& m, const Vec3& p) {
+    return {fusedPointRow(m.row(0), p), fusedPointRow(m.row(1), p), fusedPointRow(m.row(2), p),
+            fusedPointRow(m.row(3), p)};
+}
+Vec4 fusedColumn(const Mat4& a, const Vec4& b) {
+    Vec4 result;
+    for (usize r = 0; r < 4; ++r) {
+        result[r] = std::fma(a.c0[r], b.x, a.c1[r] * b.y) + std::fma(a.c2[r], b.z, a.c3[r] * b.w);
+    }
+    return result;
+}
+Mat4 fusedProduct(const Mat4& a, const Mat4& b) {
+    return {fusedColumn(a, b.c0), fusedColumn(a, b.c1), fusedColumn(a, b.c2), fusedColumn(a, b.c3)};
+}
+Vec4 fusedRow(const Vec4& a, const Mat3x4& b) {
+    Vec4 result;
+    for (usize k = 0; k < 3; ++k) {
+        result[k] = std::fma(a.x, b.r0[k], a.y * b.r1[k]) + a.z * b.r2[k];
+    }
+    result.w = std::fma(a.x, b.r0.w, a.y * b.r1.w) + std::fma(a.z, b.r2.w, a.w);
+    return result;
+}
+Mat3x4 fusedProduct(const Mat3x4& a, const Mat3x4& b) {
+    return {fusedRow(a.r0, b), fusedRow(a.r1, b), fusedRow(a.r2, b)};
+}
+f32 fusedPlaneDistance(const Plane& plane, const Vec3& c) {
+    return std::fma(plane.normal.z, c.z, std::fma(plane.normal.x, c.x, plane.normal.y * c.y)) + plane.d;
+}
+bool fusedBoxVisible(const Frustum& frustum, const Vec3& c, const Vec3& e) {
+    for (const Plane& plane : frustum.planes) {
+        const Vec3 n = abs(plane.normal);
+        const f32 reach = std::fma(n.z, e.z, std::fma(n.x, e.x, n.y * e.y));
+        if (0.0f > fusedPlaneDistance(plane, c) + reach) {
+            return false;
+        }
+    }
+    return true;
+}
+bool fusedSphereVisible(const Frustum& frustum, const Vec3& c, f32 radius) {
+    for (const Plane& plane : frustum.planes) {
+        if (0.0f > fusedPlaneDistance(plane, c) + radius) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// A value of ordinary magnitude, either sign: where one rounding more or less shows.
+f32 ordinaryF32(cysokl::Pcg32& rng) {
+    return static_cast<f32>(randomLogUniform(rng, -6, 10));
+}
+
+CYSKALYR_TEST(FusedKernelsMatchTheFusedFormulas) {
+    cysokl::Pcg32 rng(0xF05Eull);
+    Digest digest;
+    usize compared = 0;
+    usize differing = 0;
+    f64 worstGap = 0.0;
+    int fusedTiers = 0;
+    int exactTiers = 0;
+    const usize lengths[] = {0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 47, 64, 67, 129, 1000};
+    for (const usize count : lengths) {
+        const Mat3x4 affine = randomMat3x4(rng);
+        const Mat4 projective = randomMat4(rng);
+        std::vector<Vec3> points(count);
+        std::vector<Mat4> left(count);
+        std::vector<Mat4> right(count);
+        std::vector<Mat3x4> affineLeft(count);
+        std::vector<Mat3x4> affineRight(count);
+        // What Fused must return on a tier with a fused multiply-add, and on a tier without one.
+        std::vector<Vec3> fusedPoints(count), exactPoints(count), fusedVectors(count), exactVectors(count);
+        std::vector<Vec3> fusedPoints4(count), exactPoints4(count), fusedVectors4(count), exactVectors4(count);
+        std::vector<Vec4> fusedClips(count), exactClips(count);
+        std::vector<Mat4> fusedProducts(count), exactProducts(count);
+        std::vector<Mat3x4> fusedAffine(count), exactAffine(count);
+        for (usize i = 0; i < count; ++i) {
+            points[i] = randomVec3(rng);
+            left[i] = randomMat4(rng);
+            right[i] = randomMat4(rng);
+            affineLeft[i] = randomMat3x4(rng);
+            affineRight[i] = randomMat3x4(rng);
+            fusedPoints[i] = fusedTransformPoint(affine, points[i]);
+            exactPoints[i] = transformPoint(affine, points[i]);
+            fusedVectors[i] = fusedTransformVector(affine, points[i]);
+            exactVectors[i] = transformVector(affine, points[i]);
+            fusedPoints4[i] = fusedTransformPoint(projective, points[i]);
+            exactPoints4[i] = transformPoint(projective, points[i]);
+            fusedVectors4[i] = fusedTransformVector(projective, points[i]);
+            exactVectors4[i] = transformVector(projective, points[i]);
+            fusedClips[i] = fusedClip(projective, points[i]);
+            exactClips[i] = projective * Vec4{points[i], 1.0f};
+            fusedProducts[i] = fusedProduct(left[i], right[i]);
+            exactProducts[i] = left[i] * right[i];
+            fusedAffine[i] = fusedProduct(affineLeft[i], affineRight[i]);
+            exactAffine[i] = affineLeft[i] * affineRight[i];
+            for (const Vec3& v : {fusedPoints[i], fusedVectors[i], fusedPoints4[i], fusedVectors4[i]}) {
+                digest.add(v.x);
+                digest.add(v.y);
+                digest.add(v.z);
+            }
+            digest.add(fusedClips[i].w);
+            digest.add(fusedProducts[i].c2.y);
+            digest.add(fusedAffine[i].r1.w);
+            // How far the two arithmetics are from each other on values of ordinary magnitude, in
+            // units of the rounding error of the terms (half an ulp of |m0 x| + |m1 y| + |m2 z| + |m3|).
+            const Vec4 row{ordinaryF32(rng), ordinaryF32(rng), ordinaryF32(rng), ordinaryF32(rng)};
+            const Vec3 q{ordinaryF32(rng), ordinaryF32(rng), ordinaryF32(rng)};
+            const f32 fusedValue = fusedPointRow(row, q);
+            const f32 exactValue = (row.x * q.x + row.y * q.y) + (row.z * q.z + row.w);
+            const f64 size = std::fabs(static_cast<f64>(row.x) * static_cast<f64>(q.x)) +
+                             std::fabs(static_cast<f64>(row.y) * static_cast<f64>(q.y)) +
+                             std::fabs(static_cast<f64>(row.z) * static_cast<f64>(q.z)) +
+                             std::fabs(static_cast<f64>(row.w));
+            ++compared;
+            differing += sameBits(fusedValue, exactValue) ? usize{0} : usize{1};
+            const f64 gap = std::fabs(static_cast<f64>(fusedValue) - static_cast<f64>(exactValue));
+            worstGap = (max)(worstGap, gap / (size * 0x1.0p-24));
+        }
+
+        // Culling: ordinary planes and shapes, a third of them exactly on a plane.
+        Frustum frustum;
+        for (Plane& plane : frustum.planes) {
+            const Vec3 direction{ordinaryF32(rng), ordinaryF32(rng), ordinaryF32(rng)};
+            plane.normal = normalize(direction);
+            plane.d = ordinaryF32(rng);
+        }
+        std::vector<Vec3> centers(count);
+        std::vector<Vec3> extents(count);
+        std::vector<f32> radii(count);
+        std::vector<bool> fusedBoxes(count), exactBoxes(count), fusedSpheres(count), exactSpheres(count);
+        usize fusedBoxCount = 0;
+        usize exactBoxCount = 0;
+        usize fusedSphereCount = 0;
+        usize exactSphereCount = 0;
+        for (usize i = 0; i < count; ++i) {
+            const Vec3 anywhere{ordinaryF32(rng), ordinaryF32(rng), ordinaryF32(rng)};
+            const u32 kind = rng.nextBounded(3);
+            const Plane& plane = frustum.planes[rng.nextBounded(6)];
+            centers[i] = kind == 0 ? closestPoint(plane, anywhere) : anywhere;
+            const Vec3 size{ordinaryF32(rng), ordinaryF32(rng), ordinaryF32(rng)};
+            extents[i] = kind == 0 ? Vec3::zero() : abs(size);
+            const f32 radius = ordinaryF32(rng);
+            radii[i] = kind == 0 ? 0.0f : abs(radius);
+            fusedBoxes[i] = fusedBoxVisible(frustum, centers[i], extents[i]);
+            exactBoxes[i] = overlapsBox(frustum, centers[i], extents[i]);
+            fusedSpheres[i] = fusedSphereVisible(frustum, centers[i], radii[i]);
+            exactSpheres[i] = overlaps(frustum, Sphere(centers[i], radii[i]));
+            fusedBoxCount += fusedBoxes[i] ? usize{1} : usize{0};
+            exactBoxCount += exactBoxes[i] ? usize{1} : usize{0};
+            fusedSphereCount += fusedSpheres[i] ? usize{1} : usize{0};
+            exactSphereCount += exactSpheres[i] ? usize{1} : usize{0};
+            digest.add(u64{fusedBoxes[i] ? 1u : 0u} + u64{fusedSpheres[i] ? 2u : 0u});
+        }
+
+        forEachTier([&](CpuBackend tier) {
+            const bool fused = fusedKernelsAvailable();
+            CHECK(fused == (tier == CpuBackend::Avx2 || tier == CpuBackend::Avx512 || tier == CpuBackend::Neon));
+            if (count == 0) {
+                (fused ? fusedTiers : exactTiers) += 1;
+            }
+            const usize offset = count % 4;
+            const KernelArithmetic mode = KernelArithmetic::Fused;
+
+            Block<Vec3> in(count, offset, false);
+            Block<Vec3> out(count, offset + 1, true);
+            for (usize i = 0; i < count; ++i) {
+                in[i] = points[i];
+            }
+            transformPoints(affine, in.data(), out.data(), count, mode);
+            CHECK_EQ(mismatches(out, fused ? fusedPoints : exactPoints), usize{0});
+            transformVectors(affine, in.data(), out.data(), count, mode);
+            CHECK_EQ(mismatches(out, fused ? fusedVectors : exactVectors), usize{0});
+            transformPoints(projective, in.data(), out.data(), count, mode);
+            CHECK_EQ(mismatches(out, fused ? fusedPoints4 : exactPoints4), usize{0});
+            transformVectors(projective, in.data(), out.data(), count, mode);
+            CHECK_EQ(mismatches(out, fused ? fusedVectors4 : exactVectors4), usize{0});
+            CHECK(out.intact());
+            // Naming the default changes nothing.
+            transformPoints(affine, in.data(), out.data(), count, KernelArithmetic::Exact);
+            CHECK_EQ(mismatches(out, exactPoints), usize{0});
+
+            // Separate arrays.
+            Block<f32> x(count, offset, false), y(count, offset + 1, false), z(count, offset + 2, false);
+            Block<f32> outX(count, offset + 3, true), outY(count, offset, true), outZ(count, offset + 1, true);
+            for (usize i = 0; i < count; ++i) {
+                x[i] = points[i].x;
+                y[i] = points[i].y;
+                z[i] = points[i].z;
+            }
+            usize wrong = 0;
+            transformPoints(affine, ConstVec3Soa{x.data(), y.data(), z.data()},
+                            Vec3Soa{outX.data(), outY.data(), outZ.data()}, count, mode);
+            for (usize i = 0; i < count; ++i) {
+                wrong += same(Vec3{outX[i], outY[i], outZ[i]}, (fused ? fusedPoints : exactPoints)[i]) ? usize{0} : usize{1};
+            }
+            transformVectors(affine, ConstVec3Soa{x.data(), y.data(), z.data()},
+                             Vec3Soa{outX.data(), outY.data(), outZ.data()}, count, mode);
+            for (usize i = 0; i < count; ++i) {
+                wrong +=
+                    same(Vec3{outX[i], outY[i], outZ[i]}, (fused ? fusedVectors : exactVectors)[i]) ? usize{0} : usize{1};
+            }
+            CHECK_EQ(wrong, usize{0});
+            CHECK(outX.intact() && outY.intact() && outZ.intact());
+
+            Block<Vec4> clip(count, offset, true);
+            transformPointsToClip(projective, in.data(), clip.data(), count, mode);
+            CHECK_EQ(mismatches(clip, fused ? fusedClips : exactClips), usize{0});
+            CHECK(clip.intact());
+
+            // Matrix products: two arrays, then a fixed operand on each side (in place).
+            Block<Mat4> products(count, offset & 1, true);
+            multiply(left.data(), right.data(), products.data(), count, mode);
+            CHECK_EQ(mismatches(products, fused ? fusedProducts : exactProducts), usize{0});
+            Block<Mat3x4> affineProducts(count, offset & 1, true);
+            multiply(affineLeft.data(), affineRight.data(), affineProducts.data(), count, mode);
+            CHECK_EQ(mismatches(affineProducts, fused ? fusedAffine : exactAffine), usize{0});
+            wrong = 0;
+            for (usize i = 0; i < count; ++i) {
+                products[i] = right[i];
+                affineProducts[i] = affineRight[i];
+            }
+            multiply(projective, products.data(), products.data(), count, mode);
+            multiply(affine, affineProducts.data(), affineProducts.data(), count, mode);
+            for (usize i = 0; i < count; ++i) {
+                wrong += same(products[i], fused ? fusedProduct(projective, right[i]) : projective * right[i]) ? usize{0}
+                                                                                                             : usize{1};
+                wrong += same(affineProducts[i], fused ? fusedProduct(affine, affineRight[i]) : affine * affineRight[i])
+                             ? usize{0}
+                             : usize{1};
+                products[i] = left[i];
+                affineProducts[i] = affineLeft[i];
+            }
+            multiply(products.data(), projective, products.data(), count, mode);
+            multiply(affineProducts.data(), affine, affineProducts.data(), count, mode);
+            for (usize i = 0; i < count; ++i) {
+                wrong += same(products[i], fused ? fusedProduct(left[i], projective) : left[i] * projective) ? usize{0}
+                                                                                                           : usize{1};
+                wrong += same(affineProducts[i], fused ? fusedProduct(affineLeft[i], affine) : affineLeft[i] * affine)
+                             ? usize{0}
+                             : usize{1};
+            }
+            CHECK_EQ(wrong, usize{0});
+            CHECK(products.intact() && affineProducts.intact());
+
+            // Culling.
+            Block<f32> cx(count, offset, false), cy(count, offset + 1, false), cz(count, offset + 2, false);
+            Block<f32> ex(count, offset + 3, false), ey(count, offset, false), ez(count, offset + 1, false);
+            Block<f32> radius(count, offset + 2, false);
+            for (usize i = 0; i < count; ++i) {
+                cx[i] = centers[i].x;
+                cy[i] = centers[i].y;
+                cz[i] = centers[i].z;
+                ex[i] = extents[i].x;
+                ey[i] = extents[i].y;
+                ez[i] = extents[i].z;
+                radius[i] = radii[i];
+            }
+            const usize words = visibilityWordCount(count);
+            Block<u64> bits(words, offset & 1, true);
+            const ConstAabbSoa boxes{cx.data(), cy.data(), cz.data(), ex.data(), ey.data(), ez.data()};
+            CHECK_EQ(cullAabbs(frustum, boxes, bits.data(), count, mode), fused ? fusedBoxCount : exactBoxCount);
+            wrong = 0;
+            for (usize i = 0; i < count; ++i) {
+                wrong += isVisible(bits.data(), i) == (fused ? fusedBoxes : exactBoxes)[i] ? usize{0} : usize{1};
+            }
+            const ConstSphereSoa spheres{cx.data(), cy.data(), cz.data(), radius.data()};
+            CHECK_EQ(cullSpheres(frustum, spheres, bits.data(), count, mode), fused ? fusedSphereCount : exactSphereCount);
+            for (usize i = 0; i < count; ++i) {
+                wrong += isVisible(bits.data(), i) == (fused ? fusedSpheres : exactSpheres)[i] ? usize{0} : usize{1};
+            }
+            for (usize i = count; i < words * 64; ++i) {
+                wrong += isVisible(bits.data(), i) ? usize{1} : usize{0};
+            }
+            CHECK_EQ(wrong, usize{0});
+            CHECK(bits.intact());
+        });
+    }
+    std::printf("       fused arithmetic: %d tier(s) with a fused multiply-add, %d without; %llu of %llu point "
+                "coordinates differ from the exact ones, by at most %.2f rounding errors of their terms; digest "
+                "0x%016llX\n",
+                fusedTiers, exactTiers, static_cast<unsigned long long>(differing),
+                static_cast<unsigned long long>(compared), worstGap, static_cast<unsigned long long>(digest.value()));
+    // The two arithmetics are really different (the test would otherwise prove nothing), and never
+    // by more than a few rounding errors.
+    CHECK(differing * 20 > compared);
+    CHECK(4.0 >= worstGap);
+    CHECK(exactTiers >= 1);
+    CHECK_EQ(digest.value(), u64{0x1DF7A5E827A606CAull}); // identical on every platform
 }
 
 } // namespace cyskalyr::tests

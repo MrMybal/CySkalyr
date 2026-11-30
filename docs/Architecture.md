@@ -31,10 +31,12 @@ include/cyskalyr/
   core/                   Config, Version, Errors, Constants, Scalar, Approx, Angle, Math
     detail/               FloatBits, DoubleDouble, MathTables (generated)
   simd/                   Simd.h, Float4.h   <- the ONLY public headers that include intrinsics
-  linear/                 Forward, Vec2, Vec3, Vec4, Quat, Mat3, Mat4, Mat3x4, Transform, Rotator
-  conventions/            Projection (view, reversed-depth projections), CoordinateSystems
+  linear/                 Forward, Vec2, Vec3, Vec4, Quat, Mat3, Mat4, Mat3x4, Transform, Rotator,
+                          Decomposition (matrix -> translation, rotation, scale)
+  conventions/            Projection (view, reversed-depth projections), Screen (pixels, picking
+                          rays), CoordinateSystems
   geom/                   Aabb, Sphere, Plane, Ray (+ Segment), Triangle (+ Capsule), Obb, Frustum,
-                          Intersections
+                          Intersections (ray casts), Sweeps (moving sphere / capsule / box)
   lwc/                    WorldCoords
   batch/                  Kernels (array API), Dispatch (which instruction set runs)
   random/                 Distributions
@@ -42,7 +44,8 @@ include/cyskalyr/
 src/
   core/Version.cpp        the only compiled code besides the kernels
   batch/Dispatch.cpp      public entry points of the kernels, selection of the tier
-  kernels/                KernelTable.h, Wide.h, KernelsImpl.inl, one .cpp per instruction set
+  kernels/                KernelTable.h, Wide.h, KernelsImpl.inl, one .cpp per instruction set,
+                          plus one per instruction set with a fused multiply-add (Kernels*Fma.cpp)
 cmake/                    package config, KernelFlags (per-file flags), header hygiene, toolchains
 scripts/                  build.py, validate.py, build_android.py, check_kernel_symbols.py,
                           gen_math_tables.py, gen_math_reference.py

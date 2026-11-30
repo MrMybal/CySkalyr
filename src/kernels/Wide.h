@@ -3,7 +3,8 @@
 // translation unit. Exactly one of these must be defined to 1 before including this file:
 //   CYSKALYR_KERNEL_ISA_SCALAR, CYSKALYR_KERNEL_ISA_SSE, CYSKALYR_KERNEL_ISA_AVX2,
 //   CYSKALYR_KERNEL_ISA_AVX512, CYSKALYR_KERNEL_ISA_NEON
-// together with CYSKALYR_KERNEL_NAMESPACE (scalar, sse2, sse42, avx2, avx512, neon).
+// together with CYSKALYR_KERNEL_NAMESPACE (scalar, sse2, sse42, avx2, avx512, neon, and the fused
+// units avx2fma, avx512fma, neonfma, which also define CYSKALYR_KERNEL_FUSED to 1).
 //
 // Three families of operations:
 //   WideF  kLanes f32 values (1, 4, 8 or 16): one value per element of a separate array.
@@ -19,8 +20,13 @@
 // resulting object files.
 //
 // Determinism: only IEEE-754 additions, subtractions, multiplications, comparisons and
-// conversions, in the order written by KernelsImpl.inl; never a fused multiply-add, never an
-// approximate reciprocal. Every instruction set therefore returns the same bits.
+// conversions, in the order written by KernelsImpl.inl; never an approximate reciprocal, and no
+// fused multiply-add: every instruction set therefore returns the same bits.
+//
+// The fused units (CYSKALYR_KERNEL_FUSED) are the opt-in exception (KernelArithmetic::Fused in
+// batch/Kernels.h): there mulAddF / addMulF / mulAddQ, and only they, are ONE fused instruction
+// (a * b + c rounded once). The fusions are written by hand, never left to the compiler, so every
+// fused unit returns the same bits as the others - but not the bits of the exact units.
 //
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #pragma once
@@ -552,6 +558,71 @@ CYSKALYR_KERNEL_INLINE void storeNarrowD(float* p, WideD v) noexcept {
 /// 1 when WideA (interleaved arrays) is another type than WideF (separate arrays).
 #if !defined(CYSKALYR_KERNEL_WIDE_A_IS_DISTINCT)
 #define CYSKALYR_KERNEL_WIDE_A_IS_DISTINCT 0
+#endif
+
+// ===================================================================================================
+// a * b + c
+// ===================================================================================================
+// mulAddF(a, b, c) = a * b + c and addMulF(c, a, b) = c + a * b (two spellings so that the exact
+// units keep the operand order of the scalar functions); mulAddQ is the same on QuadsF.
+#if !defined(CYSKALYR_KERNEL_FUSED)
+#define CYSKALYR_KERNEL_FUSED 0
+#endif
+
+#if !CYSKALYR_KERNEL_FUSED
+// Exact units: a multiplication, then an addition, each rounded.
+CYSKALYR_KERNEL_INLINE WideF mulAddF(WideF a, WideF b, WideF c) noexcept {
+    return addF(mulF(a, b), c);
+}
+CYSKALYR_KERNEL_INLINE WideF addMulF(WideF c, WideF a, WideF b) noexcept {
+    return addF(c, mulF(a, b));
+}
+#if CYSKALYR_KERNEL_WIDE_A_IS_DISTINCT
+CYSKALYR_KERNEL_INLINE WideA mulAddF(WideA a, WideA b, WideA c) noexcept {
+    return addF(mulF(a, b), c);
+}
+CYSKALYR_KERNEL_INLINE WideA addMulF(WideA c, WideA a, WideA b) noexcept {
+    return addF(c, mulF(a, b));
+}
+#endif
+CYSKALYR_KERNEL_INLINE QuadsF mulAddQ(QuadsF a, QuadsF b, QuadsF c) noexcept {
+    return addQ(mulQ(a, b), c);
+}
+
+#elif CYSKALYR_KERNEL_ISA_AVX2 || CYSKALYR_KERNEL_ISA_AVX512
+// Fused units, x86: FMA3 (part of cysokl's Avx2 tier, so every CPU that selects these units has it).
+CYSKALYR_KERNEL_INLINE WideF mulAddF(WideF a, WideF b, WideF c) noexcept {
+    return CYSKALYR_KERNEL_MM(fmadd_ps)(a, b, c);
+}
+CYSKALYR_KERNEL_INLINE WideF addMulF(WideF c, WideF a, WideF b) noexcept {
+    return CYSKALYR_KERNEL_MM(fmadd_ps)(a, b, c);
+}
+#if CYSKALYR_KERNEL_WIDE_A_IS_DISTINCT
+CYSKALYR_KERNEL_INLINE WideA mulAddF(WideA a, WideA b, WideA c) noexcept {
+    return _mm256_fmadd_ps(a, b, c);
+}
+CYSKALYR_KERNEL_INLINE WideA addMulF(WideA c, WideA a, WideA b) noexcept {
+    return _mm256_fmadd_ps(a, b, c);
+}
+#endif
+CYSKALYR_KERNEL_INLINE QuadsF mulAddQ(QuadsF a, QuadsF b, QuadsF c) noexcept {
+    return _mm256_fmadd_ps(a, b, c);
+}
+
+#elif CYSKALYR_KERNEL_ISA_NEON
+// Fused units, ARM64: FMLA, part of the baseline.
+CYSKALYR_KERNEL_INLINE WideF mulAddF(WideF a, WideF b, WideF c) noexcept {
+    return vfmaq_f32(c, a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF addMulF(WideF c, WideF a, WideF b) noexcept {
+    return vfmaq_f32(c, a, b);
+}
+CYSKALYR_KERNEL_INLINE QuadsF mulAddQ(QuadsF a, QuadsF b, QuadsF c) noexcept {
+    return vfmaq_f32(c, a, b);
+}
+
+#else
+#error "Wide.h: CYSKALYR_KERNEL_FUSED needs an instruction set with a fused multiply-add"
 #endif
 
 } // namespace

@@ -109,6 +109,10 @@ poles (gimbal lock) it returns roll = 0 and puts the whole turn in yaw.
   Use a GREATER depth test and clear the depth buffer to 0.
 - **The Y axis of clip space is an explicit argument**: `ClipSpaceY::Up` (Direct3D, Metal, WebGPU,
   Vulkan with a flipped viewport) or `ClipSpaceY::Down` (Vulkan's native clip space).
+- **Pixels** (`conventions/Screen.h`): origin at the top-left corner of the window, +x to the
+  right, **+y downward**, continuous coordinates (the centre of pixel (i, j) is (i + 0.5,
+  j + 0.5)). A point above the view axis has a smaller pixel y whatever `ClipSpaceY` is. A picking
+  ray starts on the near plane.
 
 ## Other frames (`conventions/CoordinateSystems.h`)
 

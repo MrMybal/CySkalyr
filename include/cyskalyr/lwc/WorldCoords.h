@@ -110,6 +110,11 @@ namespace detail {
 [[nodiscard]] constexpr Ray toCameraRelative(const DRay& world, const DVec3& origin) noexcept {
     return {toCameraRelative(world.origin, origin), normalize(Vec3(world.direction))};
 }
+/// A camera-relative ray (a picking ray from screenRay(), for example) back in world space. The
+/// direction is renormalised in f64.
+[[nodiscard]] constexpr DRay toWorld(const Ray& relative, const DVec3& origin) noexcept {
+    return {toWorld(relative.origin, origin), normalize(DVec3(relative.direction))};
+}
 
 // ---------------------------------------------------------------------------------------------------
 // Floating origin

@@ -135,6 +135,33 @@ int run() {
         batchSame = batchSame && batchOut[i] == transformPoint(batchMatrix, batchIn[i]);
     }
     expect(batchSame, "batch kernels equal the one-element functions");
+    // The fused variant is another rounding of the same values, never another result.
+    transformPoints(batchMatrix, batchIn, batchOut, 5, KernelArithmetic::Fused);
+    bool fusedClose = true;
+    for (int i = 0; i < 5; ++i) {
+        fusedClose = fusedClose && nearlyEqual(batchOut[i], transformPoint(batchMatrix, batchIn[i]), 1.0e-3f, 1.0e-5f);
+    }
+    expect(fusedClose, "fused kernels stay within rounding of the exact ones");
+
+    // Engine tools: picking, matrix decomposition, swept tests.
+    const Viewport viewport(0.0f, 0.0f, 1920.0f, 1080.0f);
+    const Mat4 pickProjection = perspectiveReversedZ(opaque(1.2f), viewport.aspect(), 10.0f, ClipSpaceY::Up);
+    const Ray pick = screenRay(inverse(pickProjection), viewport, ClipSpaceY::Up, viewport.center());
+    expect(nearlyEqual(pick.direction, Vec3::forward(), 1.0e-6f) && nearlyEqual(pick.origin.x, 10.0f, 1.0e-4f),
+           "the centre pixel looks along the view axis, from the near plane");
+    expect(worldToScreen(pickProjection, viewport, ClipSpaceY::Up, Vec3(opaque(500.0f), 0.0f, 0.0f)).pixel ==
+               viewport.center(),
+           "a point on the view axis lands on the centre pixel");
+    const Decomposition parts = decompose(Mat3x4::fromTRS(Vec3(1.0f, 2.0f, 3.0f), Quat::identity(), Vec3(2.0f, 4.0f, 8.0f)));
+    expect(parts.transform.scale == Vec3(2.0f, 4.0f, 8.0f) && parts.shear == 0.0f && !parts.mirrored, "decomposition");
+    expect(tryDecompose(Mat3x4::fromScale(Vec3(opaque(2.0f), 3.0f, 4.0f))).ok(), "strict decomposition");
+    const SweepHit landing =
+        sweep(Sphere(Vec3(0.0f, 0.0f, opaque(10.0f)), 2.0f), Vec3(0.0f, 0.0f, -16.0f), Plane(Vec3::up(), 0.0f));
+    expect(landing.hit && landing.time == 0.5f && landing.normal == Vec3::up(), "swept sphere against the floor");
+    const SweepHit wall = sweep(Capsule(Vec3::zero(), Vec3(0.0f, 0.0f, 10.0f), opaque(1.0f)), Vec3(8.0f, 0.0f, 0.0f),
+                                Aabb(Vec3(5.0f, -5.0f, -5.0f), Vec3(9.0f, 5.0f, 15.0f)));
+    expect(wall.hit && nearlyEqual(wall.time, 0.5f, 1.0e-6f) && nearlyEqual(wall.normal, -Vec3::forward(), 1.0e-6f),
+           "swept capsule against a wall");
 
     // Random distributions, half floats, colours and curves.
     cysokl::Pcg32 rng(opaque(u64{42}));

@@ -241,6 +241,11 @@ int run() {
                     Vec3Soa{shiftX, shiftYZ, shiftYZ}, 3);
     expect(shiftX[0] == 11.0f && shiftX[2] == 13.0f && shiftYZ[1] == 0.0f, "translation of separate arrays");
 
+    // The other choice: the functions of the platform, close to the exact ones but not specified.
+    expect(nearlyEqual(fast::sin(opaque(0.5f)), cyskalyr::sin(0.5f), 1.0e-6f) &&
+               nearlyEqual(fast::log2(opaque(8.0)), 3.0, 1.0e-12) && fast::sinCos(opaque(0.0f)).cos == 1.0f,
+           "cyskalyr::fast");
+
     // Random distributions, half floats, colours and curves.
     cysokl::Pcg32 rng(opaque(u64{42}));
     const Vec3 randomDirection = onUnitSphere(rng);

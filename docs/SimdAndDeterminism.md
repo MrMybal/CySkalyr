@@ -103,6 +103,24 @@ choose the C library's non-deterministic function. Write `cyskalyr::sin(x)`, use
   `scripts/gen_math_tables.py` as exact hexadecimal literals in `core/detail/MathTables.h`; no
   decimal literal is ever parsed by a compiler.
 
+### Fast elementary functions, on request (`cyskalyr::fast`)
+
+`core/FastMath.h` offers the same functions in the namespace `cyskalyr::fast`. At run time each is
+the function of the platform's C library; in a constant expression, where no C library exists, it
+is the exact function.
+
+- **What it gives up**: the bits. A result may differ from one C library, one compiler or one
+  platform to the next, from the exact function, and between a constant and the same call at run
+  time. Measured against the exact functions on 60 000 arguments per function: at most 2 (f32) and
+  2 (f64) representable values under MSVC, 2 and 3 under glibc, 2 and 2 on the ARM64 device.
+- **What it brings**: the speed of the platform, usually 2 to 7 times the exact functions
+  (figures in Validation.md). Not always: under MSVC `exp2` and `cbrt` are slower than ours.
+- **What it keeps**: the special values (infinities, NaN, domain errors) and the name: switching a
+  call site is adding or removing `fast::`.
+- It is the same choice as `KernelArithmetic::Fused` for the batch kernels (section 7): exact by
+  default, fast where the caller says so, never implicitly. No build option turns it on globally.
+- `sqrt` has no fast variant: the exact one is already the hardware instruction.
+
 ## 4. Tolerances
 
 | Family | Tolerance | How it is verified |

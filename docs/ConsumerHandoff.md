@@ -1,6 +1,6 @@
 # Consumer handoff — Cyngine Core
 
-Contract offered by **CySkalyr 0.4.0** to the layer built on top of it. Everything listed here is
+Contract offered by **CySkalyr 0.5.0** to the layer built on top of it. Everything listed here is
 implemented, tested (see [Validation.md](Validation.md)) and installed by
 `cmake --install <build> --prefix <prefix>`.
 
@@ -9,7 +9,7 @@ implemented, tested (see [Validation.md](Validation.md)) and installed by
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySkalyr 0.4 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
+find_package(CySkalyr 0.5 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
 target_link_libraries(CyngineCore PUBLIC CySkalyr::CySkalyr)
 ```
 
@@ -29,7 +29,7 @@ Installed tree:
 ```text
 <prefix>/include/cyskalyr/...                      public headers
 <prefix>/lib/cyskalyr.lib | libcyskalyr.a          (cyskalyrd.lib / libcyskalyrd.a in Debug)
-<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.4  shared build only
+<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.5  shared build only
 <prefix>/lib/cmake/CySkalyr/CySkalyrConfig.cmake   + CySkalyrConfigVersion.cmake, CySkalyrTargets*.cmake
 <prefix>/share/doc/CySkalyr/LICENSE, README.md
 ```
@@ -94,6 +94,27 @@ compiled with contraction or fast-math: call it once at start-up (or in a test) 
 
 Not covered by the guarantee: the sign and payload of NaN results; anything computed with the
 C library (`std::sin`...) or the standard `<random>` distributions.
+
+### Exact or fast: a choice, call by call
+
+Determinism is the default, not an obligation. Two families of functions exist, and a call site
+picks one:
+
+| | Exact (default) | Fast (on request) |
+|---|---|---|
+| Elementary functions | `cyskalyr::sin(x)` ... (`core/Math.h`) | `cyskalyr::fast::sin(x)` ... (`core/FastMath.h`) |
+| Batch kernels | `KernelArithmetic::Exact` | `KernelArithmetic::Fused` |
+| Same bits on every machine | yes | no (the C library, or a fused multiply-add) |
+| Same at compile time and run time | yes | no for `fast::` (a constant gets the exact value) |
+| Cost | 1.2 to 8 times the fast one (elementary functions) | the speed of the platform |
+
+Proposed rule for every Cyngine library: **exact** for what another machine or another run must
+reproduce (simulation, networking, replays, saved or cooked data, hashes); **fast** for what is
+consumed where it was computed and forgotten (audio samples, effects, interface, debug shapes,
+what is only drawn). Results of the two families must never meet in one reproducible computation.
+The fast functions stay within a few representable values of the exact ones (2 to 3 measured on
+the platforms of the matrix), so switching a call from one to the other changes last bits, not
+behaviour.
 
 ## 4. What Core builds on
 
@@ -367,7 +388,7 @@ anything that must replay.
   `MAJOR.MINOR`.
 - `linkedVersion() == kCySkalyrVersion` checks headers against the linked library;
   `builtAgainstCySoklVersion()` tells which CySokl the library was built with.
-- Frozen within 0.4: the conventions of section 2, the layouts and sizes of the public types,
+- Frozen within 0.5: the conventions of section 2, the layouts and sizes of the public types,
   the `MathError` values, the stable type names, and **the bits of every result** (a change of
   result is a breaking change and bumps the minor version).
 
@@ -388,7 +409,11 @@ anything that must replay.
   to be designed with it, not before it. No procedural noise either: a library that needs noise
   on both CPU and GPU keeps its own until a second one asks for the same.
 - `log2`, `log10`, `log1p` and `tanh` in f64 keep a double-double evaluation (25 to 55 ns): use
-  the f32 overloads (10 to 15 ns) where f32 is enough.
+  the f32 overloads (10 to 15 ns) where f32 is enough, or `cyskalyr::fast::` where the result need
+  not be reproduced.
+- The types always use the exact functions (`Quat::fromAxisAngle`, `slerp`, `rotationVector`,
+  `Rotator`...): there is no fast variant of them. A hot path that wants one calls
+  `cyskalyr::fast::sinCos` and builds the value itself.
 - The bounding-volume queries are f32 only (`intersect(RaySlabs, Aabb)` exists in f64, one box at
   a time), take one ray or one box per call (no packet of rays), and report boxes, not triangles.
   A call through the dispatch costs about 16 ns whatever the kernel: batch kernels pay off on

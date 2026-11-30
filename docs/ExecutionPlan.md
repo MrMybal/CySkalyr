@@ -5,7 +5,7 @@
 >
 > **État : conventions validées le 2026-11-29** (section 4, choix recommandés retenus tels quels).
 > L'implémentation a suivi la feuille de route de la section 6, jalon par jalon : **les jalons 0 à 7
-> sont terminés**, ainsi que les jalons 8, 9 et 10 ajoutés à la demande des bibliothèques en
+> sont terminés**, ainsi que les jalons 8 à 11 ajoutés à la demande des bibliothèques en
 > cours de migration (état détaillé en section 8, preuves dans [Validation.md](Validation.md)).
 
 ---
@@ -409,6 +409,29 @@ jamais le comportement par défaut.**
 
 ---
 
+### 4.12 Exact par défaut, rapide sur demande ✅ (ajout du jalon 11)
+Règle posée le 2026-11-30 : **le déterminisme est le choix par défaut de CySkalyr, pas une
+obligation.** Partout où la version reproductible au bit près coûte sensiblement plus cher que ce
+que la plateforme sait faire, la bibliothèque offre l'autre version, et c'est l'appelant qui
+choisit, appel par appel :
+
+| Domaine | Exact (défaut) | Rapide (sur demande) |
+|---|---|---|
+| Fonctions élémentaires | `cyskalyr::sin(x)`… (`core/Math.h`) | `cyskalyr::fast::sin(x)`… (`core/FastMath.h`) : la bibliothèque C de la plateforme |
+| Noyaux par lots | `KernelArithmetic::Exact` | `KernelArithmetic::Fused` (4.11) |
+
+* Le choix est toujours explicite et local : ni option de compilation, ni état global, ni
+  bascule implicite. Un lecteur voit dans le code quelle version est appelée.
+* La version rapide ne garantit pas les bits : ils peuvent changer d'une plateforme, d'un
+  compilateur ou d'une version de bibliothèque C à l'autre, et entre la compilation et
+  l'exécution. Elle garde les valeurs spéciales et reste à quelques valeurs représentables de
+  la version exacte.
+* Usage proposé à toutes les bibliothèques Cyngine : exact pour ce qu'une autre machine ou une
+  autre exécution doit reproduire (simulation, réseau, rejeux, données sauvegardées ou cuites,
+  empreintes) ; rapide pour ce qui est consommé sur place puis oublié (échantillons audio, effets,
+  interface, formes de debug, ce qui n'est qu'affiché).
+* Toute fonction coûteuse ajoutée par la suite (bruit, noyaux d'animation…) suivra la même règle.
+
 ## 5. Spécifications techniques clés
 
 ### 5.1 `constexpr`
@@ -663,6 +686,21 @@ externes.
   exactes, `ldexp` / `frexp` contre une référence construite sur la mantisse entière) ;
   `KernelParityRegression.cpp` étendu (`translatePoints` sur chaque palier).
 
+### Jalon 11 — Fonctions élémentaires rapides, au choix de l'appelant ✅
+Demande du 2026-11-30 : les fonctions exactes coûtent jusqu'à 8 fois celles de la bibliothèque C
+sur PC et 15 fois sur ARM64 ; ce coût doit être un choix, pas une contrainte (convention 4.12).
+* [x] `core/FastMath.h` : namespace `cyskalyr::fast`, dix-sept fonctions (`sin`, `cos`, `sinCos`,
+  `tan`, `tanh`, `asin`, `acos`, `atan`, `atan2`, `exp`, `exp2`, `log`, `log2`, `log10`, `log1p`,
+  `pow`, `cbrt`), en f32 et f64. À l'exécution : la bibliothèque C. Dans une expression
+  constante : la fonction exacte.
+* [x] Le programme de mesures compare désormais « exact » et « rapide ».
+* Pas de variante rapide des types (`Quat::fromAxisAngle`, `slerp`, `Rotator`…) : ils utilisent
+  toujours les fonctions exactes. Pas de `sqrt` rapide : l'exacte est déjà l'instruction du
+  processeur.
+* **Validation** : `ScalarMathRegression.cpp` étendu (chaque fonction rapide à moins de 8 valeurs
+  représentables de l'exacte sur 60 000 arguments, mêmes valeurs spéciales, égalité dans les
+  expressions constantes).
+
 ---
 
 ## 7. Consignes opérationnelles
@@ -688,7 +726,7 @@ externes.
 
 ---
 
-## 8. État d'exécution (2026-11-30) — plan terminé, jalons 8 à 10 compris
+## 8. État d'exécution (2026-11-30) — plan terminé, jalons 8 à 11 compris
 
 | Étape | État |
 |---|---|
@@ -708,6 +746,7 @@ externes.
 | Jalon 8 — hiérarchies de boîtes et articulations (Cyphys) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 9 — groupes de triangles (Cyprism) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 10 — manques relevés par les dix audits de migration | ✅ terminé le 2026-11-30 (blocs A et B, sauf les noyaux d'animation) : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 |
+| Jalon 11 — fonctions élémentaires rapides au choix | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; écart mesuré avec les fonctions exactes : 2 (f32) et 2 (f64) valeurs représentables sous MSVC, 2 et 3 sous glibc, 2 (f32) et 2 (f64) sur l'appareil |
 
 **Vérifié à la fin du jalon 7** : tout ce qui l'était à la fin du jalon 6, rejoué sur le nouvel
 arbre : résultats identiques au bit près entre MSVC, clang-cl, clang++, GCC et le Clang du NDK, sur
@@ -763,14 +802,15 @@ tableaux (les deux requêtes sur boîtes le contournent jusqu'à 64 boîtes) ; `
 et les logarithmes f64 40 à 55 ns, plus que la bibliothèque C sous Linux et sur ARM64 ; les noyaux
 d'animation demandés par CyKine ne sont pas faits (jalon 10, bloc B).
 
-**Version** : 0.4.0 depuis le 2026-11-30 (jalon 10). 0.3.0 : jalons 8 et 9. Ces deux versions
-n'ajoutent que des fonctions, aucun résultat existant ne change. 0.2.0 : le jalon 7 avait ajouté
+**Version** : 0.5.0 depuis le 2026-11-30 (jalon 11). 0.4.0 : jalon 10. 0.3.0 : jalons 8 et 9. Ces
+trois versions n'ajoutent que des fonctions, aucun résultat existant ne change. 0.2.0 : le jalon 7 avait ajouté
 un argument aux fonctions de noyaux exportées, d'où la rupture de compatibilité binaire avec 0.1.0
 (commit `cbc5906`).
 
 **Commits** : les jalons 0 à 6 sont dans le commit `cbc5906` (branche `main`), le jalon 7 dans le
-commit `ef660dc`, le passage en 0.2.0 et Clang sous Linux dans le commit `0b1c23a`. Les jalons 8,
-9 et 10 (versions 0.3.0 puis 0.4.0) sont dans le commit qui suit, créé sur la branche
-`claude/jalons-8-10-migration-tools`. Les commits se font sur demande explicite. Les agents des
-autres bibliothèques lisent les préfixes installés (`build/install*`) : une version qui n'est pas
-commitée est pour eux une version qui bouge. CySokl n'a pas été modifié (`git status` propre).
+commit `ef660dc`, le passage en 0.2.0 et Clang sous Linux dans le commit `0b1c23a`, les jalons 8
+à 10 (version 0.4.0) dans le commit `05bf008`, le jalon 11 (version 0.5.0) dans le commit qui le
+suit. Le tout a été fusionné dans `main` le 2026-11-30 : `main` est en 0.5.0. Les commits se font
+sur demande explicite. Les agents des autres bibliothèques lisent les préfixes installés
+(`build/install*`) : une version qui n'est pas commitée est pour eux une version qui bouge.
+CySokl n'a pas été modifié (`git status` propre).

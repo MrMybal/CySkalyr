@@ -109,6 +109,12 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "migration tools mismatch\n");
         return 1;
     }
+    // The fast functions are a choice of the caller: close to the exact ones, not the same bits.
+    volatile f32 fastInput = 0.5f;
+    if (!nearlyEqual(cyskalyr::fast::sin(fastInput), cyskalyr::sin(0.5f), 1.0e-6f)) {
+        std::fprintf(stderr, "fast functions mismatch\n");
+        return 1;
+    }
     constexpr f32 compileTime = cyskalyr::sin(0.5f); // qualified: ::sin from <cmath> is also visible here
     volatile f32 input = 0.5f;
     const f32 runTime = cyskalyr::sin(input);

@@ -49,7 +49,7 @@ const Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));
 
 | Module | Content |
 |---|---|
-| `core/` | scalars, angles, comparisons in ulps, deterministic `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `exp` `exp2` `log` `log2` `log10` `log1p` `pow` `sqrt` `cbrt` `tanh`, exact `ldexp` / `frexp` |
+| `core/` | scalars, angles, comparisons in ulps, deterministic `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `exp` `exp2` `log` `log2` `log10` `log1p` `pow` `sqrt` `cbrt` `tanh`, exact `ldexp` / `frexp`; `cyskalyr::fast::` for the platform's faster, unspecified versions |
 | `simd/` | `Float4`, `Mask4`: SSE2, NEON or scalar, same results |
 | `linear/` | `Vec2/3/4`, `IVec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, `Rotator` and their f64 twins; matrix decomposition, swing-twist, rotation vectors, integration of an angular velocity, dual quaternions |
 | `conventions/` | view matrices, reversed-depth projections, pixels and picking rays, conversions to glTF / Unity / Blender / Unreal frames |
@@ -78,7 +78,7 @@ cmake --build build/release && ctest --test-dir build/release
 Use it from another project:
 
 ```cmake
-find_package(CySkalyr 0.4 CONFIG REQUIRED)
+find_package(CySkalyr 0.5 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr)
 ```
 
@@ -101,7 +101,7 @@ Options: `CYSKALYR_BUILD_TESTS`, `CYSKALYR_BUILD_EXAMPLES`, `CYSKALYR_BUILD_MEAS
 
 ## Status
 
-Version 0.4.0. Verified on Windows x64 (MSVC, clang-cl) and Linux x64 (GCC, Clang), with
+Version 0.5.0. Verified on Windows x64 (MSVC, clang-cl) and Linux x64 (GCC, Clang), with
 sanitizers, static and shared, and on one Android ARM64 device (NEON), with the same result
 digests everywhere. Not verified: macOS (never built), Windows ARM64 beyond a syntax check.
 The exact state is in [docs/Validation.md](docs/Validation.md).

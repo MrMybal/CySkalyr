@@ -9,6 +9,7 @@
 #include "cyskalyr/core/Config.h"
 #include "cyskalyr/core/Constants.h"
 #include "cyskalyr/core/Errors.h"
+#include "cyskalyr/core/FastMath.h"
 #include "cyskalyr/core/Math.h"
 #include "cyskalyr/core/Scalar.h"
 #include "cyskalyr/core/Version.h"

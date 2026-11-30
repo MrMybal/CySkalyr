@@ -6,6 +6,15 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## 0.5.0 — fast elementary functions, as a choice
+
+Requires CySokl 0.2. Additions only (headers): no result of a 0.4.0 function changed.
+
+- **Jalon 11** — `core/FastMath.h`: namespace `cyskalyr::fast`, the elementary functions of the
+  platform's C library (`sin`, `cos`, `sinCos`, `tan`, `tanh`, `asin`, `acos`, `atan`, `atan2`,
+  `exp`, `exp2`, `log`, `log2`, `log10`, `log1p`, `pow`, `cbrt`), chosen call by call instead of
+  the exact ones. Determinism stays the default; it is no longer the only option.
+
 ## 0.4.0 — what the ten migration audits asked for
 
 Requires CySokl 0.2. Additions only: no result of a 0.3.0 function changed, and the result digests

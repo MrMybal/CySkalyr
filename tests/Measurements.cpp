@@ -307,12 +307,12 @@ void compareFunction(const char* name, const std::vector<T>& inputs, Ours&& ours
             sink(sum);
         },
         n);
-    std::printf("  %-12s cyskalyr %7.2f ns | C library %7.2f ns | ratio %.2f\n", name, oursNs, theirsNs,
+    std::printf("  %-12s exact %7.2f ns | fast %7.2f ns | ratio %.2f\n", name, oursNs, theirsNs,
                 oursNs / theirsNs);
 }
 
 void measureElementaryFunctions() {
-    header("Elementary functions (deterministic, bit-identical everywhere) against the C library");
+    header("Elementary functions: exact (cyskalyr::) against fast (cyskalyr::fast::, the C library)");
     cysokl::Pcg32 rng(7);
     std::vector<f32> angles(1024);
     std::vector<f32> unit(1024);
@@ -329,42 +329,42 @@ void measureElementaryFunctions() {
         positive64[i] = static_cast<f64>(positive[i]);
     }
     std::printf("  f32\n");
-    compareFunction("sin", angles, [](f32 v) { return cyskalyr::sin(v); }, [](f32 v) { return std::sin(v); });
-    compareFunction("cos", angles, [](f32 v) { return cyskalyr::cos(v); }, [](f32 v) { return std::cos(v); });
-    compareFunction("tan", angles, [](f32 v) { return cyskalyr::tan(v); }, [](f32 v) { return std::tan(v); });
-    compareFunction("asin", unit, [](f32 v) { return cyskalyr::asin(v); }, [](f32 v) { return std::asin(v); });
-    compareFunction("atan", angles, [](f32 v) { return cyskalyr::atan(v); }, [](f32 v) { return std::atan(v); });
-    compareFunction("cbrt", angles, [](f32 v) { return cyskalyr::cbrt(v); }, [](f32 v) { return std::cbrt(v); });
+    compareFunction("sin", angles, [](f32 v) { return cyskalyr::sin(v); }, [](f32 v) { return cyskalyr::fast::sin(v); });
+    compareFunction("cos", angles, [](f32 v) { return cyskalyr::cos(v); }, [](f32 v) { return cyskalyr::fast::cos(v); });
+    compareFunction("tan", angles, [](f32 v) { return cyskalyr::tan(v); }, [](f32 v) { return cyskalyr::fast::tan(v); });
+    compareFunction("asin", unit, [](f32 v) { return cyskalyr::asin(v); }, [](f32 v) { return cyskalyr::fast::asin(v); });
+    compareFunction("atan", angles, [](f32 v) { return cyskalyr::atan(v); }, [](f32 v) { return cyskalyr::fast::atan(v); });
+    compareFunction("cbrt", angles, [](f32 v) { return cyskalyr::cbrt(v); }, [](f32 v) { return cyskalyr::fast::cbrt(v); });
     compareFunction("cbrt (f64)", angles64, [](f64 v) { return cyskalyr::cbrt(v); },
-                    [](f64 v) { return std::cbrt(v); });
-    compareFunction("exp2", angles, [](f32 v) { return cyskalyr::exp2(v); }, [](f32 v) { return std::exp2(v); });
-    compareFunction("log2", positive, [](f32 v) { return cyskalyr::log2(v); }, [](f32 v) { return std::log2(v); });
-    compareFunction("log10", positive, [](f32 v) { return cyskalyr::log10(v); }, [](f32 v) { return std::log10(v); });
-    compareFunction("log1p", positive, [](f32 v) { return cyskalyr::log1p(v); }, [](f32 v) { return std::log1p(v); });
-    compareFunction("tanh", angles, [](f32 v) { return cyskalyr::tanh(v); }, [](f32 v) { return std::tanh(v); });
+                    [](f64 v) { return cyskalyr::fast::cbrt(v); });
+    compareFunction("exp2", angles, [](f32 v) { return cyskalyr::exp2(v); }, [](f32 v) { return cyskalyr::fast::exp2(v); });
+    compareFunction("log2", positive, [](f32 v) { return cyskalyr::log2(v); }, [](f32 v) { return cyskalyr::fast::log2(v); });
+    compareFunction("log10", positive, [](f32 v) { return cyskalyr::log10(v); }, [](f32 v) { return cyskalyr::fast::log10(v); });
+    compareFunction("log1p", positive, [](f32 v) { return cyskalyr::log1p(v); }, [](f32 v) { return cyskalyr::fast::log1p(v); });
+    compareFunction("tanh", angles, [](f32 v) { return cyskalyr::tanh(v); }, [](f32 v) { return cyskalyr::fast::tanh(v); });
     compareFunction("exp2 (f64)", angles64, [](f64 v) { return cyskalyr::exp2(v); },
-                    [](f64 v) { return std::exp2(v); });
+                    [](f64 v) { return cyskalyr::fast::exp2(v); });
     compareFunction("log2 (f64)", positive64, [](f64 v) { return cyskalyr::log2(v); },
-                    [](f64 v) { return std::log2(v); });
+                    [](f64 v) { return cyskalyr::fast::log2(v); });
     compareFunction("tanh (f64)", angles64, [](f64 v) { return cyskalyr::tanh(v); },
-                    [](f64 v) { return std::tanh(v); });
+                    [](f64 v) { return cyskalyr::fast::tanh(v); });
     compareFunction(
-        "atan2", angles, [](f32 v) { return cyskalyr::atan2(v, 1.5f); }, [](f32 v) { return std::atan2(v, 1.5f); });
-    compareFunction("exp", unit, [](f32 v) { return cyskalyr::exp(v); }, [](f32 v) { return std::exp(v); });
-    compareFunction("log", positive, [](f32 v) { return cyskalyr::log(v); }, [](f32 v) { return std::log(v); });
+        "atan2", angles, [](f32 v) { return cyskalyr::atan2(v, 1.5f); }, [](f32 v) { return cyskalyr::fast::atan2(v, 1.5f); });
+    compareFunction("exp", unit, [](f32 v) { return cyskalyr::exp(v); }, [](f32 v) { return cyskalyr::fast::exp(v); });
+    compareFunction("log", positive, [](f32 v) { return cyskalyr::log(v); }, [](f32 v) { return cyskalyr::fast::log(v); });
     compareFunction(
-        "pow", positive, [](f32 v) { return cyskalyr::pow(v, 2.4f); }, [](f32 v) { return std::pow(v, 2.4f); });
+        "pow", positive, [](f32 v) { return cyskalyr::pow(v, 2.4f); }, [](f32 v) { return cyskalyr::fast::pow(v, 2.4f); });
     compareFunction("sqrt", positive, [](f32 v) { return cyskalyr::sqrt(v); }, [](f32 v) { return std::sqrt(v); });
     std::printf("  f64\n");
-    compareFunction("sin", angles64, [](f64 v) { return cyskalyr::sin(v); }, [](f64 v) { return std::sin(v); });
-    compareFunction("cos", angles64, [](f64 v) { return cyskalyr::cos(v); }, [](f64 v) { return std::cos(v); });
-    compareFunction("tan", angles64, [](f64 v) { return cyskalyr::tan(v); }, [](f64 v) { return std::tan(v); });
-    compareFunction("asin", unit64, [](f64 v) { return cyskalyr::asin(v); }, [](f64 v) { return std::asin(v); });
-    compareFunction("atan", angles64, [](f64 v) { return cyskalyr::atan(v); }, [](f64 v) { return std::atan(v); });
-    compareFunction("exp", unit64, [](f64 v) { return cyskalyr::exp(v); }, [](f64 v) { return std::exp(v); });
-    compareFunction("log", positive64, [](f64 v) { return cyskalyr::log(v); }, [](f64 v) { return std::log(v); });
+    compareFunction("sin", angles64, [](f64 v) { return cyskalyr::sin(v); }, [](f64 v) { return cyskalyr::fast::sin(v); });
+    compareFunction("cos", angles64, [](f64 v) { return cyskalyr::cos(v); }, [](f64 v) { return cyskalyr::fast::cos(v); });
+    compareFunction("tan", angles64, [](f64 v) { return cyskalyr::tan(v); }, [](f64 v) { return cyskalyr::fast::tan(v); });
+    compareFunction("asin", unit64, [](f64 v) { return cyskalyr::asin(v); }, [](f64 v) { return cyskalyr::fast::asin(v); });
+    compareFunction("atan", angles64, [](f64 v) { return cyskalyr::atan(v); }, [](f64 v) { return cyskalyr::fast::atan(v); });
+    compareFunction("exp", unit64, [](f64 v) { return cyskalyr::exp(v); }, [](f64 v) { return cyskalyr::fast::exp(v); });
+    compareFunction("log", positive64, [](f64 v) { return cyskalyr::log(v); }, [](f64 v) { return cyskalyr::fast::log(v); });
     compareFunction(
-        "pow", positive64, [](f64 v) { return cyskalyr::pow(v, 2.4); }, [](f64 v) { return std::pow(v, 2.4); });
+        "pow", positive64, [](f64 v) { return cyskalyr::pow(v, 2.4); }, [](f64 v) { return cyskalyr::fast::pow(v, 2.4); });
 }
 
 void measureInlineTypes() {

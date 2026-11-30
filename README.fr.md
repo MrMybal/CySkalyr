@@ -50,7 +50,7 @@ const Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));
 
 | Module | Contenu |
 |---|---|
-| `core/` | scalaires, angles, comparaisons en ulps, `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `exp` `exp2` `log` `log2` `log10` `log1p` `pow` `sqrt` `cbrt` `tanh` déterministes, `ldexp` / `frexp` exacts |
+| `core/` | scalaires, angles, comparaisons en ulps, `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `exp` `exp2` `log` `log2` `log10` `log1p` `pow` `sqrt` `cbrt` `tanh` déterministes, `ldexp` / `frexp` exacts ; `cyskalyr::fast::` pour les versions de la plateforme, plus rapides et non spécifiées |
 | `simd/` | `Float4`, `Mask4` : SSE2, NEON ou scalaire, mêmes résultats |
 | `linear/` | `Vec2/3/4`, `IVec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, `Rotator` et leurs homologues f64 ; décomposition de matrice, swing-twist, vecteurs de rotation, intégration d'une vitesse angulaire, quaternions duaux |
 | `conventions/` | matrices de vue, projections à profondeur inversée, pixels et rayons de picking, conversions vers les repères glTF / Unity / Blender / Unreal |
@@ -79,7 +79,7 @@ cmake --build build/release && ctest --test-dir build/release
 Depuis un autre projet :
 
 ```cmake
-find_package(CySkalyr 0.4 CONFIG REQUIRED)
+find_package(CySkalyr 0.5 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr)
 ```
 
@@ -105,7 +105,7 @@ anglais.
 
 ## État
 
-Version 0.4.0. Vérifiée sous Windows x64 (MSVC, clang-cl) et Linux x64 (GCC, Clang), avec les
+Version 0.5.0. Vérifiée sous Windows x64 (MSVC, clang-cl) et Linux x64 (GCC, Clang), avec les
 sanitizers, en statique et en partagé, et sur un appareil Android ARM64 (NEON), avec partout les
 mêmes empreintes de résultats. Non vérifié : macOS (jamais construit), Windows ARM64 au-delà d'un
 contrôle syntaxique. L'état exact est dans

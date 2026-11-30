@@ -15,6 +15,8 @@
 #include "MathReferenceVectors.h"
 #include "TestSupport.h"
 
+#include "cyskalyr/core/FastMath.h"
+
 #include "cyskalyr/core/Angle.h"
 #include "cyskalyr/core/Constants.h"
 #include "cyskalyr/core/Math.h"
@@ -465,6 +467,109 @@ CYSKALYR_TEST(LdexpAndFrexpAreExact) {
     }
     std::printf("       ldexp / frexp: exact; the C library's ldexp differs on %d results\n", libraryDisagrees);
     CHECK_EQ(wrong, 0);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// cyskalyr::fast: the functions of the platform, as a choice
+// ---------------------------------------------------------------------------------------------------
+// In a constant expression there is no C library: the exact function is what is evaluated.
+static_assert(fast::sin(0.5f) == sin(0.5f) && fast::exp2(10.0) == 1024.0 && fast::pow(2.0f, 0.5f) == pow(2.0f, 0.5f));
+static_assert(fast::sinCos(0.5).sin == sin(0.5) && fast::cbrt(-8.0) == -2.0 && fast::log1p(0.0f) == 0.0f);
+static_assert(fast::atan2(1.0, 1.0) == atan2(1.0, 1.0) && fast::tanh(40.0f) == 1.0f && fast::log10(1000.0) == 3.0);
+
+/// Number of representable values between two results (0 when they are the same bits).
+template <Real T> i64 lastPlaceDistance(T a, T b) {
+    if (isNaN(a) || isNaN(b)) {
+        return isNaN(a) && isNaN(b) ? 0 : (i64{1} << 40);
+    }
+    using Bits = detail::FloatBits<T>;
+    const auto ordered = [](T value) {
+        const auto bits = detail::toBits(value);
+        const i64 magnitude = static_cast<i64>(bits & ~Bits::kSignMask);
+        return (bits & Bits::kSignMask) != 0 ? -magnitude : magnitude;
+    };
+    const i64 difference = ordered(a) - ordered(b);
+    return 0 > difference ? -difference : difference;
+}
+
+/// The fast functions are not specified to the bit: what is checked is that they ARE the same
+/// functions (a few representable values from the exact ones, on every platform of the matrix)
+/// and that the special values agree.
+CYSKALYR_TEST(FastFunctionsAreTheSameFunctions) {
+    cysokl::Pcg32 rng(0xFA57ull);
+    i64 worstSingle = 0;
+    i64 worstDouble = 0;
+    const auto single = [&](f32 fastValue, f32 exactValue) {
+        worstSingle = (max)(worstSingle, lastPlaceDistance(fastValue, exactValue));
+    };
+    const auto wide = [&](f64 fastValue, f64 exactValue) {
+        worstDouble = (max)(worstDouble, lastPlaceDistance(fastValue, exactValue));
+    };
+    for (int i = 0; i < 60000 / kWorkDivisor; ++i) {
+        const f64 angle = opaque(randomRange(rng, -20.0, 20.0));
+        const f64 unit = opaque(randomRange(rng, -1.0, 1.0));
+        const f64 other = opaque(randomRange(rng, -5.0, 5.0));
+        const f64 positive = opaque(std::fabs(randomLogUniform(rng, -40, 40)));
+        const f64 exponent = opaque(randomRange(rng, -30.0, 30.0));
+        const f64 base = opaque(randomRange(rng, 0.05, 20.0));
+        const f64 power = opaque(randomRange(rng, -6.0, 6.0));
+        const f64 small = opaque(randomRange(rng, -0.9, 9.0));
+        const f32 a = static_cast<f32>(angle);
+        const f32 u = static_cast<f32>(unit);
+        const f32 o = static_cast<f32>(other);
+        const f32 p = static_cast<f32>(positive);
+        const f32 e = static_cast<f32>(exponent);
+        const f32 b = static_cast<f32>(base);
+        const f32 w = static_cast<f32>(power);
+        const f32 s = static_cast<f32>(small);
+
+        wide(fast::sin(angle), sin(angle));
+        wide(fast::cos(angle), cos(angle));
+        wide(fast::tan(angle), tan(angle));
+        wide(fast::sinCos(angle).cos, cos(angle));
+        wide(fast::asin(unit), asin(unit));
+        wide(fast::acos(unit), acos(unit));
+        wide(fast::atan(other), atan(other));
+        wide(fast::atan2(unit, other), atan2(unit, other));
+        wide(fast::tanh(other), tanh(other));
+        wide(fast::exp(exponent), exp(exponent));
+        wide(fast::exp2(exponent), exp2(exponent));
+        wide(fast::log(positive), log(positive));
+        wide(fast::log2(positive), log2(positive));
+        wide(fast::log10(positive), log10(positive));
+        wide(fast::log1p(small), log1p(small));
+        wide(fast::pow(base, power), pow(base, power));
+        wide(fast::cbrt(other), cbrt(other));
+
+        single(fast::sin(a), sin(a));
+        single(fast::cos(a), cos(a));
+        single(fast::tan(a), tan(a));
+        single(fast::sinCos(a).sin, sin(a));
+        single(fast::asin(u), asin(u));
+        single(fast::acos(u), acos(u));
+        single(fast::atan(o), atan(o));
+        single(fast::atan2(u, o), atan2(u, o));
+        single(fast::tanh(o), tanh(o));
+        single(fast::exp(e), exp(e));
+        single(fast::exp2(e), exp2(e));
+        single(fast::log(p), log(p));
+        single(fast::log2(p), log2(p));
+        single(fast::log10(p), log10(p));
+        single(fast::log1p(s), log1p(s));
+        single(fast::pow(b, w), pow(b, w));
+        single(fast::cbrt(o), cbrt(o));
+    }
+    std::printf("       fast functions: at most %lld (f32) and %lld (f64) representable values from the exact ones "
+                "on this platform\n",
+                static_cast<long long>(worstSingle), static_cast<long long>(worstDouble));
+    CHECK(8 >= worstSingle);
+    CHECK(8 >= worstDouble);
+    // The special values of the C library are those of the exact functions.
+    CHECK(fast::log(opaque(0.0f)) == -kInfF && isNaN(fast::acos(opaque(2.0f))) && fast::exp(opaque(-kInfD)) == 0.0);
+    CHECK(isNaN(fast::log(opaque(-1.0))) && 1 >= lastPlaceDistance(fast::atan(opaque(kInfF)), atan(kInfF)) &&
+          1 >= lastPlaceDistance(fast::cbrt(opaque(-27.0f)), -3.0f));
+    CHECK(isNaN(fast::sin(opaque(kNaND))) && 1 >= lastPlaceDistance(fast::pow(opaque(2.0), 10.0), 1024.0) &&
+          1 >= lastPlaceDistance(fast::exp2(opaque(-1.0f)), 0.5f));
 }
 
 CYSKALYR_TEST(F32Atan2AndPowWithinHalfUlp) {

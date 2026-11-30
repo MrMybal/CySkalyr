@@ -32,7 +32,7 @@ install + consumer step.
 | Test | Jalon | Content |
 |---|---|---|
 | `cyskalyr_contracts` | 0 | CySokl linkage and version match, strict floating-point environment (no FMA contraction, in the test and in the library), error codes (0x8100 range), constants (bit patterns, relations, units), every scalar helper at compile time (`static_assert`, NaN included), rounding functions and `fmod` **bit for bit against the C library** (400 000 random bit patterns + edge values, per type), `mod` / `wrap` / `pingPong` properties, interpolation properties, ulp arithmetic against `nextafter`, angle helpers |
-| `cyskalyr_scalar_math_regression` | 0 | `sqrt` on both paths against the C library (bit for bit); accuracy in ulps of every f32 function over a strided sweep of all 2^32 bit patterns; accuracy of every f64 function against `long double` (Linux) or the C library (Windows); 5 258 exact mpmath vectors; special values against the C library for all pairs of 34 special inputs; exact `pow` cases; compile-time results equal run-time results; cross-platform digests **Jalon 9:** `cbrt` over the same f32 sweep and over 2 000 000 f64 values of every exponent (subnormal numbers included) against `long double`, 494 exact vectors, perfect cubes at every scale, oddness, monotonicity **Jalon 10:** `exp2`, `log2`, `log10`, `log1p`, `tanh` over the f32 sweep and over 2 000 000 f64 values against `long double`, 2 417 exact vectors, every power of two and of ten exact; `ldexp` and `frexp` against a reference built from the integer mantissa (not the C library, whose `ldexp` is wrong on subnormal results under MSVC) |
+| `cyskalyr_scalar_math_regression` | 0 | `sqrt` on both paths against the C library (bit for bit); accuracy in ulps of every f32 function over a strided sweep of all 2^32 bit patterns; accuracy of every f64 function against `long double` (Linux) or the C library (Windows); 5 258 exact mpmath vectors; special values against the C library for all pairs of 34 special inputs; exact `pow` cases; compile-time results equal run-time results; cross-platform digests **Jalon 9:** `cbrt` over the same f32 sweep and over 2 000 000 f64 values of every exponent (subnormal numbers included) against `long double`, 494 exact vectors, perfect cubes at every scale, oddness, monotonicity **Jalon 10:** `exp2`, `log2`, `log10`, `log1p`, `tanh` over the f32 sweep and over 2 000 000 f64 values against `long double`, 2 417 exact vectors, every power of two and of ten exact; `ldexp` and `frexp` against a reference built from the integer mantissa (not the C library, whose `ldexp` is wrong on subnormal results under MSVC) **Jalon 11:** the seventeen functions of `cyskalyr::fast` within 8 representable values of the exact ones on 60 000 arguments each, same special values, and equal to the exact ones in constant expressions |
 | `cyskalyr_simd_layer_regression` | 1 | every operation of `simd/Float4.h` against the same operation written lane by lane (300 000 random lane sets with special values): arithmetic, `sqrt`, `min` / `max` semantics (NaN, signed zeros), comparisons and masks, `select`, swizzles and shuffles, fixed-order horizontal sums, `dot3` / `dot4` / `cross3`, `mulAdd` without fusion; `load3` / `store3` / `load2` / `store2` on exact-size heap blocks (ASan) |
 | `cyskalyr_linear_algebra_regression` | 1 | layout contracts and every vector operation at compile time (`static_assert`, frame handedness included); **Vec4 at run time (SIMD) equals the compile-time results** on 96 generated cases per operation, and equals scalar reference formulas on 200 000 random inputs with special values; dot / cross identities, normalisation accuracy, `normalizeOr` degenerate cases, geometry helpers, i32 and f64 vectors, hashing (`HashMap<IVec3, int>`), stable type names |
 | `cyskalyr_rotation_and_matrix_regression` | 2 | conventions at compile time (sense of rotation, `a * b` applies `b` first, column vectors, Rotator signs and order, exact cardinal angles, layouts); **f32 run-time results (SIMD) equal the compile-time results** for 21 operations on 48 generated cases, and equal the documented scalar formulas on 100 000 random inputs; quaternion algebra against matrices, every branch of matrix -> quaternion, axis-angle and shortest-arc, slerp / nlerp (constant speed, shortest path), Rotator against its definition and against Unreal's closed form, gimbal lock, `sinCosDegrees`, matrix inverses (general, affine, rigid) and singular-matrix reporting, Transform composition against matrices, f64 world transforms 10 million km from the origin |
@@ -913,6 +913,68 @@ One call, in ns (Zen 4 Windows / Zen 4 Linux / Quest 3); the C library in parent
 - `halfUlp` and `packHalf2x16` follow Cyveyl's code; their intended signatures were not in its
   report. `halton` is correctly rounded, which Cyveyl's loop in f32 is not: its jitter sequence
   changes in the last bit.
+
+## Jalon 11 — 2026-11-30 (version 0.5.0)
+
+Determinism becomes a choice of the caller for the elementary functions too: `cyskalyr::fast`
+(`core/FastMath.h`) gives the functions of the platform's C library, call by call, beside the
+exact ones. Headers only; no existing result changes.
+
+`python scripts/validate.py --wsl`, then `python scripts/build_android.py --run-tests --measure`:
+**every step passes** (17 configurations on Windows and Linux with 19 tests each, install and
+consumer reporting CySkalyr 0.5.0, 18 of 18 programs on the Android ARM64 device).
+
+### How far the fast functions are from the exact ones
+
+Largest distance, in representable values, over 60 000 arguments per function (angles up to 20,
+exponents up to 30, arguments of logarithms from 2^-40 to 2^40):
+
+| Platform | f32 | f64 |
+|---|---|---|
+| Windows, MSVC 19.40 and clang-cl 19 (UCRT) | 2 | 2 |
+| Linux, GCC 13 and Clang 18 (glibc 2.39) | 2 | 3 |
+| Android ARM64, NDK r27 (bionic) | 2 | 2 |
+
+The test asserts 8 at most, to leave room for another C library. The special values agree
+everywhere, and in a constant expression the fast function is the exact one.
+
+### What the choice is worth
+
+One call, in ns, exact then fast (Zen 4 Windows / Zen 4 Linux / Quest 3), f32 unless noted:
+
+| Function | Windows | Linux | Android |
+|---|---|---|---|
+| `sin` | 16.4 / 5.5 | 6.8 / 3.3 | 17.1 / 10.1 |
+| `tan` | 26.1 / 7.0 | 9.6 / 9.3 | 26.2 / 13.1 |
+| `atan2` | 15.4 / 11.8 | 9.1 / 10.4 | 14.6 / 20.7 |
+| `exp` | 14.5 / 3.3 | 13.6 / 3.2 | 26.9 / 4.5 |
+| `exp2` | 21.7 / 35.7 | 16.3 / 2.7 | 35.9 / 4.3 |
+| `log` | 24.0 / 4.6 | 13.9 / 3.1 | 31.5 / 4.5 |
+| `log10` | 16.5 / 4.5 | 11.9 / 4.9 | 31.1 / 13.4 |
+| `pow` | 56.1 / 7.7 | 36.1 / 4.7 | 83.3 / 10.2 |
+| `tanh` | 22.8 / 9.0 | 17.3 / 10.4 | 38.7 / 17.3 |
+| `cbrt` | 24.6 / 28.9 | 20.5 / 7.6 | 64.0 / 8.1 |
+| `log2` f64 | 52.5 / 8.1 | 46.3 / 3.7 | 97.6 / 7.4 |
+| `pow` f64 | 98.5 / 23.4 | 76.1 / 14.3 | 126.0 / 17.2 |
+| `sqrt` | 1.1 / 1.1 | 1.1 / 1.1 | 0.9 / 0.9 |
+
+(The Windows column was measured while other work ran on the machine: read it as ratios.)
+
+- The fast functions are usually 2 to 7 times faster, up to 13 times for the f64 logarithms on
+  ARM64. They are **not always** faster: `exp2` and `cbrt` under MSVC, `atan2` on Linux and on the
+  ARM64 device are slower than the exact ones. "Fast" names the choice of the platform's function,
+  not a promise.
+- `sqrt` is the same instruction on both sides: it has no fast variant.
+
+### What is verified, and what is not
+
+- Verified: the seventeen fast functions on the six toolchains, on x86-64 and ARM64, under ASan,
+  UBSan and TSan; their distance to the exact functions; their special values; their value in
+  constant expressions.
+- Not verified: other C libraries (macOS, musl, older MSVC runtimes), whose functions may be
+  farther from the exact ones than 3 representable values; arguments beyond the ranges above
+  (huge angles, where C libraries differ most in quality); the fast functions inside the
+  libraries that will use them.
 
 ## Exhaustive f32 sweep — 2026-11-29
 

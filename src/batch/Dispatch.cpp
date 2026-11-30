@@ -342,6 +342,29 @@ usize cullSpheresAndCones(const Frustum& frustum, const ConstSphereSoa& spheres,
     return countBits(visibleBits, count);
 }
 
+usize cullSpheres(const Frustum& frustum, const ConstFloat4Records& spheres, u64* visibleBits, usize count,
+                  KernelArithmetic arithmetic) noexcept {
+    CY_ASSERT_MSG(count == 0 || (spheres.first != nullptr && visibleBits != nullptr), "cullSpheres: null array");
+    CY_ASSERT_MSG(spheres.stride % alignof(f32) == 0, "cullSpheres: the stride must be a multiple of 4 bytes");
+    const Planes planes = planesOf(frustum);
+    active(arithmetic).cullSphereRecords(planes.p, spheres.first, spheres.stride, visibleBits, count);
+    return countBits(visibleBits, count);
+}
+
+usize cullSpheresAndCones(const Frustum& frustum, const ConstFloat4Records& spheres, const ConstFloat4Records& cones,
+                          const Vec3& viewpoint, u64* visibleBits, usize count,
+                          KernelArithmetic arithmetic) noexcept {
+    CY_ASSERT_MSG(count == 0 || (spheres.first != nullptr && cones.first != nullptr && visibleBits != nullptr),
+                  "cullSpheresAndCones: null array");
+    CY_ASSERT_MSG(spheres.stride % alignof(f32) == 0 && cones.stride % alignof(f32) == 0,
+                  "cullSpheresAndCones: the strides must be multiples of 4 bytes");
+    const Planes planes = planesOf(frustum);
+    const f32 eye[3] = {viewpoint.x, viewpoint.y, viewpoint.z};
+    active(arithmetic).cullSphereAndConeRecords(planes.p, spheres.first, spheres.stride, cones.first, cones.stride,
+                                                eye, visibleBits, count);
+    return countBits(visibleBits, count);
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Bounds of a cloud of points
 // ---------------------------------------------------------------------------------------------------

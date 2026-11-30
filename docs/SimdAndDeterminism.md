@@ -225,6 +225,7 @@ Each kernel returns, element by element, the bits of the one-element function it
 | `cullSpheres` | `overlaps(frustum, sphere)` | per plane: `0 > (((n.x*c.x + n.y*c.y) + n.z*c.z) + d) + radius` culls |
 | `intersectAabbs` | `intersect(raySlabs, box, maxDistance)` | per axis: `entry = max((first - origin) * inverse, entry)`, `exit = min((last - origin) * inverse, exit)`, from 0 and `maxDistance`; hit when `exit >= entry` |
 | `overlapAabbs` | `overlaps(query, box)` | per axis: `query.upper >= lower`, `upper >= query.lower`, `upper >= lower` |
+| `cullSpheres`, `cullSpheresAndCones` on records (`ConstFloat4Records`) | the same one-element functions | the same operations as the two kernels on separate arrays, after a transposition of the records in the registers |
 | `cullSpheresAndCones` | `overlaps(frustum, sphere) && !facesAway(cone, sphere, viewpoint)` | the planes of `cullSpheres`, then with `d = centre - viewpoint`: hidden when `(d.x*a.x + d.y*a.y) + d.z*a.z >= cutoff * sqrt((d.x*d.x + d.y*d.y) + d.z*d.z) + radius` |
 | `boundsOfPoints` | the box grown coordinate by coordinate | minima and maxima that skip NaN values; a zero bound is returned as +0 |
 | `maxDistanceSquared` | the largest `(dx*dx + dy*dy) + dz*dz` | a maximum that skips NaN values; always exact, in the fused units too |
@@ -276,6 +277,23 @@ as the identity. The six bounds of a box were written that way, and in the kerne
 `boundsOfPointRanges` four of them kept a negative zero while the same lines inlined into
 `boundsOfPoints` did not. The kernels now write `v == 0.0f ? 0.0f : v`. Found by the parity test
 of Jalon 12 before any release; no other place of the library relied on the addition.
+
+**Records instead of separate arrays.** `cullSpheres` and `cullSpheresAndCones` also read bounds
+kept as records of four floats (an array of structures). Each record is one unaligned load of 16
+bytes, and as many records as the vector has lanes are turned into four vectors by a four-by-four
+transposition in the registers; the test that follows is the code of the kernels on separate
+arrays, hence the same bits. A copy of the records into separate arrays would cost four to five
+times the test itself.
+
+**One-instruction minima on NEON.** `a > b ? a : b` is one instruction on x86 (`maxps`) and two
+on NEON (a comparison, a selection): the bounds of a cloud ran at the speed of twelve vector
+operations per four points. NEON has `FMINNM` / `FMAXNM`, which keep the number when the other
+operand is a quiet NaN, as the kernels want, but return a NaN for a signalling one. The bounds
+kernels use them and also add the coordinates up: if the sum is a NaN (a NaN of either kind
+among the points, or infinities of both signs), the cloud is walked again with the comparisons.
+The result is therefore the same for every input, and the usual cloud costs nine operations per
+vector instead of twelve. The distances of `maxDistanceSquared` are results of additions, never
+signalling: `FMAXNM` is exact there without any check.
 
 **Many small arrays.** A call through the dispatch costs as much as the bounds of about a hundred
 points. `boundsOfPointRanges` takes all the ranges of a mesh in one call and loops inside the

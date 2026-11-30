@@ -68,6 +68,11 @@
 namespace cyskalyr::kernels::CYSKALYR_KERNEL_NAMESPACE {
 namespace {
 
+/// Record `k` of an array of records `stride` bytes apart (a field of an array of structures).
+CYSKALYR_KERNEL_INLINE const float* recordAt(const float* first, std::size_t stride, std::size_t k) noexcept {
+    return reinterpret_cast<const float*>(reinterpret_cast<const char*>(first) + k * stride);
+}
+
 // ===================================================================================================
 #if CYSKALYR_KERNEL_ISA_SCALAR
 // ===================================================================================================
@@ -151,6 +156,24 @@ CYSKALYR_KERNEL_INLINE float reduceMaxF(WideF a) noexcept {
 }
 CYSKALYR_KERNEL_INLINE float reduceMinF(WideF a) noexcept {
     return a;
+}
+/// minF / maxF for the running bounds of an array. `kNumberMinSkipsEveryNaN` tells whether they skip
+/// every NaN of `v` as minF and maxF do (true here: they are the same instructions).
+inline constexpr bool kNumberMinSkipsEveryNaN = true;
+CYSKALYR_KERNEL_INLINE WideF minNumberF(WideF v, WideF m) noexcept {
+    return minF(v, m);
+}
+CYSKALYR_KERNEL_INLINE WideF maxNumberF(WideF v, WideF m) noexcept {
+    return maxF(v, m);
+}
+/// kLanes records of four floats each, `stride` bytes apart, as four vectors: `a` holds the first
+/// float of every record, `b` the second, `c` the third, `d` the fourth. Reads 16 bytes per record.
+CYSKALYR_KERNEL_INLINE void loadRecords4(const float* first, std::size_t, WideF& a, WideF& b, WideF& c,
+                                         WideF& d) noexcept {
+    a = first[0];
+    b = first[1];
+    c = first[2];
+    d = first[3];
 }
 inline constexpr std::size_t kLanesA = kLanes;
 using WideA = WideF;
@@ -466,6 +489,49 @@ CYSKALYR_KERNEL_INLINE float reduceMinF(WideF a) noexcept {
 }
 #endif
 
+/// minF / maxF for the running bounds of an array. `kNumberMinSkipsEveryNaN` tells whether they skip
+/// every NaN of `v` as minF and maxF do (true here: they are the same instructions).
+inline constexpr bool kNumberMinSkipsEveryNaN = true;
+CYSKALYR_KERNEL_INLINE WideF minNumberF(WideF v, WideF m) noexcept {
+    return minF(v, m);
+}
+CYSKALYR_KERNEL_INLINE WideF maxNumberF(WideF v, WideF m) noexcept {
+    return maxF(v, m);
+}
+
+/// Records k, k + 4, k + 8 ... of an array of records, one per 128-bit lane.
+CYSKALYR_KERNEL_INLINE WideF recordRow(const float* first, std::size_t stride, std::size_t k) noexcept {
+#if CYSKALYR_KERNEL_ISA_AVX512
+    __m512 row = _mm512_castps128_ps512(_mm_loadu_ps(recordAt(first, stride, k)));
+    row = _mm512_insertf32x4(row, _mm_loadu_ps(recordAt(first, stride, k + 4)), 1);
+    row = _mm512_insertf32x4(row, _mm_loadu_ps(recordAt(first, stride, k + 8)), 2);
+    return _mm512_insertf32x4(row, _mm_loadu_ps(recordAt(first, stride, k + 12)), 3);
+#elif CYSKALYR_KERNEL_ISA_AVX2
+    return _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(recordAt(first, stride, k))),
+                                _mm_loadu_ps(recordAt(first, stride, k + 4)), 1);
+#else
+    return _mm_loadu_ps(recordAt(first, stride, k));
+#endif
+}
+/// kLanes records of four floats each, `stride` bytes apart, as four vectors: `a` holds the first
+/// float of every record, `b` the second, `c` the third, `d` the fourth. Reads 16 bytes per record;
+/// the four-by-four transposition is done in the registers, lane by lane.
+CYSKALYR_KERNEL_INLINE void loadRecords4(const float* first, std::size_t stride, WideF& a, WideF& b, WideF& c,
+                                         WideF& d) noexcept {
+    const WideF r0 = recordRow(first, stride, 0);
+    const WideF r1 = recordRow(first, stride, 1);
+    const WideF r2 = recordRow(first, stride, 2);
+    const WideF r3 = recordRow(first, stride, 3);
+    const WideF t0 = CYSKALYR_KERNEL_MM(unpacklo_ps)(r0, r1); // a0 a1 b0 b1
+    const WideF t1 = CYSKALYR_KERNEL_MM(unpackhi_ps)(r0, r1); // c0 c1 d0 d1
+    const WideF t2 = CYSKALYR_KERNEL_MM(unpacklo_ps)(r2, r3); // a2 a3 b2 b3
+    const WideF t3 = CYSKALYR_KERNEL_MM(unpackhi_ps)(r2, r3); // c2 c3 d2 d3
+    a = CYSKALYR_KERNEL_MM(shuffle_ps)(t0, t2, 0x44);
+    b = CYSKALYR_KERNEL_MM(shuffle_ps)(t0, t2, 0xEE);
+    c = CYSKALYR_KERNEL_MM(shuffle_ps)(t1, t3, 0x44);
+    d = CYSKALYR_KERNEL_MM(shuffle_ps)(t1, t3, 0xEE);
+}
+
 /// The vector whose 128-bit lane l is the four floats at p + l * stride.
 #if CYSKALYR_KERNEL_ISA_SSE
 CYSKALYR_KERNEL_INLINE WideA loadLanes(const float* p, std::size_t) noexcept {
@@ -705,6 +771,36 @@ CYSKALYR_KERNEL_INLINE float reduceMaxF(WideF a) noexcept {
 }
 CYSKALYR_KERNEL_INLINE float reduceMinF(WideF a) noexcept {
     return vminvq_f32(a);
+}
+/// minF / maxF for the running bounds of an array, in ONE instruction instead of a comparison and
+/// a selection (FMINNM / FMAXNM: the number when the other operand is a quiet NaN). They return
+/// `m` when `v` is a quiet NaN, as minF and maxF do, but a NaN when `v` is a SIGNALLING NaN: hence
+/// `kNumberMinSkipsEveryNaN` is false, and the caller must make sure no value was a NaN, or start
+/// again with minF / maxF. A value computed by an addition or a multiplication is never
+/// signalling: for such a `v` they are exactly minF and maxF. The sign of a zero may differ.
+inline constexpr bool kNumberMinSkipsEveryNaN = false;
+CYSKALYR_KERNEL_INLINE WideF minNumberF(WideF v, WideF m) noexcept {
+    return vminnmq_f32(v, m);
+}
+CYSKALYR_KERNEL_INLINE WideF maxNumberF(WideF v, WideF m) noexcept {
+    return vmaxnmq_f32(v, m);
+}
+/// kLanes records of four floats each, `stride` bytes apart, as four vectors: `a` holds the first
+/// float of every record, `b` the second, `c` the third, `d` the fourth. Reads 16 bytes per record.
+CYSKALYR_KERNEL_INLINE void loadRecords4(const float* first, std::size_t stride, WideF& a, WideF& b, WideF& c,
+                                         WideF& d) noexcept {
+    const float32x4_t r0 = vld1q_f32(recordAt(first, stride, 0));
+    const float32x4_t r1 = vld1q_f32(recordAt(first, stride, 1));
+    const float32x4_t r2 = vld1q_f32(recordAt(first, stride, 2));
+    const float32x4_t r3 = vld1q_f32(recordAt(first, stride, 3));
+    const float32x4_t t0 = vzip1q_f32(r0, r2); // a0 a2 b0 b2
+    const float32x4_t t1 = vzip2q_f32(r0, r2); // c0 c2 d0 d2
+    const float32x4_t t2 = vzip1q_f32(r1, r3); // a1 a3 b1 b3
+    const float32x4_t t3 = vzip2q_f32(r1, r3); // c1 c3 d1 d3
+    a = vzip1q_f32(t0, t2);
+    b = vzip2q_f32(t0, t2);
+    c = vzip1q_f32(t1, t3);
+    d = vzip2q_f32(t1, t3);
 }
 inline constexpr std::size_t kLanesA = kLanes;
 using WideA = WideF;

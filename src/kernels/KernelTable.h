@@ -11,6 +11,7 @@
 //   planes            6 x (normal.x, normal.y, normal.z, d)
 //   visibility        bit i of word i / 64; the unused bits of the last word are 0
 //   boxes by corners  six arrays: lower x, y, z and upper x, y, z
+//   records           four floats each, `stride` bytes from one record to the next
 //
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #pragma once
@@ -89,6 +90,14 @@ struct KernelTable {
     void (*boundsOfPointRanges)(const float* x, const float* y, const float* z, const std::uint32_t* offsets,
                                 const std::uint32_t* counts, std::size_t rangeCount, const float* infinity,
                                 float* outBoxes, float* outRadiusSquared) noexcept;
+    /// cullSpheres on records (centre x, y, z, radius): the same bits.
+    void (*cullSphereRecords)(const float* planes, const float* spheres, std::size_t stride,
+                              std::uint64_t* visibleBits, std::size_t count) noexcept;
+    /// cullSpheresAndCones on records (centre x, y, z, radius) and (axis x, y, z, cutoff): the same
+    /// bits. The two kinds of records may be two fields of the same structures.
+    void (*cullSphereAndConeRecords)(const float* planes, const float* spheres, std::size_t sphereStride,
+                                     const float* cones, std::size_t coneStride, const float* viewpoint,
+                                     std::uint64_t* visibleBits, std::size_t count) noexcept;
 };
 
 // One accessor per translation unit of src/kernels/. Only those of the target architecture exist.

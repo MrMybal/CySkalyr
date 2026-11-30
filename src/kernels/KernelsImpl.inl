@@ -390,18 +390,18 @@ CYSKALYR_KERNEL_INLINE unsigned visibleBoxes(const WidePlanes& planes, const flo
 }
 
 /// One bit per lane: set unless the sphere is entirely behind a plane.
-CYSKALYR_KERNEL_INLINE unsigned visibleSpheres(const WidePlanes& planes, const float* centerX, const float* centerY,
-                                               const float* centerZ, const float* radius) noexcept {
-    const WideF cx = loadF(centerX);
-    const WideF cy = loadF(centerY);
-    const WideF cz = loadF(centerZ);
-    const WideF r = loadF(radius);
+CYSKALYR_KERNEL_INLINE unsigned sphereBits(const WidePlanes& planes, WideF cx, WideF cy, WideF cz, WideF r) noexcept {
     const WideF zero = splatF(0.0f);
     MaskF culled = cmpGtF(zero, zero);
     for (std::size_t p = 0; p < 6; ++p) {
         culled = orM(culled, cmpGtF(zero, addF(planeDistance(planes, p, cx, cy, cz), r)));
     }
     return ~bitsM(culled) & kLaneBits;
+}
+
+CYSKALYR_KERNEL_INLINE unsigned visibleSpheres(const WidePlanes& planes, const float* centerX, const float* centerY,
+                                               const float* centerZ, const float* radius) noexcept {
+    return sphereBits(planes, loadF(centerX), loadF(centerY), loadF(centerZ), loadF(radius));
 }
 
 void cullAabbs(const float* planes, const float* centerX, const float* centerY, const float* centerZ,
@@ -611,6 +611,18 @@ CYSKALYR_KERNEL_INLINE unsigned visibleClusters(const WidePlanes& planes, const 
     return ~bitsM(culled) & kLaneBits;
 }
 
+/// One bit per lane: set when the cone of normals faces away from the viewpoint (the last line of
+/// visibleClusters, alone).
+CYSKALYR_KERNEL_INLINE unsigned awayBits(const WideViewpoint& eye, WideF cx, WideF cy, WideF cz, WideF r, WideF ax,
+                                         WideF ay, WideF az, WideF cutoff) noexcept {
+    const WideF dx = subF(cx, eye.x);
+    const WideF dy = subF(cy, eye.y);
+    const WideF dz = subF(cz, eye.z);
+    const WideF along = addMulF(mulAddF(dx, ax, mulF(dy, ay)), dz, az);
+    const WideF distance = sqrtF(addMulF(mulAddF(dx, dx, mulF(dy, dy)), dz, dz));
+    return bitsM(cmpGeF(along, mulAddF(cutoff, distance, r))) & kLaneBits;
+}
+
 void cullSpheresAndCones(const float* planes, const float* centerX, const float* centerY, const float* centerZ,
                          const float* radius, const float* axisX, const float* axisY, const float* axisZ,
                          const float* cutoff, const float* viewpoint, std::uint64_t* visibleBits,
@@ -637,12 +649,99 @@ void cullSpheresAndCones(const float* planes, const float* centerX, const float*
     }
 }
 
+// ---------------------------------------------------------------------------------------------------
+// The same two tests on records of four floats (an array of structures)
+// ---------------------------------------------------------------------------------------------------
+// Bounds stored record after record, as a GPU buffer wants them: (x, y, z, radius) for a sphere and
+// (axis x, y, z, cutoff) for a cone, `stride` bytes from one record to the next. Each record is
+// read by one unaligned load of 16 bytes and kLanes of them are turned into four vectors in the
+// registers (loadRecords4): no copy into separate arrays. The tests are those of cullSpheres and
+// cullSpheresAndCones, operation for operation, hence the same visibility bits.
+
+/// The `rest` (fewer than kLanes) records at `first`, the missing lanes being zeros.
+CYSKALYR_KERNEL_INLINE void loadRecordsPartial(const float* first, std::size_t stride, std::size_t rest, WideF& a,
+                                               WideF& b, WideF& c, WideF& d) noexcept {
+    float padded[4 * kLanes] = {};
+    for (std::size_t k = 0; k < rest; ++k) {
+        const float* record = recordAt(first, stride, k);
+        padded[4 * k] = record[0];
+        padded[4 * k + 1] = record[1];
+        padded[4 * k + 2] = record[2];
+        padded[4 * k + 3] = record[3];
+    }
+    loadRecords4(padded, 4 * sizeof(float), a, b, c, d);
+}
+
+void cullSphereRecords(const float* planes, const float* spheres, std::size_t stride, std::uint64_t* visibleBits,
+                       std::size_t count) noexcept {
+    const WidePlanes wide = loadPlanes(planes);
+    clearBits(visibleBits, count);
+    WideF cx;
+    WideF cy;
+    WideF cz;
+    WideF r;
+    std::size_t i = 0;
+    for (; i + kLanes <= count; i += kLanes) {
+        loadRecords4(recordAt(spheres, stride, i), stride, cx, cy, cz, r);
+        visibleBits[i >> 6] |= static_cast<std::uint64_t>(sphereBits(wide, cx, cy, cz, r)) << (i & 63);
+    }
+    if (i < count) {
+        const std::size_t rest = count - i;
+        loadRecordsPartial(recordAt(spheres, stride, i), stride, rest, cx, cy, cz, r);
+        const unsigned visible = sphereBits(wide, cx, cy, cz, r) & ((1u << rest) - 1u);
+        visibleBits[i >> 6] |= static_cast<std::uint64_t>(visible) << (i & 63);
+    }
+}
+
+void cullSphereAndConeRecords(const float* planes, const float* spheres, std::size_t sphereStride, const float* cones,
+                              std::size_t coneStride, const float* viewpoint, std::uint64_t* visibleBits,
+                              std::size_t count) noexcept {
+    const WidePlanes wide = loadPlanes(planes);
+    const WideViewpoint eye = {splatF(viewpoint[0]), splatF(viewpoint[1]), splatF(viewpoint[2])};
+    clearBits(visibleBits, count);
+    WideF cx;
+    WideF cy;
+    WideF cz;
+    WideF r;
+    WideF ax;
+    WideF ay;
+    WideF az;
+    WideF cutoff;
+    std::size_t i = 0;
+    for (; i + kLanes <= count; i += kLanes) {
+        loadRecords4(recordAt(spheres, sphereStride, i), sphereStride, cx, cy, cz, r);
+        // The cones of a block that is entirely outside the frustum are not even read: in a scene
+        // sorted in space, most blocks are either all in or all out.
+        const unsigned inFrustum = sphereBits(wide, cx, cy, cz, r);
+        if (inFrustum == 0) {
+            continue;
+        }
+        loadRecords4(recordAt(cones, coneStride, i), coneStride, ax, ay, az, cutoff);
+        const unsigned visible = inFrustum & ~awayBits(eye, cx, cy, cz, r, ax, ay, az, cutoff);
+        visibleBits[i >> 6] |= static_cast<std::uint64_t>(visible) << (i & 63);
+    }
+    if (i < count) {
+        const std::size_t rest = count - i;
+        loadRecordsPartial(recordAt(spheres, sphereStride, i), sphereStride, rest, cx, cy, cz, r);
+        loadRecordsPartial(recordAt(cones, coneStride, i), coneStride, rest, ax, ay, az, cutoff);
+        const unsigned visible = visibleClusters(wide, eye, cx, cy, cz, r, ax, ay, az, cutoff) & ((1u << rest) - 1u);
+        visibleBits[i >> 6] |= static_cast<std::uint64_t>(visible) << (i & 63);
+    }
+}
+
 // minF(v, m) and maxF(v, m) return `m` when `v` is NaN: NaN values are skipped, and the running
 // minima and maxima never hold one. The order in which the values are combined then does not
 // matter (the only values that compare equal with different bits are the two zeros, and a zero
-// bound is turned into +0 by positiveZero). Two things follow: the lanes are folded by reduceMinF / reduceMaxF,
-// and the last, partial vector of an array is replaced by its last FULL vector, which reads some
-// elements a second time. Arrays shorter than a vector are walked element by element.
+// bound is turned into +0 by positiveZero). Two things follow: the lanes are folded by
+// reduceMinF / reduceMaxF, and the last, partial vector of an array is replaced by its last FULL
+// vector, which reads some elements a second time. Arrays shorter than a vector are walked
+// element by element.
+//
+// Where a comparison and a selection are two instructions (NEON), the loop is bounded by their
+// number: the running bounds are then kept by minNumberF / maxNumberF, one instruction each, which
+// are wrong only for a signalling NaN. The coordinates are also summed: a NaN among them, of
+// either kind, makes the sum a NaN, and the cloud is then walked again with minF / maxF. So is a
+// cloud that holds infinities of both signs: slower, never different.
 /// `v`, a zero of either sign becoming +0. Deliberately not "v + 0.0f": MSVC 19.40 drops that
 /// addition when it merges the stores of a box into a packed one (it takes the sum with a vector
 /// of zeros for the vector itself), and the sign of a zero bound then depended on the caller.
@@ -659,21 +758,35 @@ struct WideBounds {
     WideF highZ;
 };
 
-CYSKALYR_KERNEL_INLINE void growBounds(WideBounds& box, const float* x, const float* y, const float* z) noexcept {
+/// One vector of points into the running bounds. `everyNaN`: with minF / maxF, which skip every
+/// NaN; otherwise with minNumberF / maxNumberF, the coordinates being added to `sum`.
+CYSKALYR_KERNEL_INLINE void growBounds(WideBounds& box, WideF& sum, const float* x, const float* y, const float* z,
+                                       bool everyNaN) noexcept {
     const WideF vx = loadF(x);
     const WideF vy = loadF(y);
     const WideF vz = loadF(z);
-    box.lowX = minF(vx, box.lowX);
-    box.lowY = minF(vy, box.lowY);
-    box.lowZ = minF(vz, box.lowZ);
-    box.highX = maxF(vx, box.highX);
-    box.highY = maxF(vy, box.highY);
-    box.highZ = maxF(vz, box.highZ);
+    if (everyNaN) {
+        box.lowX = minF(vx, box.lowX);
+        box.lowY = minF(vy, box.lowY);
+        box.lowZ = minF(vz, box.lowZ);
+        box.highX = maxF(vx, box.highX);
+        box.highY = maxF(vy, box.highY);
+        box.highZ = maxF(vz, box.highZ);
+    } else {
+        box.lowX = minNumberF(vx, box.lowX);
+        box.lowY = minNumberF(vy, box.lowY);
+        box.lowZ = minNumberF(vz, box.lowZ);
+        box.highX = maxNumberF(vx, box.highX);
+        box.highY = maxNumberF(vy, box.highY);
+        box.highZ = maxNumberF(vz, box.highZ);
+        sum = addF(sum, addF(addF(vx, vy), vz));
+    }
 }
 
-/// out = lower x, y, z then upper x, y, z of `count` points.
-CYSKALYR_KERNEL_INLINE void boxOfPoints(const float* x, const float* y, const float* z, std::size_t count,
-                                        float infinity, float* out) noexcept {
+/// out = lower x, y, z then upper x, y, z of `count` points. Returns false, `out` being then
+/// unspecified, when `everyNaN` is false and a coordinate may have been a NaN.
+CYSKALYR_KERNEL_INLINE bool boxOfPointsPass(const float* x, const float* y, const float* z, std::size_t count,
+                                            float infinity, float* out, bool everyNaN) noexcept {
     float lowX = infinity;
     float lowY = infinity;
     float lowZ = infinity;
@@ -683,13 +796,17 @@ CYSKALYR_KERNEL_INLINE void boxOfPoints(const float* x, const float* y, const fl
     std::size_t i = 0;
     if (count >= kLanes) {
         WideBounds box = {splatF(lowX), splatF(lowY), splatF(lowZ), splatF(highX), splatF(highY), splatF(highZ)};
+        WideF sum = splatF(0.0f);
         for (; i + kLanes <= count; i += kLanes) {
-            growBounds(box, x + i, y + i, z + i);
+            growBounds(box, sum, x + i, y + i, z + i, everyNaN);
         }
         if (i < count) {
             const std::size_t last = count - kLanes;
-            growBounds(box, x + last, y + last, z + last);
+            growBounds(box, sum, x + last, y + last, z + last, everyNaN);
             i = count;
+        }
+        if (!everyNaN && bitsM(cmpGeF(sum, sum)) != kLaneBits) {
+            return false;
         }
         lowX = reduceMinF(box.lowX);
         lowY = reduceMinF(box.lowY);
@@ -712,6 +829,19 @@ CYSKALYR_KERNEL_INLINE void boxOfPoints(const float* x, const float* y, const fl
     out[3] = positiveZero(highX);
     out[4] = positiveZero(highY);
     out[5] = positiveZero(highZ);
+    return true;
+}
+
+/// out = lower x, y, z then upper x, y, z of `count` points.
+CYSKALYR_KERNEL_INLINE void boxOfPoints(const float* x, const float* y, const float* z, std::size_t count,
+                                        float infinity, float* out) noexcept {
+    if constexpr (kNumberMinSkipsEveryNaN) {
+        (void)boxOfPointsPass(x, y, z, count, infinity, out, true);
+    } else {
+        if (!boxOfPointsPass(x, y, z, count, infinity, out, false)) {
+            (void)boxOfPointsPass(x, y, z, count, infinity, out, true);
+        }
+    }
 }
 
 CYSKALYR_KERNEL_INLINE WideF squaredDistances(const float* x, const float* y, const float* z, WideF cx, WideF cy,
@@ -723,7 +853,8 @@ CYSKALYR_KERNEL_INLINE WideF squaredDistances(const float* x, const float* y, co
 }
 
 /// Always a multiplication then an addition, in the fused units too: the radius of a refitted
-/// bound is stored, and must be the same on every machine.
+/// bound is stored, and must be the same on every machine. A squared distance is the result of an
+/// addition, never a signalling NaN and never -0: maxNumberF is maxF here.
 CYSKALYR_KERNEL_INLINE float farthestSquared(const float* x, const float* y, const float* z, std::size_t count,
                                              const float* center) noexcept {
     float result = 0.0f;
@@ -734,11 +865,11 @@ CYSKALYR_KERNEL_INLINE float farthestSquared(const float* x, const float* y, con
         const WideF cz = splatF(center[2]);
         WideF farthest = splatF(0.0f);
         for (; i + kLanes <= count; i += kLanes) {
-            farthest = maxF(squaredDistances(x + i, y + i, z + i, cx, cy, cz), farthest);
+            farthest = maxNumberF(squaredDistances(x + i, y + i, z + i, cx, cy, cz), farthest);
         }
         if (i < count) {
             const std::size_t last = count - kLanes;
-            farthest = maxF(squaredDistances(x + last, y + last, z + last, cx, cy, cz), farthest);
+            farthest = maxNumberF(squaredDistances(x + last, y + last, z + last, cx, cy, cz), farthest);
             i = count;
         }
         result = reduceMaxF(farthest);
@@ -806,7 +937,7 @@ constexpr KernelTable kTable = {
     &transformPointsToClip,    &multiplyMat4,     &multiplyMat3x4,     &worldToCameraRelative,
     &worldToCameraRelativeSoa, &cullAabbs,        &cullSpheres,        &intersectAabbs,
     &overlapAabbs,             &cullSpheresAndCones, &boundsOfPoints,  &maxDistanceSquared,
-    &translatePointsSoa,       &boundsOfPointRanges,
+    &translatePointsSoa,       &boundsOfPointRanges, &cullSphereRecords, &cullSphereAndConeRecords,
 };
 
 } // namespace

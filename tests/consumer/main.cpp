@@ -102,6 +102,21 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "cluster tools mismatch\n");
         return 1;
     }
+    // Bounds kept as records, the layout of a GPU buffer: a sphere in front, one behind the near plane.
+    const Frustum view = Frustum::fromViewProjection(
+        perspectiveReversedZ(radians(70.0f), 1.0f, 10.0f, ClipSpaceY::Up) * viewMatrix(Vec3::zero(), Quat::identity()));
+    const Sphere seen[2] = {Sphere{Vec3{500.0f, 0.0f, 0.0f}, 20.0f}, Sphere{Vec3{-500.0f, 0.0f, 0.0f}, 20.0f}};
+    const NormalCone facing[2] = {NormalCone{Vec3{-1.0f, 0.0f, 0.0f}, 0.5f}, NormalCone{Vec3{1.0f, 0.0f, 0.0f}, 0.5f}};
+    u64 seenBits = 0;
+    cyskalyr::u8 seenBytes[2] = {7, 7};
+    cyskalyr::u32 seenList[2] = {7, 7};
+    const usize seenCount = cullSpheresAndCones(view, recordsOf(seen), recordsOf(facing), Vec3::zero(), &seenBits, 2);
+    visibilityToBytes(&seenBits, 2, seenBytes);
+    if (seenCount != 1 || seenBits != 0x1 || seenBytes[0] != 1 || seenBytes[1] != 0 ||
+        visibleIndices(&seenBits, 2, seenList) != 1 || seenList[0] != 0) {
+        std::fprintf(stderr, "record culling mismatch\n");
+        return 1;
+    }
     // The same for two clusters in one call, a quaternion with a tolerance, a spin seen by a headset.
     const cyskalyr::u32 rangeOffsets[2] = {0, 1};
     const cyskalyr::u32 rangeCounts[2] = {3, 2};

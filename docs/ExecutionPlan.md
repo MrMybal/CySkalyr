@@ -782,6 +782,34 @@ entier (2026-11-30, version 0.7.0). Aucun résultat ne change.
   motifs f32, f64 autour des entiers et des moitiés à toutes les échelles),
   `MigrationToolsRegression.cpp` (`sectorOf` contre sa définition écrite avec la bibliothèque C).
 
+### Jalon 14 — Bornes entrelacées, bornes plus rapides sur ARM64 ✅
+Ce que Cyprism a mesuré en passant ses meshlets sur les noyaux (2026-11-30, version 0.8.0). Aucun
+résultat ne change.
+* [x] **Cyprism** — `cullSpheres` et `cullSpheresAndCones` sur des **enregistrements** : des
+  bornes rangées en tableau de structures, quatre flottants par sphère et par cône, séparés par
+  un pas en octets (`ConstFloat4Records`). Son format GPU (`GpuMeshletBounds`, 32 octets) devait
+  être recopié en tableaux séparés avant d'appeler le noyau : 2,9 ns par meshlet, contre 0,85 ns
+  avec son propre noyau. Chaque enregistrement est lu par un chargement de 16 octets, et autant
+  d'enregistrements que le vecteur a de voies sont transposés dans les registres
+  (`loadRecords4`, sur chaque palier). Le test qui suit est le code des noyaux existants : mêmes
+  bits. Les cônes d'un bloc entièrement hors du frustum ne sont pas lus.
+* [x] `visibilityToBytes` et `visibleIndices` : le masque de visibilité en un octet par élément,
+  ou en liste des éléments visibles — les deux formes que Cyprism expose à ses appelants.
+* [x] **Cyprism** — `boundsOfPointRanges` 9 % plus lent que ses boucles NEON sur le Quest 3. Sur
+  NEON, `a > b ? a : b` coûte deux instructions (comparaison, sélection) là où x86 en a une ;
+  Cyprism utilisait `FMINNM` / `FMAXNM`, une instruction, qui rend NaN pour un NaN signalant au
+  lieu de le sauter (ses zéros et ses NaN différaient d'ailleurs d'un palier à l'autre). Les
+  noyaux de bornes utilisent maintenant ces instructions et additionnent les coordonnées au
+  passage : si la somme est NaN, le nuage est repris par les comparaisons. Mêmes bits pour toute
+  entrée, neuf opérations par vecteur au lieu de douze dans le cas courant.
+* **Essayé et écarté** : répartir les vecteurs sur deux jeux de bornes indépendants pour casser
+  la chaîne de dépendance. Aucun effet sur le Quest 3 (110 ns par groupe de 64 points, comme
+  avant), ni sur x86 : la boucle était limitée par le nombre d'opérations, pas par leur latence.
+* **Validation** : `KernelParityRegression.cpp` (enregistrements dans trois dispositions, dont un
+  pas de 44 octets, contre les fonctions à un élément et contre les noyaux sur tableaux séparés,
+  sur chaque palier, en exact et en fusionné ; masque en octets et en liste ; nuages avec NaN
+  signalant et avec des infinis des deux signes), `Measurements.cpp` (65 536 groupes).
+
 ---
 
 ## 7. Consignes opérationnelles
@@ -820,7 +848,7 @@ entier (2026-11-30, version 0.7.0). Aucun résultat ne change.
 
 ---
 
-## 8. État d'exécution (2026-11-30) — plan terminé, jalons 8 à 13 compris
+## 8. État d'exécution (2026-11-30) — plan terminé, jalons 8 à 14 compris
 
 | Étape | État |
 |---|---|
@@ -840,6 +868,7 @@ entier (2026-11-30, version 0.7.0). Aucun résultat ne change.
 | Jalon 8 — hiérarchies de boîtes et articulations (Cyphys) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 9 — groupes de triangles (Cyprism) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 10 — manques relevés par les dix audits de migration | ✅ terminé le 2026-11-30 (blocs A et B, sauf les noyaux d'animation) : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 |
+| Jalon 14 — bornes entrelacées, bornes plus rapides sur ARM64 | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; culling de 65 536 groupes en enregistrements : 0,8 à 1,0 ns contre 4,2 à 5,7 après copie (AVX-512) ; refit de 64 points sur le Quest 3 : 81 à 95 ns contre 109 |
 | Jalon 13 — arrondis vers un entier, préfixes publiés en dernier | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; `roundToI64` 1,2 ns contre 2,7 (x86-64) et 0,5 contre 1,9 (ARM64) |
 | Jalon 12 — demandes des dix rapports de vérification | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; refit par plages : 17 ns par groupe de 64 points contre 29 ns avec deux appels |
 | Jalon 11 — fonctions élémentaires rapides au choix | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; écart mesuré avec les fonctions exactes : 2 (f32) et 2 (f64) valeurs représentables sous MSVC, 2 et 3 sous glibc, 2 (f32) et 2 (f64) sur l'appareil |
@@ -897,6 +926,14 @@ x86-64 et par les instructions dédiées sur ARM64 ; `sectorOf` identique à sa 
 toute position et toute taille ; `libcyskalyr.so` qui trouve CySokl seule ; la publication d'un
 préfixe fichier par fichier, fichier verrouillé compris.
 
+**Vérifié à la fin du jalon 14 (version 0.8.0)** : tout ce qui précède, rejoué sur le nouvel
+arbre (toutes les empreintes inchangées, noyaux de bornes réécrits pour NEON compris), et : les
+deux noyaux de culling sur des enregistrements de quatre flottants, identiques au bit près aux
+fonctions à un élément et aux noyaux sur tableaux séparés, dans trois dispositions, sur chaque
+palier, en exact et en fusionné, sans lecture au-delà du dernier enregistrement ; le masque de
+visibilité en octets et en liste ; les bornes de nuages contenant un NaN signalant ou des
+infinis des deux signes, exactes sur chaque palier.
+
 **Non vérifié** : macOS (aucune machine, jamais construit) ; libc++ sous Linux (Clang y a été
 exécuté avec la bibliothèque standard de GCC ; libc++ n'a tourné que sur Android) ; Clang sous
 Linux avec TSan ou en bibliothèque partagée ; Windows ARM64 autrement que par contrôle syntaxique ;
@@ -915,7 +952,8 @@ tableaux (les deux requêtes sur boîtes le contournent jusqu'à 64 boîtes) ; `
 et les logarithmes f64 40 à 55 ns, plus que la bibliothèque C sous Linux et sur ARM64 ; les noyaux
 d'animation demandés par CyKine ne sont pas faits (jalon 10, bloc B).
 
-**Version** : 0.7.0 depuis le 2026-11-30 (jalon 13) : des ajouts, aucun résultat modifié.
+**Version** : 0.8.0 depuis le 2026-11-30 (jalon 14) : des ajouts, aucun résultat modifié.
+0.7.0 : jalon 13, des ajouts, aucun résultat modifié.
 0.6.0 : jalon 12, des ajouts, et un seul résultat modifié, celui de `CounterRng`. 0.5.0 : jalon 11. 0.4.0 : jalon 10. 0.3.0 : jalons 8 et 9. Ces
 trois versions n'ajoutent que des fonctions, aucun résultat existant ne change. 0.2.0 : le jalon 7 avait ajouté
 un argument aux fonctions de noyaux exportées, d'où la rupture de compatibilité binaire avec 0.1.0
@@ -925,8 +963,8 @@ un argument aux fonctions de noyaux exportées, d'où la rupture de compatibilit
 commit `ef660dc`, le passage en 0.2.0 et Clang sous Linux dans le commit `0b1c23a`, les jalons 8
 à 10 (version 0.4.0) dans le commit `05bf008`, le jalon 11 (version 0.5.0) dans le commit
 `dde36bf`, le jalon 12 (version 0.6.0) dans le commit `578184b`. Le tout a été fusionné dans
-`main` le 2026-11-30 : `main` est en 0.6.0. Le jalon 13 (version 0.7.0) est dans le commit qui
-suit `578184b`. Les commits se font
+`main` le 2026-11-30. Le jalon 13 (version 0.7.0) est dans le commit `f8c373b`, le jalon 14
+(version 0.8.0) dans le commit qui le suit. Les commits se font
 sur demande explicite. Les agents des autres bibliothèques lisent les préfixes installés
 (`build/install*`) : une version qui n'est pas commitée est pour eux une version qui bouge.
 CySokl n'a pas été modifié (`git status` propre).

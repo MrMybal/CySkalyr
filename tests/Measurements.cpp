@@ -1052,6 +1052,104 @@ void measureClusterTools() {
     }
 }
 
+/// The bounds of a meshlet as a GPU buffer keeps them: 32 bytes, sphere then cone.
+struct ClusterRecord {
+    f32 sphere[4];
+    f32 cone[4];
+};
+
+void measureRecordCulling() {
+    // 65 536 clusters, the size of a large scene: the records (2 MB) do not fit the first caches.
+    constexpr usize kCount = 65536;
+    header("Culling of 65 536 clusters kept as 32-byte records (frustum and cone), ns per cluster");
+    cysokl::Pcg32 rng(59);
+    std::vector<ClusterRecord> records(kCount);
+    for (ClusterRecord& record : records) {
+        const Vec3 axis = onUnitSphere(rng);
+        record.sphere[0] = rng.rangeFloat(0.0f, 6000.0f);
+        record.sphere[1] = rng.rangeFloat(-3000.0f, 3000.0f);
+        record.sphere[2] = rng.rangeFloat(-3000.0f, 3000.0f);
+        record.sphere[3] = rng.rangeFloat(5.0f, 200.0f);
+        record.cone[0] = axis.x;
+        record.cone[1] = axis.y;
+        record.cone[2] = axis.z;
+        record.cone[3] = rng.rangeFloat(0.0f, 0.9f);
+    }
+    const Vec3 eye{-200.0f, 0.0f, 0.0f};
+    const Frustum frustum = Frustum::fromViewProjection(
+        perspectiveReversedZ(radians(70.0f), 16.0f / 9.0f, 10.0f, ClipSpaceY::Up) * viewMatrix(eye, Quat::identity()));
+    const ConstFloat4Records spheres{records[0].sphere, sizeof(ClusterRecord)};
+    const ConstFloat4Records cones{records[0].cone, sizeof(ClusterRecord)};
+    std::vector<u64> bits(visibilityWordCount(kCount));
+    std::vector<u8> bytes(kCount);
+    std::vector<u32> indices(kCount);
+    std::vector<f32> columns(8 * kCount);
+    const double n = static_cast<double>(kCount);
+    // What a caller had to do before: copy the records into eight arrays, then the kernel on them.
+    const auto viaArrays = [&] {
+        f32* column[8];
+        for (usize c = 0; c < 8; ++c) {
+            column[c] = columns.data() + c * kCount;
+        }
+        for (usize i = 0; i < kCount; ++i) {
+            for (usize c = 0; c < 4; ++c) {
+                column[c][i] = records[i].sphere[c];
+                column[4 + c][i] = records[i].cone[c];
+            }
+        }
+        sink(cullSpheresAndCones(frustum, ConstSphereSoa{column[0], column[1], column[2], column[3]},
+                                 ConstConeSoa{column[4], column[5], column[6], column[7]}, eye, bits.data(), kCount));
+    };
+    const auto plainLoop = [&] {
+        usize visible = 0;
+        for (usize i = 0; i < kCount; ++i) {
+            const ClusterRecord& record = records[i];
+            const Sphere sphere{Vec3{record.sphere[0], record.sphere[1], record.sphere[2]}, record.sphere[3]};
+            const NormalCone cone{Vec3{record.cone[0], record.cone[1], record.cone[2]}, record.cone[3]};
+            const bool seen = overlaps(frustum, sphere) && !facesAway(cone, sphere, eye);
+            bytes[i] = seen ? u8{1} : u8{0};
+            visible += seen ? usize{1} : usize{0};
+        }
+        sink(visible);
+    };
+    std::printf("  %-34s %6.2f ns\n", "one cluster at a time", nsPerOp(plainLoop, n));
+    std::printf("  %-34s", "copy to arrays, then the kernel");
+    for (const CpuBackend tier : kTiers) {
+        if (!hasKernelBackend(tier)) {
+            continue;
+        }
+        cysokl::setMaxCpuBackend(tier);
+        (void)selectKernels();
+        std::printf(" %s %5.2f", cysokl::toString(tier), nsPerOp(viaArrays, n));
+    }
+    std::printf("\n  %-34s", "the kernel on the records");
+    for (const CpuBackend tier : kTiers) {
+        if (!hasKernelBackend(tier)) {
+            continue;
+        }
+        cysokl::setMaxCpuBackend(tier);
+        (void)selectKernels();
+        std::printf(" %s %5.2f", cysokl::toString(tier),
+                    nsPerOp([&] { sink(cullSpheresAndCones(frustum, spheres, cones, eye, bits.data(), kCount)); }, n));
+    }
+    cysokl::resetMaxCpuBackend();
+    (void)selectKernels();
+    const usize visible = cullSpheresAndCones(frustum, spheres, cones, eye, bits.data(), kCount);
+    std::printf("\n  %-34s %6.2f ns (the widest tier)\n", "  then one byte per cluster", nsPerOp(
+        [&] {
+            (void)cullSpheresAndCones(frustum, spheres, cones, eye, bits.data(), kCount);
+            visibilityToBytes(bits.data(), kCount, bytes.data());
+            sink(bytes[kCount - 1]);
+        },
+        n));
+    std::printf("  %-34s %6.2f ns (%zu visible)\n", "  then the list of the visible", nsPerOp(
+        [&] {
+            (void)cullSpheresAndCones(frustum, spheres, cones, eye, bits.data(), kCount);
+            sink(visibleIndices(bits.data(), kCount, indices.data()));
+        },
+        n), visible);
+}
+
 int run(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--quick") == 0) {
@@ -1076,6 +1174,7 @@ int run(int argc, char** argv) {
     measurePhysicsTools();
     measureClusterTools();
     measureIntegerRounding();
+    measureRecordCulling();
     std::printf("\n");
     return 0;
 }

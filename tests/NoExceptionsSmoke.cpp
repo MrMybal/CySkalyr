@@ -208,6 +208,24 @@ int run() {
                                3) == 2 &&
                clusterMask == 0x06,
            "the cluster that faces away is culled");
+    // The same three clusters kept as records, sphere then cone, and the mask as bytes and as a list.
+    const f32 clusterRecords[3][8] = {{clusterX[0], 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.5f},
+                                      {clusterX[1], 0.0f, 0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.5f},
+                                      {clusterX[2], 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.5f}};
+    u64 recordMask = 0;
+    u8 recordBytes[3] = {9, 9, 9};
+    u32 recordList[3] = {9, 9, 9};
+    expect(cullSpheresAndCones(Frustum{}, ConstFloat4Records{clusterRecords[0], sizeof(clusterRecords[0])},
+                               ConstFloat4Records{clusterRecords[0] + 4, sizeof(clusterRecords[0])}, Vec3::zero(),
+                               &recordMask, 3) == 2 &&
+               recordMask == clusterMask &&
+               cullSpheres(Frustum{}, ConstFloat4Records{clusterRecords[0], sizeof(clusterRecords[0])}, &recordMask,
+                           3) == 3,
+           "clusters kept as records");
+    visibilityToBytes(&clusterMask, 3, recordBytes);
+    expect(recordBytes[0] == 0 && recordBytes[1] == 1 && recordBytes[2] == 1 &&
+               visibleIndices(&clusterMask, 3, recordList) == 2 && recordList[0] == 1 && recordList[1] == 2,
+           "visibility mask as bytes and as a list");
     const Aabb cloud = boundsOfPoints(ConstVec3Soa{clusterX, clusterYZ, clusterYZ}, 3);
     expect(cloud.lower == Vec3(-10.0f, 0.0f, 0.0f) && cloud.upper == Vec3(10.0f, 0.0f, 0.0f), "bounds of points");
     expect(maxDistanceSquared(ConstVec3Soa{clusterX, clusterYZ, clusterYZ}, 3, Vec3(4.0f, 0.0f, 0.0f)) == 196.0f,

@@ -1039,6 +1039,91 @@ CYSKALYR_TEST(ClusterQueriesMatchTheOneElementFunctions) {
                     CHECK(bits.intact());
                 }
 
+                // The same clusters as records of four floats, in three layouts: the 32-byte bounds
+                // of a GPU buffer (sphere then cone), two arrays of 16-byte records, and two fields
+                // of a 44-byte structure (a stride that is not a multiple of 16). The blocks have
+                // the exact size of the records: a read past the last one is an error under ASan.
+                struct RecordLayout {
+                    usize strideFloats;
+                    usize sphereAt;
+                    usize coneAt;
+                    bool twoArrays;
+                };
+                for (const RecordLayout layout :
+                     {RecordLayout{8, 0, 4, false}, RecordLayout{4, 0, 0, true}, RecordLayout{11, 6, 1, false}}) {
+                    const usize floats = count * layout.strideFloats;
+                    Block<f32> first(floats, offset, false);
+                    Block<f32> second(layout.twoArrays ? floats : 0, offset + 1, false);
+                    for (usize k = 0; k < floats; ++k) {
+                        first[k] = -7.0e8f; // what a kernel reading the wrong floats would see
+                    }
+                    f32* sphereBase = count == 0 ? nullptr : first.data() + layout.sphereAt;
+                    f32* coneBase = count == 0 ? nullptr : (layout.twoArrays ? second.data() : first.data() + layout.coneAt);
+                    for (usize i = 0; i < count; ++i) {
+                        f32* sphere = sphereBase + i * layout.strideFloats;
+                        f32* cone = coneBase + i * layout.strideFloats;
+                        sphere[0] = centers[i].x;
+                        sphere[1] = centers[i].y;
+                        sphere[2] = centers[i].z;
+                        sphere[3] = radii[i];
+                        cone[0] = axes[i].x;
+                        cone[1] = axes[i].y;
+                        cone[2] = axes[i].z;
+                        cone[3] = cutoffs[i];
+                    }
+                    const usize stride = layout.strideFloats * sizeof(f32);
+                    const ConstFloat4Records sphereRecords{sphereBase, stride};
+                    const ConstFloat4Records coneRecords{coneBase, stride};
+                    for (const KernelArithmetic mode : {KernelArithmetic::Exact, KernelArithmetic::Fused}) {
+                        const bool fused = mode == KernelArithmetic::Fused && fusedKernelsAvailable();
+                        const std::vector<bool>& reference = fused ? fusedExpected : expected;
+                        Block<u64> recordBits(words, offset & 1, true);
+                        CHECK_EQ(cullSpheresAndCones(frustum, sphereRecords, coneRecords, eye, recordBits.data(), count, mode),
+                                 fused ? fusedVisible : visible);
+                        usize wrong = 0;
+                        for (usize i = 0; i < count; ++i) {
+                            wrong += isVisible(recordBits.data(), i) == reference[i] ? usize{0} : usize{1};
+                        }
+                        for (usize i = count; i < words * 64; ++i) {
+                            wrong += isVisible(recordBits.data(), i) ? usize{1} : usize{0};
+                        }
+                        CHECK_EQ(wrong, usize{0});
+                        CHECK(recordBits.intact());
+
+                        // The frustum alone: word for word the mask of the kernel on separate arrays.
+                        Block<u64> separateBits(words, 0, true);
+                        Block<u64> sphereBits(words, 1, true);
+                        CHECK_EQ(cullSpheres(frustum, sphereRecords, sphereBits.data(), count, mode),
+                                 cullSpheres(frustum, spheres, separateBits.data(), count, mode));
+                        usize different = 0;
+                        for (usize w = 0; w < words; ++w) {
+                            different += sphereBits[w] == separateBits[w] ? usize{0} : usize{1};
+                        }
+                        CHECK_EQ(different, usize{0});
+                        CHECK(sphereBits.intact());
+
+                        // What a renderer does with the mask: one byte per cluster, or the list of
+                        // the visible ones.
+                        if (mode == KernelArithmetic::Exact) {
+                            Block<u8> bytes(count, offset, true);
+                            Block<u32> indices(visible, offset & 1, true);
+                            visibilityToBytes(recordBits.data(), count, bytes.data());
+                            CHECK_EQ(visibleIndices(recordBits.data(), count, indices.data()), visible);
+                            usize listed = 0;
+                            usize badBytes = 0;
+                            for (usize i = 0; i < count; ++i) {
+                                badBytes += bytes[i] == (expected[i] ? 1u : 0u) ? usize{0} : usize{1};
+                                if (expected[i]) {
+                                    badBytes += listed < visible && indices[listed] == i ? usize{0} : usize{1};
+                                    ++listed;
+                                }
+                            }
+                            CHECK_EQ(badBytes, usize{0});
+                            CHECK(bytes.intact() && indices.intact());
+                        }
+                    }
+                }
+
                 const ConstVec3Soa points{cx.data(), cy.data(), cz.data()};
                 const Aabb bounds = boundsOfPoints(points, count);
                 CHECK(sameBits(bounds.lower.x, boundsExpected.lower.x) && sameBits(bounds.lower.y, boundsExpected.lower.y) &&
@@ -1075,6 +1160,54 @@ CYSKALYR_TEST(ClusterQueriesMatchTheOneElementFunctions) {
         CHECK(partial.isEmpty());
         // A point with a NaN coordinate has no distance: it is skipped.
         CHECK_BITS(maxDistanceSquared(ConstVec3Soa{ys, ys, zs}, 3, Vec3::zero()), 18.0f);
+
+        // Clouds longer than a vector with a SIGNALLING NaN, and with infinities of both signs.
+        // The tiers that keep their running bounds with a one-instruction minimum (NEON) are wrong
+        // for a signalling NaN and must notice it and walk the cloud again; the sum they watch is
+        // also a NaN for +infinity and -infinity together, which must change nothing.
+        const f32 signalling = detail::fromBits<f32>(0x7FA00000u);
+        const f32 infinity = Constants<f32>::infinity;
+        for (const usize length : {usize{9}, usize{16}, usize{33}, usize{70}}) {
+            std::vector<f32> px(length);
+            std::vector<f32> py(length);
+            std::vector<f32> pz(length);
+            std::vector<f32> pw(length, signalling); // a NaN in every point
+            for (usize i = 0; i < length; ++i) {
+                px[i] = static_cast<f32>(i % 7) - 2.0f;  // -2 .. 4
+                py[i] = static_cast<f32>(i % 5) * 0.5f;  // 0 .. 2
+                pz[i] = 10.0f - static_cast<f32>(i % 3); // 8 .. 10
+            }
+            px[length / 2] = signalling;
+            px[1] = detail::fromBits<f32>(0xFFB12345u); // a negative signalling NaN with a payload
+            py[0] = infinity;
+            py[length - 1] = -infinity;
+            const Aabb box = boundsOfPoints(ConstVec3Soa{px.data(), py.data(), pz.data()}, length);
+            CHECK_BITS(box.lower.x, -2.0f);
+            CHECK_BITS(box.upper.x, 4.0f);
+            CHECK_BITS(box.lower.y, -infinity);
+            CHECK_BITS(box.upper.y, infinity);
+            CHECK_BITS(box.lower.z, 8.0f);
+            CHECK_BITS(box.upper.z, 10.0f);
+            const Aabb none = boundsOfPoints(ConstVec3Soa{pw.data(), pz.data(), pw.data()}, length);
+            CHECK(none.lower.x == infinity && none.upper.x == -infinity && none.lower.z == infinity &&
+                  none.upper.z == -infinity && none.lower.y == 8.0f && none.upper.y == 10.0f);
+            // The same through the ranges, and the distances: every point but the two with a NaN
+            // in x and the two at infinity counts, from the origin.
+            const u32 offsets[1] = {0};
+            const u32 counts[1] = {static_cast<u32>(length)};
+            Aabb rangeBox;
+            f32 rangeRadius = -1.0f;
+            boundsOfPointRanges(ConstVec3Soa{px.data(), py.data(), pz.data()}, offsets, counts, 1, &rangeBox, &rangeRadius);
+            CHECK(sameBits(rangeBox.lower.x, box.lower.x) && sameBits(rangeBox.upper.x, box.upper.x) &&
+                  sameBits(rangeBox.lower.y, box.lower.y) && sameBits(rangeBox.upper.y, box.upper.y) &&
+                  sameBits(rangeBox.lower.z, box.lower.z) && sameBits(rangeBox.upper.z, box.upper.z));
+            f32 farthest = 0.0f;
+            for (usize i = 0; i < length; ++i) {
+                const f32 squared = (px[i] * px[i] + py[i] * py[i]) + pz[i] * pz[i];
+                farthest = squared > farthest ? squared : farthest; // false for a NaN: skipped
+            }
+            CHECK_BITS(maxDistanceSquared(ConstVec3Soa{px.data(), py.data(), pz.data()}, length, Vec3::zero()), farthest);
+        }
     });
 }
 

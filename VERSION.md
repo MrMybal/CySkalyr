@@ -6,6 +6,28 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## 0.8.0 — culling of bounds kept as records, faster bounds on ARM64
+
+Requires CySokl 0.2. What Cyprism measured when it moved its meshlets onto the kernels.
+**No result changes**: every result of 0.7.0 is the same, and so are the result digests. A
+consumer that asks for `find_package(CySkalyr 0.6)` or `0.7` accepts 0.8.0.
+
+- **Jalon 14**
+  - `cullSpheres` and `cullSpheresAndCones` on **records**: bounds kept as an array of
+    structures, four floats per sphere (centre, radius) and per cone (axis, cutoff), `stride`
+    bytes apart (`ConstFloat4Records`, `recordsOf(const Sphere*)`, `recordsOf(const NormalCone*)`).
+    The layout of a GPU buffer is culled as it is, without a copy into separate arrays: 0.8 to
+    1.0 ns per cluster against 4.2 to 5.7 on AVX-512, 5.7 against 8.2 on NEON, for 65 536
+    clusters of 32 bytes. The same visibility bits as the kernels on separate arrays. The cones of
+    a block that is entirely outside the frustum are not read.
+  - `visibilityToBytes` and `visibleIndices`: a visibility mask as one byte per element, or as
+    the list of the visible ones (what a draw call consumes).
+  - `boundsOfPoints`, `maxDistanceSquared` and `boundsOfPointRanges` on ARM64: 0.49 ns per point
+    against 0.64, and 81 to 95 ns against 109 for the refit of a cluster of 64 points. The running
+    bounds are kept by the one-instruction minimum of NEON; a cloud that holds a NaN, or
+    infinities of both signs, is noticed and walked again the former way. Same bits, on every
+    input.
+
 ## 0.7.0 — rounding to an integer in one conversion
 
 Requires CySokl 0.2. The first libraries to migrate measured what the rounding functions cost

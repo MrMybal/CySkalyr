@@ -196,7 +196,7 @@ static_assert(180.0_deg == kPi && 90_deg == kHalfPi && 1.5_rad == 1.5f && 2_rad 
 CYSKALYR_TEST(VersionAndCySoklLinkage) {
     CHECK(linkedVersion() == kCySkalyrVersion);
     CHECK(std::strcmp(versionString(), CYSKALYR_VERSION_STRING) == 0);
-    CHECK(std::strcmp(versionString(), "0.7.0") == 0);
+    CHECK(std::strcmp(versionString(), "0.8.0") == 0);
     // One CySokl per process: the headers CySkalyr was built against, the headers of this test and
     // the linked CySokl library must all be the same version.
     CHECK(builtAgainstCySoklVersion() == cysokl::kCySoklVersion);

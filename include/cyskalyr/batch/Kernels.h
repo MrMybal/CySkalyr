@@ -41,6 +41,7 @@
 #include "cyskalyr/geom/Frustum.h"
 #include "cyskalyr/geom/NormalCone.h"
 #include "cyskalyr/geom/Ray.h"
+#include "cyskalyr/geom/Sphere.h"
 #include "cyskalyr/linear/Forward.h"
 #include "cyskalyr/linear/Mat3x4.h"
 #include "cyskalyr/linear/Mat4.h"
@@ -49,6 +50,11 @@
 #include "cyskalyr/simd/Float4.h"
 
 #include "cysokl/diag/Assert.h"
+
+#include <bit>
+#include <cstddef>
+#include <cstring>
+#include <type_traits>
 
 namespace cyskalyr {
 
@@ -217,6 +223,80 @@ CYSKALYR_API usize cullSpheres(const Frustum& frustum, const ConstSphereSoa& sph
 CYSKALYR_API usize cullSpheresAndCones(const Frustum& frustum, const ConstSphereSoa& spheres,
                                        const ConstConeSoa& cones, const Vec3& viewpoint, u64* visibleBits,
                                        usize count, KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
+
+// The same two tests on bounds kept record after record (an array of structures), the layout of a
+// GPU buffer: nothing is copied into separate arrays first. The same visibility bits as the
+// functions above, on every instruction set.
+
+/// Read-only records of four floats, `stride` bytes from one record to the next: an array of
+/// structures, or one field of every structure of an array. A sphere is (centre x, y, z, radius),
+/// the layout of `Sphere`; a cone is (axis x, y, z, cutoff), the layout of `NormalCone`. Any
+/// alignment of four bytes; 16 bytes are read per record, never more.
+struct ConstFloat4Records {
+    const f32* first = nullptr;
+    usize stride = 4 * sizeof(f32);
+};
+
+static_assert(sizeof(Sphere) == 4 * sizeof(f32) && offsetof(Sphere, radius) == 3 * sizeof(f32));
+static_assert(sizeof(NormalCone) == 4 * sizeof(f32) && offsetof(NormalCone, cutoff) == 3 * sizeof(f32));
+
+/// The records of an array of spheres.
+[[nodiscard]] inline ConstFloat4Records recordsOf(const Sphere* spheres) noexcept {
+    return {reinterpret_cast<const f32*>(spheres), sizeof(Sphere)};
+}
+/// The records of an array of cones of normals.
+[[nodiscard]] inline ConstFloat4Records recordsOf(const NormalCone* cones) noexcept {
+    return {reinterpret_cast<const f32*>(cones), sizeof(NormalCone)};
+}
+
+/// cullSpheres on records.
+///   struct Bounds { float sphere[4]; float cone[4]; };                     // 32 bytes, as on the GPU
+///   cullSpheres(frustum, {bounds[0].sphere, sizeof(Bounds)}, bits, count);
+CYSKALYR_API usize cullSpheres(const Frustum& frustum, const ConstFloat4Records& spheres, u64* visibleBits,
+                               usize count, KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
+/// cullSpheresAndCones on records; `spheres` and `cones` may be two fields of the same structures.
+///   cullSpheresAndCones(frustum, {bounds[0].sphere, sizeof(Bounds)}, {bounds[0].cone, sizeof(Bounds)},
+///                       viewpoint, bits, count);
+CYSKALYR_API usize cullSpheresAndCones(const Frustum& frustum, const ConstFloat4Records& spheres,
+                                       const ConstFloat4Records& cones, const Vec3& viewpoint, u64* visibleBits,
+                                       usize count, KernelArithmetic arithmetic = KernelArithmetic::Exact) noexcept;
+
+// What a renderer does with a visibility mask.
+
+/// outVisible[i] = 1 when bit i of the mask is set and 0 otherwise, for every i below `count`.
+constexpr void visibilityToBytes(const u64* visibleBits, usize count, u8* outVisible) noexcept {
+    for (usize i = 0; i < count; i += 8) {
+        // Bit k of the byte goes to byte k: one multiplication spreads the eight bits.
+        const u64 eight = (visibleBits[i / 64] >> (i % 64)) & 0xFFu;
+        const u64 spread = (eight * 0x0101010101010101ull) & 0x8040201008040201ull;
+        const u64 ones = ((spread + 0x7F7F7F7F7F7F7F7Full) >> 7) & 0x0101010101010101ull;
+        if (count - i >= 8 && std::endian::native == std::endian::little && !std::is_constant_evaluated()) {
+            std::memcpy(outVisible + i, &ones, 8); // one store of eight bytes
+            continue;
+        }
+        const usize bytes = count - i >= 8 ? 8 : count - i;
+        for (usize k = 0; k < bytes; ++k) {
+            outVisible[i + k] = static_cast<u8>(ones >> (8 * k));
+        }
+    }
+}
+/// The indices of the bits set below `count`, in increasing order (the list a draw call consumes).
+/// `outIndices` needs room for as many indices as there are bits set (at most `count`). Returns
+/// how many were written.
+constexpr usize visibleIndices(const u64* visibleBits, usize count, u32* outIndices) noexcept {
+    usize written = 0;
+    for (usize base = 0; base < count; base += 64) {
+        u64 word = visibleBits[base / 64];
+        if (count - base < 64) {
+            word &= (u64{1} << (count - base)) - 1;
+        }
+        while (word != 0) {
+            outIndices[written++] = static_cast<u32>(base + static_cast<usize>(std::countr_zero(word)));
+            word &= word - 1;
+        }
+    }
+    return written;
+}
 
 // ---------------------------------------------------------------------------------------------------
 // Bounds of a cloud of points

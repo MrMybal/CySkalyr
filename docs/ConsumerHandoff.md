@@ -1,6 +1,6 @@
 # Consumer handoff — Cyngine Core
 
-Contract offered by **CySkalyr 0.7.0** to the layer built on top of it. Everything listed here is
+Contract offered by **CySkalyr 0.8.0** to the layer built on top of it. Everything listed here is
 implemented, tested (see [Validation.md](Validation.md)) and installed by
 `cmake --install <build> --prefix <prefix>`.
 
@@ -9,7 +9,7 @@ implemented, tested (see [Validation.md](Validation.md)) and installed by
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySkalyr 0.7 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
+find_package(CySkalyr 0.8 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
 target_link_libraries(CyngineCore PUBLIC CySkalyr::CySkalyr)
 ```
 
@@ -36,7 +36,7 @@ Installed tree:
 ```text
 <prefix>/include/cyskalyr/...                      public headers
 <prefix>/lib/cyskalyr.lib | libcyskalyr.a          (cyskalyrd.lib / libcyskalyrd.a in Debug)
-<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.7  shared build only
+<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.8  shared build only
 <prefix>/lib/cmake/CySkalyr/CySkalyrConfig.cmake   + CySkalyrConfigVersion.cmake, CySkalyrTargets*.cmake
 <prefix>/share/doc/CySkalyr/LICENSE, README.md
 ```
@@ -302,6 +302,31 @@ const f32 scale = cyskalyr::cbrt(volumeRatio);                                  
 - `cbrt` is correctly rounded, accepts negative numbers and is the same at compile time:
   `pow(x, 1.0f / 3.0f)` is neither (one third is not a float, and a negative base gives NaN).
 
+**Bounds kept as an array of structures (0.8).** The bounds a GPU reads are records, not separate
+arrays. The two culling kernels take them as they are:
+
+```cpp
+struct MeshletBounds { f32 sphere[4]; f32 cone[4]; };          // 32 bytes: centre, radius; axis, cutoff
+const ConstFloat4Records spheres{bounds[0].sphere, sizeof(MeshletBounds)};
+const ConstFloat4Records cones{bounds[0].cone, sizeof(MeshletBounds)};
+cullSpheresAndCones(frustum, spheres, cones, cameraPosition, visibleBits, count);
+cullSpheres(frustum, recordsOf(sphereArray), visibleBits, count);   // an array of cyskalyr::Sphere
+
+visibilityToBytes(visibleBits, count, visibleFlags);                // one byte per cluster
+const usize drawn = visibleIndices(visibleBits, count, drawList);   // or the list of the visible ones
+```
+
+- A record is four floats; `stride` is the distance in bytes from one record to the next (a
+  multiple of four). Sixteen bytes are read per record, never more: the last structure of a
+  buffer may end right after its fourth float.
+- The visibility bits are those of the kernels on separate arrays, on every instruction set, with
+  `KernelArithmetic::Fused` as well.
+- Do not copy records into separate arrays to call the other kernels: the copy costs four to
+  five times the test (measured on 65 536 clusters: 0.9 ns per cluster on the records against
+  4.2 after a copy, AVX-512; 5.7 against 8.2 on NEON).
+- Data that is only ever read by these kernels is still best kept as separate arrays (the SoA
+  kernels read less memory per test). Records are for data that must have that layout anyway.
+
 ### What the migration audits added (0.4)
 
 **One frame and one unit for every Cyngine library**: +X forward, +Y right, +Z up, left-handed,
@@ -425,7 +450,8 @@ defect; each is a place where a home-made helper was more lenient, or simply dif
 | `clamp(NaN, low, high)` | returns `low`; `min(a, b)` and `max(a, b)` return `b` when either is NaN | check what the old helper returned if NaN can reach it |
 | `wrapAngle(angle)` | wraps into `(-pi, pi]`: `wrapAngle(-pi)` is `+pi` | compare angles through `deltaAngle`, not with `==` |
 | `orthonormalBasis(n)` | jumps across `n.z == 0` | `stableOrthonormalBasis` for contact tangents |
-| `cullSpheresAndCones`, `boundsOfPoints` | read separate arrays (`ConstSphereSoa`, `ConstVec3Soa`) | store the hot data as structure of arrays; an array of structures must be copied first |
+| `cullSpheresAndCones`, `cullSpheres` | read separate arrays (`ConstSphereSoa`) or records of four floats (`ConstFloat4Records`, since 0.8) | bounds in a GPU layout: pass them as records, do not copy them |
+| `boundsOfPoints`, `boundsOfPointRanges` | read separate arrays (`ConstVec3Soa`) | store the positions as structure of arrays; an array of structures must be copied first |
 | `sectorOf(position)` | default sector size 65 536 cm (655.36 m), lower faces included | pass the same size everywhere; a power of two keeps every conversion exact |
 | `Quat`, `Vec4` (f32) | aligned on 16 bytes | see below |
 | `Mat4::at(row, column)` | the row comes first, as in a formula; storage is by columns (`m[column][row]`) | a helper that took `(column, row)` compiles unchanged and reads the transpose: check every call |
@@ -487,7 +513,7 @@ anything that must replay.
   `MAJOR.MINOR`.
 - `linkedVersion() == kCySkalyrVersion` checks headers against the linked library;
   `builtAgainstCySoklVersion()` tells which CySokl the library was built with.
-- Frozen within 0.7: the conventions of section 2, the layouts and sizes of the public types,
+- Frozen within 0.8: the conventions of section 2, the layouts and sizes of the public types,
   the `MathError` values, the stable type names, and **the bits of every result** (a change of
   result is a breaking change and bumps the minor version).
 

@@ -66,7 +66,7 @@ install + consumer step.
 | `cyskalyr_migration_tools_regression` | 10 | box helpers against the same quantities written from centres and half extents, and a grid of cells in which every point has exactly one owner; `overlaps(triangle, box)` against the distance between the two (closest-point functions of Jalon 7), 40 000 pairs with the grazing ones set aside, degenerate triangles; `intersect(segment, box | triangle)` and `raySlabs(segment)` against the ray queries; `rotationVector` / `fromRotationVector` round trips and their agreement with `integrateRotation`; dual quaternions against the rotation and translation they were built from, products, blends that preserve lengths; sectors that tile the world up to 7e13 cm; every code of the normalised formats, octahedral vectors within 6.4e-5 rad in 32 bits; `CounterRng` independent of the order of the draws, Halton stratification; `kOpenXrFrame`; a cross-platform digest; (Jalon 13) `sectorOf` against its definition written with the C library, sizes that are not powers of two included |
 | `cyskalyr_random_and_extras_regression` | 5 | random distributions: ranges, then mean, variance and higher moments within five standard errors on 400 000 samples (uniform, normal, exponential), directions uniform over the circle, the sphere (ten equal-area bands, eight octants), the hemisphere, the cone (uniform in solid angle) and the cosine-weighted hemisphere, rotations uniform over the 3-sphere, points uniform in boxes, balls, triangles and segments, the 24 orders of a four-element shuffle equally often, weighted choice; digests of 2 000 rounds of every distribution for `Pcg32` and `Xoshiro256`; compile time equals run time. `Half`: all 65 536 values exact and round-tripping, float to half against an independent reference on every 1021st of the 2^32 floats and around every tie (all 2^32 with `CYSKALYR_TEST_EXHAUSTIVE=1`). Colours: sRGB curves against their definition in f64, monotonic, inverse of each other, **all 256 byte values round-trip**, HSV, premultiplication. Easing: the 30 functions exact at 0 and 1, relations between In / Out / InOut, monotonic families, continuity, f32 against f64. Splines: Bezier against De Casteljau, derivatives against finite differences, Hermite and Catmull-Rom end conditions |
 | `cyskalyr_example_*` (3) | 6 | the programs of `examples/` return 0 only if their own checks pass (kernel against one-element function on 10 000 boxes, conventions, a cross-platform digest) |
-| `cyskalyr_kernel_parity_regression` | 4 | every batch kernel on **every tier the machine can run**, forced in turn with `cysokl::setMaxCpuBackend`, against the one-element functions: 0 ulp, for every length from 0 to 67 plus 127 to 4099, five offsets, in place or not, on data with zeros of both signs, denormals, huge values, infinities and NaN; culling with points placed on the frustum planes; canaries after every output and exact-size inputs; digests of the expected results; dispatch follows CySokl; four threads running kernels while the tier is switched **Jalon 7:** the same kernels with `KernelArithmetic::Fused` against their fused formulas written with `std::fma` (0 ulp on the tiers that have a fused multiply-add, the exact results on the others), a digest, and a bound on the distance to the exact results **Jalon 8:** `intersectAabbs` and `overlapAabbs` against `intersect(RaySlabs, Aabb)` and `overlaps(Aabb, Aabb)`, 0 ulp, for every length, through the public functions (inline up to 64 boxes) **and** through the kernel of every tier; rays parallel to faces they start on, arbitrary and special values, empty boxes, boxes touching the query box; canaries after the entry distances and the masks **Jalon 9:** `cullSpheresAndCones` against `overlaps(frustum, sphere) && !facesAway(...)` in exact mode and against the same formula written with `std::fma` in fused mode, with clusters placed exactly on the edge of their cone; `boundsOfPoints` and `maxDistanceSquared` against a loop, with NaN, infinities and zeros of both signs in the data **Jalon 10:** `translatePoints` against the addition, in place or not; (Jalon 12) `boundsOfPointRanges` against a reference written without the library and against the two single-cloud functions |
+| `cyskalyr_kernel_parity_regression` | 4 | every batch kernel on **every tier the machine can run**, forced in turn with `cysokl::setMaxCpuBackend`, against the one-element functions: 0 ulp, for every length from 0 to 67 plus 127 to 4099, five offsets, in place or not, on data with zeros of both signs, denormals, huge values, infinities and NaN; culling with points placed on the frustum planes; canaries after every output and exact-size inputs; digests of the expected results; dispatch follows CySokl; four threads running kernels while the tier is switched **Jalon 7:** the same kernels with `KernelArithmetic::Fused` against their fused formulas written with `std::fma` (0 ulp on the tiers that have a fused multiply-add, the exact results on the others), a digest, and a bound on the distance to the exact results **Jalon 8:** `intersectAabbs` and `overlapAabbs` against `intersect(RaySlabs, Aabb)` and `overlaps(Aabb, Aabb)`, 0 ulp, for every length, through the public functions (inline up to 64 boxes) **and** through the kernel of every tier; rays parallel to faces they start on, arbitrary and special values, empty boxes, boxes touching the query box; canaries after the entry distances and the masks **Jalon 9:** `cullSpheresAndCones` against `overlaps(frustum, sphere) && !facesAway(...)` in exact mode and against the same formula written with `std::fma` in fused mode, with clusters placed exactly on the edge of their cone; `boundsOfPoints` and `maxDistanceSquared` against a loop, with NaN, infinities and zeros of both signs in the data **Jalon 10:** `translatePoints` against the addition, in place or not; (Jalon 12) `boundsOfPointRanges` against a reference written without the library and against the two single-cloud functions; (Jalon 14) the two culling kernels on records of four floats in three layouts, the visibility mask as bytes and as a list, and the bounds of clouds that hold a signalling NaN or infinities of both signs |
 | `cyskalyr_kernel_symbols` | 4 | object files of `src/kernels/`: each exports only its table accessor; no fused multiply-add instruction; 256-bit registers only in the AVX2 / AVX-512 units, 512-bit only in the AVX-512 unit **Jalon 7:** fused multiply-add instructions required in the three fused units (`Kernels*Fma.cpp`), still forbidden in the exact ones |
 | `cyskalyr_no_exceptions_smoke` | 0 to 7 | the public API compiled with `-fno-exceptions -fno-rtti` / `/EHs-c- /GR-` |
 | `cyskalyr_header_hygiene` | 0 | no OS header in `include/cyskalyr/`; intrinsics only under `include/cyskalyr/simd/` |
@@ -1145,6 +1145,83 @@ with 0.7.0 on the same machine, the two programs run one after the other three t
   path under GCC and on Linux ARM64 (same intrinsics, never built here); Windows ARM64, where the
   portable code is used (syntax check only); the run path on macOS (`@loader_path`, never built);
   a shared Android package (none is produced).
+
+## Jalon 14 — 2026-11-30 (version 0.8.0)
+
+What Cyprism measured when it moved its meshlets onto the kernels: its bounds are 32-byte records
+(the layout its GPU reads) and had to be copied into separate arrays before `cullSpheresAndCones`
+could test them, and on ARM64 the refit of a cluster was 9 % slower than its own NEON loops.
+**No result changes**: the digests of every earlier test are the same.
+
+`python scripts/validate.py --wsl --no-publish`, then
+`python scripts/build_android.py --run-tests --measure --no-publish`: **every step passes** (17
+configurations on Windows and Linux with 19 tests each, install and consumer reporting CySkalyr
+0.8.0, 18 of 18 programs on the Android ARM64 device).
+
+| What | Reference | Result |
+|---|---|---|
+| `cullSpheresAndCones` on records | `overlaps(frustum, sphere) && !facesAway(cone, sphere, viewpoint)` cluster by cluster, and the fused formula written with `std::fma` | 7 761 clusters (edge cases of the cone, NaN, zeros of both signs) in three layouts: 32-byte records, two arrays of 16-byte records, two fields of a 44-byte structure; every tier, five placements, exact and fused: no difference, unused bits zero, nothing written outside the mask |
+| `cullSpheres` on records | the mask of `cullSpheres` on separate arrays | word for word the same, same layouts and tiers |
+| reads | blocks of the exact size of the records | no read past the fourth float of the last record (ASan on Windows and Linux) |
+| `visibilityToBytes`, `visibleIndices` | the expected visibility, element by element | no difference; nothing written outside the outputs |
+| `boundsOfPoints`, `maxDistanceSquared`, `boundsOfPointRanges` | the digests and references of Jalon 12 | unchanged on every tier, the rewritten NEON path included |
+| the same, with a signalling NaN and with infinities of both signs | bounds and distances written by hand | clouds of 9, 16, 33 and 70 points, on every tier: exact (the NEON path notices them and walks the cloud again) |
+
+### Speed
+
+Frustum and cone culling of 65 536 clusters kept as 32-byte records, ns per cluster. The x86-64
+machine was shared with other builds: the range of two passes is given.
+
+| | one at a time | copied to arrays, then the kernel | the kernel on the records | then one byte each | or the list |
+|---|---|---|---|---|---|
+| x86-64, SSE2 | 13.9 to 15.1 | 5.9 to 7.6 | 1.8 to 2.7 | | |
+| x86-64, AVX2 | | 5.0 to 6.1 | 1.0 to 1.4 | | |
+| x86-64, AVX-512 | | 4.2 to 5.7 | 0.8 to 1.0 | 1.0 to 1.2 | 1.2 to 1.6 |
+| ARM64, NEON | 8.4 to 9.6 | 8.2 to 8.3 | 5.7 to 6.0 | 5.9 | 5.7 |
+
+Cyprism measured 0.85 ns (AVX-512) and 5.6 ns (NEON) with its own kernels on this layout, and
+2.9 ns with CySkalyr 0.7 after its own transposition.
+
+Bounds of points on the ARM64 device, before (0.7.0) and after, two passes:
+
+| | 0.7.0 | 0.8.0 |
+|---|---|---|
+| `boundsOfPoints`, ns per point | 0.64 | 0.49 and 0.49 |
+| `maxDistanceSquared`, ns per point | 0.66 | 0.58 and 0.57 |
+| refit of a cluster of 16 points (`boundsOfPointRanges`), ns | 32.4 | 30.1 and 33.3 |
+| 64 points | 109.3 | 80.8 and 95.2 |
+| 128 points | 178.1 | 148.2 and 148.0 |
+| 256 points | 344.4 | 284.0 and 283.0 |
+
+The second pass ran while another project used the device (its plain loop took 379 ns for 64
+points instead of 337): both are given. On x86-64 these kernels are unchanged (their minima were
+one instruction already): 17 to 19 ns for a cluster of 64 points before and after.
+
+### Findings worth knowing
+
+- **The NEON loop was bounded by the number of operations, not by their latency.** A first
+  attempt split the vectors between two independent sets of running bounds: no change on the
+  device (110 ns for 64 points, as before) and none on x86-64. It was removed. A comparison and
+  a selection are two operations on NEON where x86 has `minps`: twelve per vector of four points
+  against six. `FMINNM` / `FMAXNM` are one operation each but return a NaN for a signalling NaN
+  where the contract is to skip it; Cyprism's former kernel used them unchecked. The kernels now
+  use them and sum the coordinates on the way (three more operations): a NaN sum sends the cloud
+  back to the comparisons. Nine operations instead of twelve, and the same bits on every input.
+- **Copying records into arrays costs more than the test.** On AVX-512 the copy takes four of
+  the five nanoseconds. Reading the records where they are costs only the transposition in the
+  registers.
+- On NEON the record kernel gains less (5.7 ns against 8.2): the test itself, six planes and a
+  cone on four lanes, is most of the time there.
+
+### What is verified, and what is not
+
+- Verified: everything above on MSVC, clang-cl, GCC, Clang (Linux) and NDK Clang, on the scalar,
+  SSE2, SSE4.2, AVX2, AVX-512 and NEON tiers and their fused units, under ASan, UBSan and TSan,
+  static and shared, through the installed package, and on the Android device.
+- Not verified: the new kernels inside Cyprism (its `cullMeshletsBatch` on `GpuMeshletBounds`,
+  its refit on the device with its own timing harness); the speed on Linux and on Intel
+  processors; a scene sorted in space, where whole blocks are outside the frustum (the measured
+  scene is random); Windows ARM64 beyond syntax; macOS.
 
 ## Exhaustive f32 sweep — 2026-11-29
 

@@ -78,6 +78,37 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "engine tools mismatch\n");
         return 1;
     }
+    // Physics tools: the ray prepared once, then tested against the four boxes of a node.
+    const f32 lowerX[4] = {4.0f, 1.0f, 9.0f, 20.0f};
+    const f32 upperX[4] = {6.0f, 2.0f, 10.0f, 30.0f};
+    const f32 lowerYZ[4] = {-1.0f, -1.0f, 5.0f, -1.0f};
+    const f32 upperYZ[4] = {1.0f, 1.0f, 6.0f, 1.0f};
+    const ConstBoundsSoa node{lowerX, lowerYZ, lowerYZ, upperX, upperYZ, upperYZ};
+    f32 entries[4];
+    u64 hitMask = 0;
+    const usize nodeHits = intersectAabbs(raySlabs(Ray{}), 15.0f, node, entries, &hitMask, 4);
+    const SwingTwist parted = swingTwist(Quat::fromAxisAngle(Vec3::forward(), 0.5f), Vec3::forward());
+    if (nodeHits != 2 || hitMask != 0x3 || entries[0] != 4.0f || entries[1] != 1.0f ||
+        !nearlyEqual(parted.swing, Quat::identity(), 1.0e-6f)) {
+        std::fprintf(stderr, "physics tools mismatch\n");
+        return 1;
+    }
+    // Cluster tools: bounds of three points, and the cube root.
+    const f32 cloudX[3] = {4.0f, -2.0f, 1.0f};
+    const f32 cloudYZ[3] = {0.0f, 3.0f, -1.0f};
+    const Aabb cloud = boundsOfPoints(ConstVec3Soa{cloudX, cloudYZ, cloudYZ}, 3);
+    if (!(cloud.lower == Vec3{-2.0f, -1.0f, -1.0f}) || !(cloud.upper == Vec3{4.0f, 3.0f, 3.0f}) ||
+        cyskalyr::cbrt(27.0f) != 3.0f) {
+        std::fprintf(stderr, "cluster tools mismatch\n");
+        return 1;
+    }
+    // Migration tools: a sector, a packed normal, a base-2 exponential.
+    const SectorCoord sector = sectorOf(DVec3{-1.0, 65536.0, 0.0});
+    if (!(sector == SectorCoord{-1, 1, 0}) || !(unpackOctSnorm16(packOctSnorm16(Vec3::up())) == Vec3::up()) ||
+        cyskalyr::exp2(10.0f) != 1024.0f) {
+        std::fprintf(stderr, "migration tools mismatch\n");
+        return 1;
+    }
     constexpr f32 compileTime = cyskalyr::sin(0.5f); // qualified: ::sin from <cmath> is also visible here
     volatile f32 input = 0.5f;
     const f32 runTime = cyskalyr::sin(input);

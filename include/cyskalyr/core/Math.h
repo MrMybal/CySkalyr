@@ -485,6 +485,61 @@ template <Real T> [[nodiscard]] constexpr bool isOddInteger(T value) noexcept {
     return std::sqrt(x);
 }
 
+namespace detail {
+
+/// cbrt(a) for a in [1, 8). Three steps of Halley's iteration from a straight line bring the root
+/// to a few ulps; the last step subtracts the exact residual a - t^3, formed in double-double, so
+/// the result is the correctly rounded cube root but for inputs within about 2^-50 ulp of a tie.
+[[nodiscard]] constexpr f64 cbrtReduced(f64 a) noexcept {
+    f64 t = 0x1.b6db6db6db6dbp-1 + a * 0x1.2492492492492p-3; // (6 + a) / 7: within 12 % on [1, 8)
+    for (int step = 0; step < 3; ++step) {
+        const f64 cube = (t * t) * t;
+        t = t * ((cube + (a + a)) / ((cube + cube) + a));
+    }
+    const DoubleDouble square = twoProd(t, t);
+    const DoubleDouble cube = ddMul(square, t);
+    const f64 residual = (a - cube.hi) - cube.lo;
+    return t + residual / (3.0 * square.hi);
+}
+
+} // namespace detail
+
+/// Cube root, of either sign: cbrt(-8) == -2, cbrt(-0) == -0, cbrt(infinity) == infinity. The
+/// same bits everywhere and at compile time (pow(x, 1/3) cannot offer that: 1/3 is not a float,
+/// and it is NaN for a negative x). Perfect cubes give their exact root.
+[[nodiscard]] constexpr f64 cbrt(f64 x) noexcept {
+    using Bits = detail::FloatBits<f64>;
+    if (isNaN(x)) {
+        return detail::kNaN64;
+    }
+    if (x == 0.0 || isInf(x)) {
+        return x; // keeps the sign of zero
+    }
+    f64 magnitude = abs(x);
+    int exponent = 0;
+    if (0x1.0p-1022 > magnitude) { // subnormal: scaled by 2^54, exactly
+        magnitude = magnitude * 0x1.0p54;
+        exponent = -54;
+    }
+    const u64 bits = detail::toBits(magnitude);
+    exponent += static_cast<int>(bits >> 52) - 1023; // magnitude == mantissa * 2^exponent, mantissa in [1, 2)
+    const f64 mantissa = detail::fromBits<f64>((bits & Bits::kMantissaMask) | (u64{1023} << 52));
+    // exponent == 3 * third + rest with rest in {0, 1, 2}: the root of mantissa * 2^rest, times 2^third.
+    int third = exponent / 3;
+    int rest = exponent - 3 * third;
+    if (0 > rest) {
+        rest += 3;
+        third -= 1;
+    }
+    const f64 reduced = rest == 0 ? mantissa : (rest == 1 ? mantissa * 2.0 : mantissa * 4.0);
+    const f64 root = detail::cbrtReduced(reduced) * detail::pow2(third); // exact scaling: never subnormal
+    return signBit(x) ? -root : root;
+}
+
+[[nodiscard]] constexpr f32 cbrt(f32 x) noexcept {
+    return detail::narrowToF32(cbrt(static_cast<f64>(x)));
+}
+
 /// 1 / sqrt(x): two correctly rounded operations (never the approximate rsqrt instructions, whose
 /// results depend on the CPU vendor).
 template <Real T> [[nodiscard]] constexpr T rsqrt(T x) noexcept {
@@ -992,6 +1047,241 @@ template <Real T> [[nodiscard]] constexpr SinCos<T> sinCosOfRightAngle(int quadr
 
 [[nodiscard]] constexpr f32 log(f32 x) noexcept {
     return detail::narrowToF32(log(static_cast<f64>(x)));
+}
+
+namespace detail {
+
+/// 2^x for a finite x that neither overflows nor underflows to zero: 2^k * exp(f * ln 2), with
+/// k the nearest integer and f * ln 2 carried as a double-double.
+[[nodiscard]] constexpr f64 exp2Finite(f64 x) noexcept {
+    const int k = static_cast<int>(0.0 > x ? x - 0.5 : x + 0.5);
+    const f64 fraction = x - static_cast<f64>(k); // exact, |fraction| <= 0.5
+    if (fraction == 0.0) {
+        return scaleByPow2(1.0, k); // an integer: exactly 2^k
+    }
+    const DoubleDouble product = twoProd(fraction, tables::kLn2PairHi);
+    return scaleByPow2(expCore(product.hi, product.lo + fraction * tables::kLn2PairLo), k);
+}
+
+/// log(x) * (hi + lo), for x positive and finite: the logarithm stays a double-double until the
+/// last addition.
+[[nodiscard]] constexpr f64 logTimes(f64 x, f64 hi, f64 lo) noexcept {
+    const DoubleDouble scaled = ddMul(logPositiveDD(x), DoubleDouble{hi, lo});
+    return scaled.hi + scaled.lo;
+}
+
+/// log(1 + x) for x > -1, finite and non-zero. 1 + x is formed exactly as u.hi + u.lo; then
+/// log(u.hi + u.lo) = log(u.hi) + u.lo / u.hi, the next term being below 2^-106.
+[[nodiscard]] constexpr f64 log1pFinite(f64 x) noexcept {
+    const DoubleDouble u = twoSum(1.0, x);
+    const DoubleDouble l = logPositiveDD(u.hi);
+    const DoubleDouble s = twoSum(l.hi, u.lo / u.hi);
+    return s.hi + (s.lo + l.lo);
+}
+
+/// exp(z) - 1 as a double-double, for 0 <= z <= 40: the reduction of expCore, z = k ln 2 + r, and
+/// exp(z) - 1 = (2^k - 1) + 2^k (r + r^2 P(r)), so that nothing cancels when z is small.
+[[nodiscard]] constexpr DoubleDouble expm1Positive(f64 z) noexcept {
+    const int k = static_cast<int>(z * tables::kInvLn2F64 + 0.5);
+    const f64 kd = static_cast<f64>(k);
+    const f64 hi = z - kd * tables::kLn2Hi; // exact
+    const f64 lo = kd * tables::kLn2Lo;
+    const f64 r = hi - lo;
+    const f64 c = (hi - r) - lo; // rounding error of r
+    const f64 p = r * r * horner(tables::kExpCoefficients, 12, r);
+    const f64 scale = pow2(k);
+    const DoubleDouble tail = twoSum(r, p + c);
+    const DoubleDouble sum = twoSum(scale - 1.0, tail.hi * scale);
+    return quickTwoSum(sum.hi, sum.lo + tail.lo * scale);
+}
+
+} // namespace detail
+
+/// 2^x. Exact for an integer x (exp2(10) == 1024, exp2(-1074) is the smallest number); overflows
+/// to +infinity from 1024, underflows gradually to +0.
+[[nodiscard]] constexpr f64 exp2(f64 x) noexcept {
+    if (isNaN(x)) {
+        return detail::kNaN64;
+    }
+    if (x >= 1024.0) {
+        return detail::kInf64;
+    }
+    if (-1075.0 >= x) {
+        return 0.0;
+    }
+    return detail::exp2Finite(x);
+}
+
+[[nodiscard]] constexpr f32 exp2(f32 x) noexcept {
+    return detail::narrowToF32(exp2(static_cast<f64>(x)));
+}
+
+/// Logarithm in base 2. Exact for a power of two (log2(1024) == 10); log2(0) == -infinity, NaN
+/// for negative arguments.
+[[nodiscard]] constexpr f64 log2(f64 x) noexcept {
+    if (isNaN(x)) {
+        return detail::kNaN64;
+    }
+    if (x == 0.0) {
+        return -detail::kInf64;
+    }
+    if (signBit(x)) {
+        return detail::kNaN64;
+    }
+    if (isInf(x)) {
+        return x;
+    }
+    return detail::logTimes(x, detail::tables::kInvLn2PairHi, detail::tables::kInvLn2PairLo);
+}
+
+/// In f32 the plain f64 logarithm is accurate enough (its error is 2^-29 of an f32 ulp): the
+/// double-double of the f64 overload is not needed.
+[[nodiscard]] constexpr f32 log2(f32 x) noexcept {
+    const f64 wide = static_cast<f64>(x);
+    if (!(wide > 0.0) || isInf(wide)) {
+        return detail::narrowToF32(log2(wide)); // zero, negative numbers, infinity, NaN
+    }
+    return detail::narrowToF32(detail::logPositive(wide) * detail::tables::kInvLn2PairHi);
+}
+
+/// Logarithm in base 10 (log10(1000) == 3). Same special values as log.
+[[nodiscard]] constexpr f64 log10(f64 x) noexcept {
+    if (isNaN(x)) {
+        return detail::kNaN64;
+    }
+    if (x == 0.0) {
+        return -detail::kInf64;
+    }
+    if (signBit(x)) {
+        return detail::kNaN64;
+    }
+    if (isInf(x)) {
+        return x;
+    }
+    return detail::logTimes(x, detail::tables::kInvLn10PairHi, detail::tables::kInvLn10PairLo);
+}
+
+[[nodiscard]] constexpr f32 log10(f32 x) noexcept {
+    const f64 wide = static_cast<f64>(x);
+    if (!(wide > 0.0) || isInf(wide)) {
+        return detail::narrowToF32(log10(wide));
+    }
+    return detail::narrowToF32(detail::logPositive(wide) * detail::tables::kInvLn10PairHi);
+}
+
+/// log(1 + x), accurate when x is small, where 1 + x would lose the digits of x.
+/// log1p(-1) == -infinity, NaN below -1, log1p(-0) == -0.
+[[nodiscard]] constexpr f64 log1p(f64 x) noexcept {
+    if (isNaN(x)) {
+        return detail::kNaN64;
+    }
+    if (x == 0.0 || x == detail::kInf64) {
+        return x; // keeps the sign of zero
+    }
+    if (x == -1.0) {
+        return -detail::kInf64;
+    }
+    if (-1.0 > x) {
+        return detail::kNaN64;
+    }
+    return detail::log1pFinite(x);
+}
+
+[[nodiscard]] constexpr f32 log1p(f32 x) noexcept {
+    const f64 wide = static_cast<f64>(x);
+    if (!(wide > -1.0) || wide == 0.0 || isInf(wide)) {
+        return detail::narrowToF32(log1p(wide)); // -1 and below, zeros, infinity, NaN
+    }
+    // 1 + x rounded, then the part of x the rounding lost, to first order.
+    const f64 u = 1.0 + wide;
+    return detail::narrowToF32(detail::logPositive(u) + (wide - (u - 1.0)) / u);
+}
+
+/// Hyperbolic tangent, in [-1, 1]: e / (e + 2) with e = exp(2|x|) - 1, formed without
+/// cancellation and divided in double-double. tanh(-0) == -0, tanh(+-infinity) == +-1.
+[[nodiscard]] constexpr f64 tanh(f64 x) noexcept {
+    if (isNaN(x)) {
+        return detail::kNaN64;
+    }
+    if (x == 0.0) {
+        return x; // keeps the sign of zero
+    }
+    const f64 magnitude = abs(x);
+    f64 result = 1.0; // from 20 on, 1 - 2 exp(-2x) rounds to 1
+    if (20.0 > magnitude) {
+        const detail::DoubleDouble e = detail::expm1Positive(magnitude + magnitude);
+        const detail::DoubleDouble top = detail::twoSum(e.hi, 2.0);
+        const detail::DoubleDouble quotient =
+            detail::ddDiv(e, detail::quickTwoSum(top.hi, top.lo + e.lo));
+        result = quotient.hi + quotient.lo;
+    }
+    return signBit(x) ? -result : result;
+}
+
+[[nodiscard]] constexpr f32 tanh(f32 x) noexcept {
+    const f64 wide = static_cast<f64>(x);
+    const f64 magnitude = abs(wide);
+    if (!(20.0 > magnitude) || wide == 0.0) {
+        return detail::narrowToF32(tanh(wide)); // +-1 beyond 20, zeros, NaN
+    }
+    const detail::DoubleDouble e = detail::expm1Positive(magnitude + magnitude);
+    const f64 numerator = e.hi + e.lo;
+    const f64 result = numerator / (numerator + 2.0);
+    return detail::narrowToF32(signBit(x) ? -result : result);
+}
+
+// ===================================================================================================
+// Mantissa and exponent
+// ===================================================================================================
+/// A number split as mantissa * 2^exponent.
+template <Real T> struct FrexpResult {
+    T mantissa{};     ///< magnitude in [0.5, 1), with the sign of the number
+    int exponent = 0; ///< 0 for zero, infinities and NaN
+};
+
+/// x == mantissa * 2^exponent with |mantissa| in [0.5, 1), exactly (subnormal numbers included).
+/// Zero, infinities and NaN come back unchanged with exponent 0. The frexp of the C library.
+[[nodiscard]] constexpr FrexpResult<f64> frexp(f64 x) noexcept {
+    using Bits = detail::FloatBits<f64>;
+    if (x == 0.0 || isNaN(x) || isInf(x)) {
+        return {x, 0};
+    }
+    int exponent = 0;
+    u64 bits = detail::toBits(x);
+    if (((bits >> 52) & 0x7FFu) == 0) { // subnormal: scaled by 2^54, exactly
+        bits = detail::toBits(x * 0x1.0p54);
+        exponent = -54;
+    }
+    exponent += static_cast<int>((bits >> 52) & 0x7FFu) - 1022;
+    const u64 kept = bits & (Bits::kMantissaMask | Bits::kSignMask);
+    return {detail::fromBits<f64>(kept | (u64{1022} << 52)), exponent};
+}
+
+[[nodiscard]] constexpr FrexpResult<f32> frexp(f32 x) noexcept {
+    const FrexpResult<f64> wide = frexp(static_cast<f64>(x));
+    return {static_cast<f32>(wide.mantissa), wide.exponent}; // 24 significant bits: exact
+}
+
+/// x * 2^exponent, rounded once (only a subnormal result is inexact); overflows to an infinity,
+/// underflows to a zero, both with the sign of x. The ldexp of the C library.
+[[nodiscard]] constexpr f64 ldexp(f64 x, int exponent) noexcept {
+    if (x == 0.0 || isNaN(x) || isInf(x)) {
+        return x;
+    }
+    const FrexpResult<f64> parts = frexp(x);
+    // x == (2 * mantissa) * 2^(parts.exponent - 1), with |2 * mantissa| in [1, 2).
+    const i64 total = static_cast<i64>(parts.exponent) - 1 + static_cast<i64>(exponent);
+    if (total > 1023) {
+        return signBit(x) ? -detail::kInf64 : detail::kInf64;
+    }
+    if (-1075 > total) {
+        return signBit(x) ? -0.0 : 0.0;
+    }
+    return detail::scaleByPow2(parts.mantissa * 2.0, static_cast<int>(total));
+}
+
+[[nodiscard]] constexpr f32 ldexp(f32 x, int exponent) noexcept {
+    return detail::narrowToF32(ldexp(static_cast<f64>(x), exponent));
 }
 
 namespace detail {

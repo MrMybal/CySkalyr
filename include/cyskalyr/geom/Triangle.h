@@ -251,6 +251,12 @@ template <Real T>
     return {start, end};
 }
 
+/// True when the three projections p0, p1, p2 of a triangle lie entirely on one side of the
+/// interval [-reach, reach] of a box: the axis separates them.
+template <Real T> [[nodiscard]] constexpr bool separatedOn(T p0, T p1, T p2, T reach) noexcept {
+    return (min)(p0, p1, p2) > reach || -reach > (max)(p0, p1, p2);
+}
+
 /// Where the segment crosses the triangle: its parameter in [0, 1], or -1 when it does not (a
 /// segment lying in the plane of the triangle does not cross it).
 template <Real T>
@@ -367,6 +373,60 @@ template <Real T> [[nodiscard]] constexpr bool overlaps(const TSphere<T>& sphere
 }
 template <Real T> [[nodiscard]] constexpr bool overlaps(const TTriangle<T>& triangle, const TSphere<T>& sphere) noexcept {
     return overlaps(sphere, triangle);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Triangle against box
+// ---------------------------------------------------------------------------------------------------
+/// True when the triangle and the box share at least one point (touching counts): the test of a
+/// voxeliser or of a hierarchy of triangles. Separating axes (Akenine-Moeller): the three axes of
+/// the box, the normal of the triangle, and the nine cross products of an edge and an axis; the
+/// box is taken by its centre and half extents, as in the frustum tests. A degenerate triangle (a
+/// segment, a point) is tested as what it is. An empty box overlaps nothing.
+template <Real T> [[nodiscard]] constexpr bool overlaps(const TTriangle<T>& triangle, const TAabb<T>& box) noexcept {
+    if (box.isEmpty()) {
+        return false;
+    }
+    const TVec3<T> center = box.center();
+    const TVec3<T> h = box.extents();
+    const TVec3<T> v0 = triangle.a - center;
+    const TVec3<T> v1 = triangle.b - center;
+    const TVec3<T> v2 = triangle.c - center;
+    // The axes of the box.
+    if (detail::separatedOn(v0.x, v1.x, v2.x, h.x) || detail::separatedOn(v0.y, v1.y, v2.y, h.y) ||
+        detail::separatedOn(v0.z, v1.z, v2.z, h.z)) {
+        return false;
+    }
+    // The plane of the triangle.
+    const TVec3<T> edges[3] = {v1 - v0, v2 - v1, v0 - v2};
+    const TVec3<T> normal = cross(edges[0], edges[1]);
+    const T planeReach = (h.x * abs(normal.x) + h.y * abs(normal.y)) + h.z * abs(normal.z);
+    if (abs(dot(normal, v0)) > planeReach) {
+        return false;
+    }
+    // An edge of the triangle crossed with an axis of the box.
+    for (usize i = 0; i < 3; ++i) {
+        const TVec3<T>& e = edges[i];
+        // X x e = (0, -e.z, e.y)
+        if (detail::separatedOn(v0.z * e.y - v0.y * e.z, v1.z * e.y - v1.y * e.z, v2.z * e.y - v2.y * e.z,
+                                h.y * abs(e.z) + h.z * abs(e.y))) {
+            return false;
+        }
+        // Y x e = (e.z, 0, -e.x)
+        if (detail::separatedOn(v0.x * e.z - v0.z * e.x, v1.x * e.z - v1.z * e.x, v2.x * e.z - v2.z * e.x,
+                                h.x * abs(e.z) + h.z * abs(e.x))) {
+            return false;
+        }
+        // Z x e = (-e.y, e.x, 0)
+        if (detail::separatedOn(v0.y * e.x - v0.x * e.y, v1.y * e.x - v1.x * e.y, v2.y * e.x - v2.x * e.y,
+                                h.x * abs(e.y) + h.y * abs(e.x))) {
+            return false;
+        }
+    }
+    return true;
+}
+template <Real T> [[nodiscard]] constexpr bool overlaps(const TAabb<T>& box, const TTriangle<T>& triangle) noexcept {
+    return overlaps(triangle, box);
 }
 
 } // namespace cyskalyr

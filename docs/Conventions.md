@@ -122,6 +122,7 @@ poles (gimbal lock) it returns roll = 0 and puts the whole turn in yaw.
 | `kUnityFrame` | left | +X | +Y | +Z | m |
 | `kGltfFrame` | right | -X | +Y | +Z | m |
 | `kBlenderFrame` | right | +X | +Z | +Y | m |
+| `kOpenXrFrame` | right | +X | +Y | -Z | m |
 
 `pointToFrame`, `directionToFrame`, `scaleToFrame`, `rotationToFrame`, `transformToFrame`,
 `matrixToFrame` and their `...FromFrame` inverses.

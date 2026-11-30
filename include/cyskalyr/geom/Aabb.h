@@ -158,6 +158,40 @@ template <Real T> [[nodiscard]] constexpr bool overlaps(const TAabb<T>& a, const
            a.upper.z >= b.lower.z && b.upper.z >= a.lower.z && !a.isEmpty() && !b.isEmpty();
 }
 
+/// True when `point` is in [lower, upper) on every axis: the lower faces belong to the box, the
+/// upper ones do not. Boxes that tile space share their faces, and a point on a shared face then
+/// belongs to exactly one of them (contains() would give it to both).
+template <Real T>
+[[nodiscard]] constexpr bool containsHalfOpen(const TAabb<T>& box, const TVec3<T>& point) noexcept {
+    return point.x >= box.lower.x && box.upper.x > point.x && point.y >= box.lower.y && box.upper.y > point.y &&
+           point.z >= box.lower.z && box.upper.z > point.z;
+}
+/// The strict form of overlaps(): true when a.upper > b.lower and b.upper > a.lower on every
+/// axis. Boxes that only touch (a common face, edge or corner) do not overlap here: the test for
+/// "these two zones of a partition claim the same volume".
+template <Real T> [[nodiscard]] constexpr bool overlapsInterior(const TAabb<T>& a, const TAabb<T>& b) noexcept {
+    return a.upper.x > b.lower.x && b.upper.x > a.lower.x && a.upper.y > b.lower.y && b.upper.y > a.lower.y &&
+           a.upper.z > b.lower.z && b.upper.z > a.lower.z && !a.isEmpty() && !b.isEmpty();
+}
+/// Squared distance between two non-empty boxes: 0 when they overlap or touch, otherwise the
+/// squared length of the gap, (gx*gx + gy*gy) + gz*gz.
+template <Real T> [[nodiscard]] constexpr T distanceSquared(const TAabb<T>& a, const TAabb<T>& b) noexcept {
+    const T gapX = (max)(T(0), b.lower.x - a.upper.x, a.lower.x - b.upper.x);
+    const T gapY = (max)(T(0), b.lower.y - a.upper.y, a.lower.y - b.upper.y);
+    const T gapZ = (max)(T(0), b.lower.z - a.upper.z, a.lower.z - b.upper.z);
+    return (gapX * gapX + gapY * gapY) + gapZ * gapZ;
+}
+/// How deep `point` is inside the box: its distance to the nearest face, positive inside, zero on
+/// a face. Outside it is negative: minus the largest overshoot along an axis (not the Euclidean
+/// distance, which is distanceSquared). A margin compared with it gives a hysteresis: leave a zone
+/// only when depthInside falls below -margin.
+template <Real T> [[nodiscard]] constexpr T depthInside(const TAabb<T>& box, const TVec3<T>& point) noexcept {
+    const T depthX = (min)(point.x - box.lower.x, box.upper.x - point.x);
+    const T depthY = (min)(point.y - box.lower.y, box.upper.y - point.y);
+    const T depthZ = (min)(point.z - box.lower.z, box.upper.z - point.z);
+    return (min)(depthX, depthY, depthZ);
+}
+
 /// The point of the box nearest to `point` (`point` itself when it is inside).
 template <Real T> [[nodiscard]] constexpr TVec3<T> closestPoint(const TAabb<T>& box, const TVec3<T>& point) noexcept {
     return (min)((max)(point, box.lower), box.upper);

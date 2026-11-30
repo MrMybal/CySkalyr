@@ -1,6 +1,6 @@
 # Consumer handoff — Cyngine Core
 
-Contract offered by **CySkalyr 0.2.0** to the layer built on top of it. Everything listed here is
+Contract offered by **CySkalyr 0.4.0** to the layer built on top of it. Everything listed here is
 implemented, tested (see [Validation.md](Validation.md)) and installed by
 `cmake --install <build> --prefix <prefix>`.
 
@@ -9,7 +9,7 @@ implemented, tested (see [Validation.md](Validation.md)) and installed by
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySkalyr 0.2 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
+find_package(CySkalyr 0.4 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
 target_link_libraries(CyngineCore PUBLIC CySkalyr::CySkalyr)
 ```
 
@@ -29,7 +29,7 @@ Installed tree:
 ```text
 <prefix>/include/cyskalyr/...                      public headers
 <prefix>/lib/cyskalyr.lib | libcyskalyr.a          (cyskalyrd.lib / libcyskalyrd.a in Debug)
-<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.2  shared build only
+<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.4  shared build only
 <prefix>/lib/cmake/CySkalyr/CySkalyrConfig.cmake   + CySkalyrConfigVersion.cmake, CySkalyrTargets*.cmake
 <prefix>/share/doc/CySkalyr/LICENSE, README.md
 ```
@@ -199,6 +199,135 @@ These are narrow-phase tests: a path that stays away from the obstacle is reject
 bounding-box test, but a contact costs up to a microsecond and a half for a capsule against a box
 (figures in [Validation.md](Validation.md)). Core's broad phase must select the candidates.
 
+### Bounding-volume hierarchies
+
+```cpp
+#include <cyskalyr/batch/Kernels.h>
+const RaySlabs slabs = raySlabs(ray);                               // once per ray: the divisions
+// One box: the broad phase of a binary tree.
+if (const RayInterval span = intersect(slabs, node.bounds, nearestSoFar)) { ... span.entry ... }
+// The eight boxes of a node, stored by corners in six arrays.
+const ConstBoundsSoa children{node.lowerX, node.lowerY, node.lowerZ, node.upperX, node.upperY, node.upperZ};
+f32 entries[8];
+u64 mask = 0;
+intersectAabbs(slabs, nearestSoFar, children, entries, &mask, 8);   // bit i: child i is hit
+overlapAabbs(queryBox, children, &mask, 8);                         // bit i: child i overlaps
+```
+
+- `maxDistance` is the nearest hit found so far: boxes beyond it are not reported.
+- `entries[i]` is where the ray enters child i, and +infinity when it misses it: the nearest child
+  is the smallest value, without looking at the mask.
+- Fill the unused slots of a node with empty boxes (`Aabb{}`: lower +infinity, upper -infinity).
+  They are never hit and never overlap.
+- Up to 64 boxes the test is inline (no call, four boxes at a time on the 128-bit layer): pass the
+  count as a constant. Longer arrays go through the kernels, like culling.
+- The results are those of `intersect(RaySlabs, Aabb)` and `overlaps(Aabb, Aabb)`, bit for bit,
+  on every machine. `intersect(RaySlabs, Aabb)` may differ in the last bit from
+  `intersect(Ray, Aabb)`, which divides: use one of them consistently along a traversal.
+
+### Joints and rigid bodies
+
+```cpp
+const SwingTwist parts = swingTwist(relativeRotation, Vec3::forward()); // rotation == swing * twist
+const f32 twistAngle = 2.0f * cyskalyr::atan2(dot(parts.twist.xyz(), Vec3::forward()), parts.twist.w);
+body.rotation = integrateRotation(body.rotation, body.angularVelocity, dt);
+const OrthonormalBasis tangents = orthonormalBasis(contactNormal);  // cross(tangent, bitangent) == normal
+```
+
+- `swingTwist`: the swing always has `w >= 0`; the twist keeps the sign of the quaternion, so
+  give it `w >= 0` (negate the quaternion otherwise) to read a twist angle in [-pi, pi]. A half
+  turn about an axis perpendicular to the twist axis has no defined twist: the identity is
+  returned.
+- `integrateRotation` is exact for a constant angular velocity (the exponential map), takes the
+  velocity in world space (`rotate(q, w)` for a body-space velocity) and renormalises.
+- `orthonormalBasis` has no square root and no branch on the direction, hence the same contact
+  tangents on every machine; it is not continuous across `normal.z == 0`.
+
+### Clusters of triangles (meshlets)
+
+```cpp
+#include <cyskalyr/batch/Kernels.h>
+const ConstSphereSoa bounds{centerX, centerY, centerZ, radius};
+const ConstConeSoa cones{axisX, axisY, axisZ, cutoff};
+cullSpheresAndCones(frustum, bounds, cones, cameraPosition, visibleBits, count); // frustum + back faces
+const Aabb box = boundsOfPoints(ConstVec3Soa{x, y, z}, count);                    // refit
+const f32 radius = cyskalyr::sqrt(maxDistanceSquared(ConstVec3Soa{x, y, z}, count, box.center()));
+const f32 scale = cyskalyr::cbrt(volumeRatio);                                    // deterministic cube root
+```
+
+- A cluster is hidden when `dot(d, axis) >= cutoff * |d| + radius`, `d = centre - cameraPosition`
+  (the convention of meshoptimizer's meshlet bounds); `facesAway()` in `geom/NormalCone.h` is the
+  one-cluster form. The camera position must be in the space of the spheres: camera-relative
+  data wants `Vec3::zero()`.
+- `cullSpheresAndCones` takes `KernelArithmetic::Fused` like the other culling kernels (it only
+  decides what is drawn). `boundsOfPoints` and `maxDistanceSquared` produce stored data and are
+  always exact.
+- A NaN coordinate is skipped by `boundsOfPoints` (coordinate by coordinate) and makes
+  `maxDistanceSquared` skip the point; a zero bound is +0.
+- `cbrt` is correctly rounded, accepts negative numbers and is the same at compile time:
+  `pow(x, 1.0f / 3.0f)` is neither (one third is not a float, and a negative base gives NaN).
+
+### What the migration audits added (0.4)
+
+**One frame and one unit for every Cyngine library**: +X forward, +Y right, +Z up, left-handed,
+1 unit = 1 cm (Unreal's). A library adopts it inside and converts only where data enters or
+leaves: `kGltfFrame` (assets), `kOpenXrFrame` (headset and controller poses), `kUnityFrame`,
+`kBlenderFrame`, or a `FrameConvention` of its own for a third-party library, through
+`pointFromFrame` / `rotationFromFrame` / `matrixFromFrame` and their `ToFrame` twins.
+
+Elementary functions: `exp2`, `log2`, `log10`, `log1p`, `tanh`, `cbrt`, and exact `ldexp` /
+`frexp`, beside `sin`, `exp`, `pow`... Same bits everywhere, same at compile time. Qualify them
+(`cyskalyr::log10(x)`).
+
+```cpp
+// Zones that tile space (replication, streaming): a point on a shared face has one owner.
+if (containsHalfOpen(zone, position)) { ... }
+if (overlapsInterior(zoneA, zoneB)) { /* they claim the same volume */ }
+const f64 gap = cyskalyr::sqrt(distanceSquared(zoneA, zoneB));       // 0 when they touch
+if (-margin > depthInside(zone, position)) { /* left the zone, with hysteresis */ }
+
+// Voxelisation, lines of sight: parameters in [0, 1], not lengths.
+if (overlaps(triangle, voxel)) { ... }
+const RayInterval span = intersect(Segment{from, to}, box);          // entry and exit in [0, 1]
+const TriangleHit hit = intersect(Segment{from, to}, triangle);      // hit.distance in [0, 1]
+intersectAabbs(raySlabs(Segment{from, to}), 1.0f, children, entries, &mask, 8);
+
+// Orientations as vectors: inertialisation, PD controllers, angular velocities.
+const Vec3 error = rotationVector(target * conjugate(current));     // axis * angle, shortest way
+const Quat step = fromRotationVector(angularVelocity * dt);
+
+// Skinning that keeps its volume.
+DualQuat sum = DualQuat::zero();
+sum = accumulate(sum, bone0, weight0, bone0);                        // same reference for all
+sum = accumulate(sum, bone1, weight1, bone0);
+const Vec3 skinned = transformPoint(normalize(sum), vertex);
+
+// An exact, hashable name for a region of a huge world.
+const SectorCoord sector = sectorOf(worldPosition);                  // i64 x 3, cubes of 2^16 cm
+const Vec3 local = localInSector(worldPosition, sector);
+
+// What a vertex or a texel stores; the header gives the formulas to copy in the shader.
+const u32 normal = packOctSnorm16(unitNormal);                       // 4 bytes
+const u32 spot = packHalf2x16(direction.x, direction.y);
+
+// A random number that is a function of what it is for: same on CPU and GPU, in any order.
+const f32 u = unitFloat(pcgHash(emitterSeed, particleId, tick, stream));
+CounterRng rng{emitterSeed, particleId};                             // feeds every distribution
+const Vec2 jitter = halton2D(frameIndex);
+
+// A floating origin that moves: every position of an array at once.
+translatePoints(positions, originShift(oldOrigin, newOrigin), positions, count);
+```
+
+- Sectors do not replace the floating origin (`snapOrigin`, `rebase`): they name regions, for
+  streaming, replication zones, files and maps. One definition for every library: `floor(position
+  / size)`, i64, lower faces included. Keep a power-of-two size (the default is the cell of the
+  floating origin): everything is then exact.
+- `normalizeOr(v, fallback, minLength)` is the form for a tolerance of your own; the two-argument
+  form only refuses what cannot be normalised at all.
+- `halton` returns the correctly rounded value, not the sum a loop in f32 accumulates: the last
+  bit may differ from a hand-written version.
+
 ### Errors
 
 `cysokl::Result<T>` with `MathError` codes, range 0x8100-0x81FF (`core/Errors.h`):
@@ -238,7 +367,7 @@ anything that must replay.
   `MAJOR.MINOR`.
 - `linkedVersion() == kCySkalyrVersion` checks headers against the linked library;
   `builtAgainstCySoklVersion()` tells which CySokl the library was built with.
-- Frozen within 0.2: the conventions of section 2, the layouts and sizes of the public types,
+- Frozen within 0.4: the conventions of section 2, the layouts and sizes of the public types,
   the `MathError` values, the stable type names, and **the bits of every result** (a change of
   result is a breaking change and bumps the minor version).
 
@@ -254,6 +383,16 @@ anything that must replay.
 - No SVE kernels (an SVE machine runs the NEON kernels) and no 32-bit targets.
 - The kernels cover the operations listed above only: there is no batch quaternion, skinning
   or matrix-inverse kernel yet.
+- No kernel for animation yet: skinning (linear or dual-quaternion), TRS to `Mat3x4` on a pose,
+  quaternion arrays. They depend on the layout of a pose, which belongs to the animation library:
+  to be designed with it, not before it. No procedural noise either: a library that needs noise
+  on both CPU and GPU keeps its own until a second one asks for the same.
+- `log2`, `log10`, `log1p` and `tanh` in f64 keep a double-double evaluation (25 to 55 ns): use
+  the f32 overloads (10 to 15 ns) where f32 is enough.
+- The bounding-volume queries are f32 only (`intersect(RaySlabs, Aabb)` exists in f64, one box at
+  a time), take one ray or one box per call (no packet of rays), and report boxes, not triangles.
+  A call through the dispatch costs about 16 ns whatever the kernel: batch kernels pay off on
+  arrays, not on a handful of elements, which is why these two run inline up to 64 boxes.
 - `KernelArithmetic::Fused` is reproducible among CPUs that have a fused multiply-add, not with
   the others, and never equal to `Exact`. Its gain is small (0 to 20 % measured on one x86-64
   machine). Do not use it for anything that leaves the frame.

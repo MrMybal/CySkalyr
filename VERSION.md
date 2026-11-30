@@ -6,6 +6,40 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## 0.4.0 — what the ten migration audits asked for
+
+Requires CySokl 0.2. Additions only: no result of a 0.3.0 function changed, and the result digests
+of 0.3.0 are unchanged. The shared library becomes `libcyskalyr.so.0.4`.
+
+- **Jalon 10** — `core/Math.h`: `exp2`, `log2`, `log10`, `log1p`, `tanh` (f32 and f64), `ldexp`
+  and `frexp`; `geom/Aabb.h`: `containsHalfOpen`, `overlapsInterior`, `distanceSquared(box, box)`,
+  `depthInside`; `geom/`: `overlaps(triangle, box)`, `intersect(segment, triangle)`,
+  `intersect(segment, box)`, `raySlabs(segment)`; `linear/Quat.h`: `rotationVector` and
+  `fromRotationVector`; `linear/Vec3.h`: `projectOnPlane`, `normalizeOr` with a minimum length;
+  `linear/DualQuat.h`: `DualQuat`; `lwc/Sectors.h`: `SectorCoord` (64-bit) and its conversions;
+  `extra/Packing.h`: normalised integers and octahedral unit vectors; `extra/Half.h`:
+  `packHalf2x16`, `halfUlp`; `random/Sequences.h`: `pcgHash`, `CounterRng`, `halton`;
+  `conventions/CoordinateSystems.h`: `kOpenXrFrame`; `batch/Kernels.h`: `translatePoints`.
+
+## 0.3.0 — what the first Cyngine libraries asked for
+
+Requires CySokl 0.2. Additions only, asked for by the physics engine (Cyphys) and the meshlet
+library (Cyprism) when they moved to CySkalyr: no result of a 0.2.0 function changed, and the
+result digests of 0.2.0 are unchanged. The shared library becomes `libcyskalyr.so.0.3`.
+
+- **Jalon 8** — `geom/Ray.h`: `RaySlabs`, a ray prepared for many box tests, and `raySlabs()`;
+  `geom/Intersections.h`: `intersect(RaySlabs, Aabb, maxDistance)`, without a division;
+  `batch/Kernels.h`: `ConstBoundsSoa` (boxes by their corners), `intersectAabbs` (one ray against
+  many boxes: hit mask and entry distances) and `overlapAabbs` (one box against many), inline up
+  to 64 boxes for the nodes of a hierarchy and dispatched to the SSE2 / AVX2 / AVX-512 / NEON
+  kernels beyond; `linear/Quat.h`: `swingTwist` and `integrateRotation`; `linear/Vec3.h`:
+  `orthonormalBasis`.
+- **Jalon 9** — `core/Math.h`: `cbrt` (f32 and f64, correctly rounded, any sign);
+  `geom/NormalCone.h`: `NormalCone` and `facesAway` (back-face test of a cluster of triangles);
+  `batch/Kernels.h`: `ConstConeSoa`, `cullSpheresAndCones` (frustum and cone of normals in one
+  pass, exact or fused), `boundsOfPoints` (box of a cloud of points, NaN skipped) and
+  `maxDistanceSquared` (squared radius about a centre).
+
 ## 0.2.0 — engine tools and fused arithmetic
 
 Requires CySokl 0.2. Additions only: no result of a 0.1.0 function changed, and the result digests

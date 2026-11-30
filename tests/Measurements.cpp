@@ -334,6 +334,20 @@ void measureElementaryFunctions() {
     compareFunction("tan", angles, [](f32 v) { return cyskalyr::tan(v); }, [](f32 v) { return std::tan(v); });
     compareFunction("asin", unit, [](f32 v) { return cyskalyr::asin(v); }, [](f32 v) { return std::asin(v); });
     compareFunction("atan", angles, [](f32 v) { return cyskalyr::atan(v); }, [](f32 v) { return std::atan(v); });
+    compareFunction("cbrt", angles, [](f32 v) { return cyskalyr::cbrt(v); }, [](f32 v) { return std::cbrt(v); });
+    compareFunction("cbrt (f64)", angles64, [](f64 v) { return cyskalyr::cbrt(v); },
+                    [](f64 v) { return std::cbrt(v); });
+    compareFunction("exp2", angles, [](f32 v) { return cyskalyr::exp2(v); }, [](f32 v) { return std::exp2(v); });
+    compareFunction("log2", positive, [](f32 v) { return cyskalyr::log2(v); }, [](f32 v) { return std::log2(v); });
+    compareFunction("log10", positive, [](f32 v) { return cyskalyr::log10(v); }, [](f32 v) { return std::log10(v); });
+    compareFunction("log1p", positive, [](f32 v) { return cyskalyr::log1p(v); }, [](f32 v) { return std::log1p(v); });
+    compareFunction("tanh", angles, [](f32 v) { return cyskalyr::tanh(v); }, [](f32 v) { return std::tanh(v); });
+    compareFunction("exp2 (f64)", angles64, [](f64 v) { return cyskalyr::exp2(v); },
+                    [](f64 v) { return std::exp2(v); });
+    compareFunction("log2 (f64)", positive64, [](f64 v) { return cyskalyr::log2(v); },
+                    [](f64 v) { return std::log2(v); });
+    compareFunction("tanh (f64)", angles64, [](f64 v) { return cyskalyr::tanh(v); },
+                    [](f64 v) { return std::tanh(v); });
     compareFunction(
         "atan2", angles, [](f32 v) { return cyskalyr::atan2(v, 1.5f); }, [](f32 v) { return std::atan2(v, 1.5f); });
     compareFunction("exp", unit, [](f32 v) { return cyskalyr::exp(v); }, [](f32 v) { return std::exp(v); });
@@ -676,6 +690,251 @@ void measureEngineTools() {
     each("screenRay", [&](usize i) { sink(screenRay(inverseViewProjection, viewport, ClipSpaceY::Up, pixels[i])); });
 }
 
+void measurePhysicsTools() {
+    // 512 nodes of 8 boxes, laid out one node after the other: 4096 boxes in six arrays.
+    constexpr usize kNodes = 512;
+    constexpr usize kCount = 8 * kNodes;
+    cysokl::Pcg32 rng(31);
+    std::vector<f32> lx(kCount);
+    std::vector<f32> ly(kCount);
+    std::vector<f32> lz(kCount);
+    std::vector<f32> ux(kCount);
+    std::vector<f32> uy(kCount);
+    std::vector<f32> uz(kCount);
+    std::vector<Aabb> boxes(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        const Vec3 center{rng.rangeFloat(0.0f, 900.0f), rng.rangeFloat(-200.0f, 200.0f), rng.rangeFloat(-200.0f, 200.0f)};
+        const Vec3 half{rng.rangeFloat(5.0f, 120.0f), rng.rangeFloat(5.0f, 120.0f), rng.rangeFloat(5.0f, 120.0f)};
+        boxes[i] = Aabb{center - half, center + half};
+        lx[i] = boxes[i].lower.x;
+        ly[i] = boxes[i].lower.y;
+        lz[i] = boxes[i].lower.z;
+        ux[i] = boxes[i].upper.x;
+        uy[i] = boxes[i].upper.y;
+        uz[i] = boxes[i].upper.z;
+    }
+    const Ray ray(Vec3{-50.0f, 10.0f, -20.0f}, normalize(Vec3{0.96f, 0.2f, 0.15f}));
+    const RaySlabs slabs = raySlabs(ray);
+    const Aabb query{Vec3{300.0f, -60.0f, -60.0f}, Vec3{420.0f, 60.0f, 60.0f}};
+    const f32 maxDistance = 700.0f;
+    std::vector<f32> entries(kCount);
+    std::vector<u64> bits(visibilityWordCount(kCount));
+    const ConstBoundsSoa all{lx.data(), ly.data(), lz.data(), ux.data(), uy.data(), uz.data()};
+    const auto nodeAt = [&](usize first) {
+        return ConstBoundsSoa{lx.data() + first, ly.data() + first, lz.data() + first,
+                              ux.data() + first, uy.data() + first, uz.data() + first};
+    };
+
+    header("Batch kernels: bounding-volume queries");
+    std::printf("  ns per box, %zu boxes; (xN) = speed-up over a loop of one-box tests\n", kCount);
+    const auto rayLoop = [&] {
+        usize hits = 0;
+        for (usize i = 0; i < kCount; ++i) {
+            const RayInterval span = intersect(slabs, boxes[i], maxDistance);
+            entries[i] = span.entry;
+            hits += span.hit ? usize{1} : usize{0};
+        }
+        sink(hits);
+    };
+    const auto overlapLoop = [&] {
+        usize touching = 0;
+        for (usize i = 0; i < kCount; ++i) {
+            touching += overlaps(query, boxes[i]) ? usize{1} : usize{0};
+        }
+        sink(touching);
+    };
+    compare("intersectAabbs, one call", kCount, rayLoop,
+            [&] { sink(intersectAabbs(slabs, maxDistance, all, entries.data(), bits.data(), kCount)); });
+    compare("overlapAabbs, one call", kCount, overlapLoop,
+            [&] { sink(overlapAabbs(query, all, bits.data(), kCount)); });
+
+    header("Bounding-volume queries, one node per call (inline, same code on every tier)");
+    std::printf("  ns per call; the count is a constant in each loop, as in the traversal of a hierarchy\n");
+    // Each loop is written out: a test reached through another function would be measured with
+    // the cost of that call (ten vector registers to save and restore on Windows).
+    const auto perCall = [&](const char* name, usize perNode, const auto& loop) {
+        const double ns = nsPerOp(loop, static_cast<double>(kCount / perNode));
+        std::printf("  %-34s %8.2f ns\n", name, ns);
+    };
+    perCall("(the loop alone)", 8, [&] {
+        usize total = 0;
+        for (usize first = 0; first < kCount; first += 8) {
+            const ConstBoundsSoa node = nodeAt(first);
+            total += node.lowerX[0] > node.upperZ[0] ? usize{1} : usize{0};
+        }
+        sink(total);
+    });
+    perCall("intersectAabbs, 4 boxes", 4, [&] {
+        usize total = 0;
+        u64 mask = 0;
+        for (usize first = 0; first < kCount; first += 4) {
+            total += intersectAabbs(slabs, maxDistance, nodeAt(first), entries.data() + first, &mask, 4);
+        }
+        sink(total);
+    });
+    perCall("intersectAabbs, 8 boxes", 8, [&] {
+        usize total = 0;
+        u64 mask = 0;
+        for (usize first = 0; first < kCount; first += 8) {
+            total += intersectAabbs(slabs, maxDistance, nodeAt(first), entries.data() + first, &mask, 8);
+        }
+        sink(total);
+    });
+    perCall("intersectAabbs, 16 boxes", 16, [&] {
+        usize total = 0;
+        u64 mask = 0;
+        for (usize first = 0; first < kCount; first += 16) {
+            total += intersectAabbs(slabs, maxDistance, nodeAt(first), entries.data() + first, &mask, 16);
+        }
+        sink(total);
+    });
+    perCall("8 x intersect(RaySlabs, Aabb)", 8, [&] {
+        usize total = 0;
+        for (usize i = 0; i < kCount; ++i) {
+            const RayInterval span = intersect(slabs, boxes[i], maxDistance);
+            entries[i] = span.entry;
+            total += span.hit ? usize{1} : usize{0};
+        }
+        sink(total);
+    });
+    perCall("the kernel instead, 8 boxes", 8, [&] {
+        usize total = 0;
+        u64 mask = 0;
+        for (usize first = 0; first < kCount; first += 8) {
+            total += detail::intersectAabbsKernel(slabs, maxDistance, nodeAt(first), entries.data() + first, &mask, 8);
+        }
+        sink(total);
+    });
+    perCall("overlapAabbs, 4 boxes", 4, [&] {
+        usize total = 0;
+        u64 mask = 0;
+        for (usize first = 0; first < kCount; first += 4) {
+            total += overlapAabbs(query, nodeAt(first), &mask, 4);
+        }
+        sink(total);
+    });
+    perCall("overlapAabbs, 8 boxes", 8, [&] {
+        usize total = 0;
+        u64 mask = 0;
+        for (usize first = 0; first < kCount; first += 8) {
+            total += overlapAabbs(query, nodeAt(first), &mask, 8);
+        }
+        sink(total);
+    });
+    perCall("8 x overlaps(Aabb, Aabb)", 8, overlapLoop);
+
+    header("Physics tools (one call, f32)");
+    constexpr usize kCalls = 1024;
+    std::vector<Quat> rotations(kCalls);
+    std::vector<Vec3> axes(kCalls);
+    std::vector<Vec3> velocities(kCalls);
+    for (usize i = 0; i < kCalls; ++i) {
+        rotations[i] = randomRotation(rng);
+        axes[i] = onUnitSphere(rng);
+        velocities[i] = Vec3{rng.rangeFloat(-20.0f, 20.0f), rng.rangeFloat(-20.0f, 20.0f), rng.rangeFloat(-20.0f, 20.0f)};
+    }
+    const double n = static_cast<double>(kCalls);
+    const auto each = [&](const char* name, const auto& call) {
+        const double ns = nsPerOp(
+            [&] {
+                for (usize i = 0; i < kCalls; ++i) {
+                    call(i);
+                }
+            },
+            n);
+        std::printf("  %-34s %8.2f ns\n", name, ns);
+    };
+    each("intersect(Ray, Aabb)", [&](usize i) { sink(intersect(ray, boxes[i])); });
+    each("intersect(RaySlabs, Aabb)", [&](usize i) { sink(intersect(slabs, boxes[i], maxDistance)); });
+    each("swingTwist", [&](usize i) { sink(swingTwist(rotations[i], axes[i])); });
+    each("integrateRotation", [&](usize i) { sink(integrateRotation(rotations[i], velocities[i], 0.016f)); });
+    each("orthonormalBasis", [&](usize i) { sink(orthonormalBasis(axes[i])); });
+    each("rotationVector", [&](usize i) { sink(rotationVector(rotations[i])); });
+    each("fromRotationVector", [&](usize i) { sink(fromRotationVector(velocities[i] * 0.05f)); });
+    each("overlaps(Triangle, Aabb)", [&](usize i) {
+        const Vec3 c = boxes[i].center();
+        sink(overlaps(Triangle{c + velocities[i], c - axes[i] * 60.0f, c + axes[(i + 1) % kCalls] * 90.0f}, boxes[i]));
+    });
+    each("intersect(Segment, Aabb)", [&](usize i) {
+        sink(intersect(Segment{ray.origin, boxes[i].center() + velocities[i]}, boxes[i]));
+    });
+    each("octEncode + octDecode", [&](usize i) { sink(octDecode(octEncode(axes[i]))); });
+    each("packOctSnorm16", [&](usize i) { sink(packOctSnorm16(axes[i])); });
+    each("DualQuat transformPoint", [&](usize i) {
+        sink(transformPoint(DualQuat::fromRotationTranslation(rotations[i], velocities[i]), axes[i]));
+    });
+    each("sectorOf", [&](usize i) { sink(sectorOf(DVec3(velocities[i]) * 1.0e6)); });
+    each("pcgHash (4 values)", [&](usize i) { sink(pcgHash(static_cast<u32>(i), 7u, 11u, 13u)); });
+    each("halton (base 3)", [&](usize i) { sink(halton(static_cast<u32>(i) * 977u, 3u)); });
+}
+
+void measureClusterTools() {
+    constexpr usize kCount = 4096;
+    cysokl::Pcg32 rng(47);
+    std::vector<f32> cx(kCount);
+    std::vector<f32> cy(kCount);
+    std::vector<f32> cz(kCount);
+    std::vector<f32> radius(kCount);
+    std::vector<f32> ax(kCount);
+    std::vector<f32> ay(kCount);
+    std::vector<f32> az(kCount);
+    std::vector<f32> cutoff(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        const Vec3 axis = onUnitSphere(rng);
+        cx[i] = rng.rangeFloat(0.0f, 6000.0f);
+        cy[i] = rng.rangeFloat(-3000.0f, 3000.0f);
+        cz[i] = rng.rangeFloat(-3000.0f, 3000.0f);
+        radius[i] = rng.rangeFloat(5.0f, 200.0f);
+        ax[i] = axis.x;
+        ay[i] = axis.y;
+        az[i] = axis.z;
+        cutoff[i] = rng.rangeFloat(0.0f, 0.9f);
+    }
+    const Vec3 eye{-200.0f, 0.0f, 0.0f};
+    const Frustum frustum = Frustum::fromViewProjection(
+        perspectiveReversedZ(radians(70.0f), 16.0f / 9.0f, 10.0f, ClipSpaceY::Up) * viewMatrix(eye, Quat::identity()));
+    const ConstSphereSoa spheres{cx.data(), cy.data(), cz.data(), radius.data()};
+    const ConstConeSoa cones{ax.data(), ay.data(), az.data(), cutoff.data()};
+    const ConstVec3Soa points{cx.data(), cy.data(), cz.data()};
+    std::vector<u64> bits(visibilityWordCount(kCount));
+
+    header("Batch kernels: clusters of triangles");
+    std::printf("  ns per element, %zu elements per call; (xN) = speed-up over the plain loop\n", kCount);
+    compare(
+        "cullSpheresAndCones", kCount,
+        [&] {
+            usize visible = 0;
+            for (usize i = 0; i < kCount; ++i) {
+                const Sphere bounds{Vec3{cx[i], cy[i], cz[i]}, radius[i]};
+                const bool keep =
+                    overlaps(frustum, bounds) && !facesAway(NormalCone{Vec3{ax[i], ay[i], az[i]}, cutoff[i]}, bounds, eye);
+                visible += keep ? usize{1} : usize{0};
+            }
+            sink(visible);
+        },
+        [&] { sink(cullSpheresAndCones(frustum, spheres, cones, eye, bits.data(), kCount)); });
+    compare(
+        "boundsOfPoints", kCount,
+        [&] {
+            Aabb box;
+            for (usize i = 0; i < kCount; ++i) {
+                box.expand(Vec3{cx[i], cy[i], cz[i]});
+            }
+            sink(box);
+        },
+        [&] { sink(boundsOfPoints(points, kCount)); });
+    compare(
+        "maxDistanceSquared", kCount,
+        [&] {
+            f32 farthest = 0.0f;
+            for (usize i = 0; i < kCount; ++i) {
+                farthest = (max)(distanceSquared(Vec3{cx[i], cy[i], cz[i]}, eye), farthest);
+            }
+            sink(farthest);
+        },
+        [&] { sink(maxDistanceSquared(points, kCount, eye)); });
+}
+
 int run(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--quick") == 0) {
@@ -697,6 +956,8 @@ int run(int argc, char** argv) {
     measureElementaryFunctions();
     measureInlineTypes();
     measureEngineTools();
+    measurePhysicsTools();
+    measureClusterTools();
     std::printf("\n");
     return 0;
 }

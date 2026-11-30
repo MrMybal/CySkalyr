@@ -671,6 +671,463 @@ CYSKALYR_TEST(CullingMatchesTheScalarTests) {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// Bounding-volume queries: one ray, or one box, against many boxes
+// ---------------------------------------------------------------------------------------------------
+Vec3 randomPoint(cysokl::Pcg32& rng, f64 range) {
+    return {static_cast<f32>(randomRange(rng, -range, range)), static_cast<f32>(randomRange(rng, -range, range)),
+            static_cast<f32>(randomRange(rng, -range, range))};
+}
+
+CYSKALYR_TEST(BoundsQueriesMatchTheOneElementFunctions) {
+    cysokl::Pcg32 rng(0xB0C5ull);
+    Digest digest;
+    usize hitTotal = 0;
+    usize overlapTotal = 0;
+    usize testedTotal = 0;
+    for (const usize count : testLengths()) {
+        // The ray: ordinary, parallel to one or two pairs of faces (zeros of both signs), or made
+        // of arbitrary values, special ones included.
+        RaySlabs slabs;
+        const u32 rayKind = rng.nextBounded(8);
+        const Vec3 origin = randomPoint(rng, 300.0);
+        Vec3 direction = randomPoint(rng, 1.0);
+        if (rayKind == 0) {
+            slabs.origin = randomVec3(rng);
+            slabs.inverseDirection = randomVec3(rng);
+        } else {
+            if (rayKind < 4) {
+                const usize axis = rng.nextBounded(3);
+                direction[axis] = rng.nextBool() ? 0.0f : -0.0f;
+                if (rayKind == 1) {
+                    direction[(axis + 1) % 3] = 0.0f;
+                }
+            }
+            slabs = raySlabs(Ray(origin, normalizeOr(direction, Vec3::unitX())));
+        }
+        const Vec3 along = normalizeOr(direction, Vec3::unitX());
+        const bool bounded = rng.nextBounded(4) != 0;
+        const f32 reach = static_cast<f32>(randomRange(rng, 0.0, 900.0));
+        const f32 maxDistance = bounded ? reach : Constants<f32>::infinity;
+
+        // The query box: ordinary, empty, or arbitrary.
+        const u32 queryKind = rng.nextBounded(8);
+        const Vec3 queryCenter = randomPoint(rng, 300.0);
+        const Vec3 queryHalf{static_cast<f32>(randomRange(rng, 0.0, 250.0)),
+                             static_cast<f32>(randomRange(rng, 0.0, 250.0)),
+                             static_cast<f32>(randomRange(rng, 0.0, 250.0))};
+        Aabb query{queryCenter - queryHalf, queryCenter + queryHalf};
+        if (queryKind == 0) {
+            query = Aabb{};
+        } else if (queryKind == 1) {
+            query.lower = randomVec3(rng);
+            query.upper = randomVec3(rng);
+        }
+
+        std::vector<Aabb> boxes(count);
+        std::vector<bool> hitExpected(count);
+        std::vector<f32> entryExpected(count);
+        std::vector<bool> overlapExpected(count);
+        usize hits = 0;
+        usize overlapping = 0;
+        for (usize i = 0; i < count; ++i) {
+            const u32 kind = rng.nextBounded(16);
+            const Vec3 scatter = randomPoint(rng, 400.0);
+            const f32 travel = static_cast<f32>(randomRange(rng, 0.0, 600.0));
+            // Half of the boxes are spread along the ray, the others anywhere.
+            const Vec3 center = kind >= 8 ? origin + along * travel + scatter * 0.2f : scatter;
+            const Vec3 half{static_cast<f32>(randomRange(rng, 0.0, 200.0)),
+                            static_cast<f32>(randomRange(rng, 0.0, 200.0)),
+                            static_cast<f32>(randomRange(rng, 0.0, 200.0))};
+            Aabb box{center - half, center + half};
+            if (kind == 0) {
+                box.lower = randomVec3(rng);
+                box.upper = randomVec3(rng);
+            } else if (kind == 1) {
+                box = Aabb{}; // the unused slot of a node
+            } else if (kind < 5) {
+                // A face in the plane of the ray's origin: a ray parallel to it starts ON it, and
+                // the product (face - origin) * inverse is 0 * infinity.
+                const usize axis = rng.nextBounded(3);
+                if (rng.nextBool()) {
+                    box.lower[axis] = slabs.origin[axis];
+                } else {
+                    box.upper[axis] = slabs.origin[axis];
+                }
+            } else if (kind < 7) {
+                // Touching the query box exactly.
+                const usize axis = rng.nextBounded(3);
+                if (rng.nextBool()) {
+                    box.lower[axis] = query.upper[axis];
+                } else {
+                    box.upper[axis] = query.lower[axis];
+                }
+            }
+            boxes[i] = box;
+            const RayInterval span = intersect(slabs, box, maxDistance);
+            hitExpected[i] = span.hit;
+            entryExpected[i] = span.hit ? span.entry : Constants<f32>::infinity;
+            overlapExpected[i] = overlaps(query, box);
+            hits += hitExpected[i] ? usize{1} : usize{0};
+            overlapping += overlapExpected[i] ? usize{1} : usize{0};
+            digest.add(u64{hitExpected[i] ? 1u : 0u} + u64{overlapExpected[i] ? 2u : 0u});
+            digest.add(entryExpected[i]);
+        }
+        hitTotal += hits;
+        overlapTotal += overlapping;
+        testedTotal += count;
+
+        forEachTier([&](CpuBackend) {
+            for (const usize offset : kOffsets) {
+                Block<f32> lx(count, offset, false);
+                Block<f32> ly(count, offset + 1, false);
+                Block<f32> lz(count, offset + 2, false);
+                Block<f32> ux(count, offset + 3, false);
+                Block<f32> uy(count, offset, false);
+                Block<f32> uz(count, offset + 1, false);
+                for (usize i = 0; i < count; ++i) {
+                    lx[i] = boxes[i].lower.x;
+                    ly[i] = boxes[i].lower.y;
+                    lz[i] = boxes[i].lower.z;
+                    ux[i] = boxes[i].upper.x;
+                    uy[i] = boxes[i].upper.y;
+                    uz[i] = boxes[i].upper.z;
+                }
+                const ConstBoundsSoa bounds{lx.data(), ly.data(), lz.data(), ux.data(), uy.data(), uz.data()};
+                const usize words = visibilityWordCount(count);
+                Block<u64> bits(words, offset & 1, true);
+                Block<f32> entries(count, offset + 2, true);
+
+                // Twice: through the public function, which tests up to kInlineBoundsQueryCount
+                // boxes inline (the 128-bit layer, whatever the tier) and hands longer arrays to
+                // the kernels, then straight through the kernel of the tier for every length.
+                for (const bool kernel : {false, true}) {
+                    for (usize i = 0; i < count; ++i) {
+                        entries[i] = -1.0f;
+                    }
+                    const usize found =
+                        kernel ? detail::intersectAabbsKernel(slabs, maxDistance, bounds, entries.data(), bits.data(),
+                                                              count)
+                               : intersectAabbs(slabs, maxDistance, bounds, entries.data(), bits.data(), count);
+                    CHECK_EQ(found, hits);
+                    usize wrong = 0;
+                    for (usize i = 0; i < count; ++i) {
+                        wrong += isVisible(bits.data(), i) == hitExpected[i] ? usize{0} : usize{1};
+                        wrong += sameBits(entries[i], entryExpected[i]) ? usize{0} : usize{1};
+                    }
+                    // The bits past `count` in the last word are zero.
+                    for (usize i = count; i < words * 64; ++i) {
+                        wrong += isVisible(bits.data(), i) ? usize{1} : usize{0};
+                    }
+                    CHECK_EQ(wrong, usize{0});
+                    CHECK(entries.intact());
+
+                    const usize touching = kernel ? detail::overlapAabbsKernel(query, bounds, bits.data(), count)
+                                              : overlapAabbs(query, bounds, bits.data(), count);
+                    CHECK_EQ(touching, overlapping);
+                    wrong = 0;
+                    for (usize i = 0; i < count; ++i) {
+                        wrong += isVisible(bits.data(), i) == overlapExpected[i] ? usize{0} : usize{1};
+                    }
+                    for (usize i = count; i < words * 64; ++i) {
+                        wrong += isVisible(bits.data(), i) ? usize{1} : usize{0};
+                    }
+                    CHECK_EQ(wrong, usize{0});
+                    CHECK(bits.intact());
+                }
+            }
+        });
+    }
+    std::printf("       bounds queries: %llu boxes hit by the ray and %llu overlapping, of %llu; digest 0x%016llX\n",
+                static_cast<unsigned long long>(hitTotal), static_cast<unsigned long long>(overlapTotal),
+                static_cast<unsigned long long>(testedTotal), static_cast<unsigned long long>(digest.value()));
+    // Both outcomes are exercised.
+    CHECK(hitTotal * 40 > testedTotal && testedTotal > hitTotal * 2);
+    CHECK(overlapTotal * 40 > testedTotal && testedTotal * 9 > overlapTotal * 10);
+    CHECK_EQ(digest.value(), u64{0x53FA02CE4F0F02A1ull}); // identical on every platform
+
+    // A node of a hierarchy: eight slots, three boxes, the others empty. And an empty array.
+    forEachTier([&](CpuBackend) {
+        const f32 inf = Constants<f32>::infinity;
+        const f32 lowerX[8] = {4.0f, inf, 1.0f, inf, inf, 9.0f, inf, inf};
+        const f32 lowerYZ[8] = {-1.0f, inf, -1.0f, inf, inf, 5.0f, inf, inf};
+        const f32 upperX[8] = {6.0f, -inf, 2.0f, -inf, -inf, 10.0f, -inf, -inf};
+        const f32 upperYZ[8] = {1.0f, -inf, 1.0f, -inf, -inf, 6.0f, -inf, -inf};
+        const ConstBoundsSoa node{lowerX, lowerYZ, lowerYZ, upperX, upperYZ, upperYZ};
+        const RaySlabs forward = raySlabs(Ray(Vec3::zero(), Vec3::unitX()));
+        f32 entries[8];
+        u64 mask = ~u64{0};
+        CHECK_EQ(intersectAabbs(forward, inf, node, entries, &mask, 8), usize{2});
+        CHECK_EQ(mask, u64{0x05});
+        CHECK(entries[0] == 4.0f && entries[2] == 1.0f && entries[1] == inf && entries[5] == inf && entries[7] == inf);
+        // Stopped at 3: only the nearer box is left.
+        CHECK_EQ(intersectAabbs(forward, 3.0f, node, entries, &mask, 8), usize{1});
+        CHECK_EQ(mask, u64{0x04});
+        CHECK_EQ(overlapAabbs(Aabb{Vec3{5.0f, 0.0f, 0.0f}, Vec3{9.0f, 5.0f, 5.0f}}, node, &mask, 8), usize{2});
+        CHECK_EQ(mask, u64{0x21}); // inside the first, touching the corner of the sixth
+        CHECK_EQ(overlapAabbs(Aabb{}, node, &mask, 8), usize{0});
+        CHECK_EQ(mask, u64{0});
+
+        // The same node through the kernel of the tier.
+        CHECK_EQ(detail::intersectAabbsKernel(forward, inf, node, entries, &mask, 8), usize{2});
+        CHECK_EQ(mask, u64{0x05});
+        CHECK(entries[0] == 4.0f && entries[2] == 1.0f && entries[1] == inf && entries[7] == inf);
+        CHECK_EQ(detail::overlapAabbsKernel(Aabb{Vec3{5.0f, 0.0f, 0.0f}, Vec3{9.0f, 5.0f, 5.0f}}, node, &mask, 8),
+                 usize{2});
+        CHECK_EQ(mask, u64{0x21});
+
+        mask = 0x1234;
+        CHECK_EQ(intersectAabbs(forward, inf, ConstBoundsSoa{}, nullptr, &mask, 0), usize{0});
+        CHECK_EQ(overlapAabbs(Aabb{Vec3::zero(), Vec3{1.0f, 1.0f, 1.0f}}, ConstBoundsSoa{}, &mask, 0), usize{0});
+        CHECK_EQ(detail::intersectAabbsKernel(forward, inf, ConstBoundsSoa{}, nullptr, &mask, 0), usize{0});
+        CHECK_EQ(detail::overlapAabbsKernel(Aabb{}, ConstBoundsSoa{}, &mask, 0), usize{0});
+        CHECK_EQ(mask, u64{0x1234});
+    });
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Clusters of triangles: frustum and cone of normals, bounds of a cloud of points
+// ---------------------------------------------------------------------------------------------------
+// The cone test in closed form: a camera at the origin, a cluster ten units ahead of it.
+constexpr Sphere kCluster{Vec3{10.0f, 0.0f, 0.0f}, 1.0f};
+static_assert(facesAway(NormalCone{Vec3::unitX(), 0.5f}, kCluster, Vec3::zero()));   // 10 >= 0.5 * 10 + 1
+static_assert(!facesAway(NormalCone{-Vec3::unitX(), 0.5f}, kCluster, Vec3::zero())); // it faces the camera
+static_assert(!facesAway(NormalCone{Vec3::unitX(), 0.5f}, Sphere{Vec3{10.0f, 0.0f, 0.0f}, 6.0f}, Vec3::zero()));
+static_assert(facesAway(NormalCone{Vec3::unitX(), 0.5f}, Sphere{Vec3{10.0f, 0.0f, 0.0f}, 5.0f}, Vec3::zero())); // equality
+static_assert(!facesAway(NormalCone{}, kCluster, Vec3::zero()));                      // the default cone hides nothing
+static_assert(!facesAway(NormalCone{Vec3::unitX(), 0.5f}, kCluster, Vec3{20.0f, 0.0f, 0.0f})); // seen from the other side
+
+/// The fused formula of cullSpheresAndCones, written with std::fma.
+bool fusedClusterVisible(const Frustum& frustum, const Vec3& c, f32 radius, const Vec3& axis, f32 cutoff,
+                         const Vec3& eye) {
+    for (const Plane& plane : frustum.planes) {
+        const f32 distance = std::fma(plane.normal.z, c.z, std::fma(plane.normal.x, c.x, plane.normal.y * c.y)) + plane.d;
+        if (0.0f > distance + radius) {
+            return false;
+        }
+    }
+    const f32 dx = c.x - eye.x;
+    const f32 dy = c.y - eye.y;
+    const f32 dz = c.z - eye.z;
+    const f32 along = std::fma(dz, axis.z, std::fma(dx, axis.x, dy * axis.y));
+    const f32 distance = std::sqrt(std::fma(dz, dz, std::fma(dx, dx, dy * dy)));
+    return !(along >= std::fma(cutoff, distance, radius));
+}
+
+CYSKALYR_TEST(ClusterQueriesMatchTheOneElementFunctions) {
+    cysokl::Pcg32 rng(0xC1057E2ull);
+    Digest digest;
+    usize visibleTotal = 0;
+    usize awayTotal = 0;
+    usize fusedDifferences = 0;
+    usize testedTotal = 0;
+    for (const usize count : testLengths()) {
+        const Vec3 eye = randomPoint(rng, 500.0);
+        const f32 roll = static_cast<f32>(randomRange(rng, -30.0, 30.0));
+        const f32 yaw = static_cast<f32>(randomRange(rng, -180.0, 180.0));
+        const f32 pitch = static_cast<f32>(randomRange(rng, -80.0, 80.0));
+        const Quat rotation = toQuat(Rotator::fromDegrees(pitch, yaw, roll));
+        const f32 fieldOfView = radians(static_cast<f32>(randomRange(rng, 40.0, 110.0)));
+        const Mat4 projection = perspectiveReversedZ(fieldOfView, 1.6f, 10.0f, 20000.0f, ClipSpaceY::Up);
+        const Frustum frustum = Frustum::fromViewProjection(projection * viewMatrix(eye, rotation));
+        const Vec3 ahead = rotate(rotation, Vec3::forward());
+
+        std::vector<Vec3> centers(count);
+        std::vector<Vec3> axes(count);
+        std::vector<f32> radii(count);
+        std::vector<f32> cutoffs(count);
+        std::vector<bool> expected(count);
+        std::vector<bool> fusedExpected(count);
+        usize visible = 0;
+        usize fusedVisible = 0;
+        // The bounds of the centres, grown coordinate by coordinate, NaN skipped, zeros as +0.
+        Aabb boundsExpected;
+        f32 farthestExpected = 0.0f;
+        for (usize i = 0; i < count; ++i) {
+            const u32 kind = rng.nextBounded(16);
+            const Vec3 scatter = randomPoint(rng, 2500.0);
+            const f32 depth = static_cast<f32>(randomRange(rng, 50.0, 9000.0));
+            const Vec3 direction = normalizeOr(randomPoint(rng, 1.0), Vec3::unitX());
+            const f32 size = static_cast<f32>(randomRange(rng, 0.0, 400.0));
+            const f32 threshold = static_cast<f32>(randomRange(rng, -1.0, 1.0));
+            centers[i] = eye + ahead * depth + scatter; // mostly in front of the camera
+            axes[i] = direction;
+            radii[i] = size;
+            cutoffs[i] = threshold;
+            if (kind == 0) { // anything, special values included
+                centers[i] = randomVec3(rng);
+                axes[i] = randomVec3(rng);
+                radii[i] = randomF32(rng);
+                cutoffs[i] = randomF32(rng);
+            } else if (kind < 5) {
+                // On the edge of the cone: the cutoff is the one that makes the two sides equal, so
+                // the answer rests on the last bit of every operation.
+                const Vec3 offset = centers[i] - eye;
+                cutoffs[i] = (dot(offset, direction) - size) / length(offset);
+            } else if (kind == 5) { // zeros of both signs, for the bounds
+                centers[i] = Vec3{0.0f, -0.0f, rng.nextBool() ? 0.0f : -0.0f};
+            }
+            const Sphere bounds(centers[i], radii[i]);
+            const bool inFrustum = overlaps(frustum, bounds);
+            const bool away = facesAway(NormalCone{axes[i], cutoffs[i]}, bounds, eye);
+            expected[i] = inFrustum && !away;
+            fusedExpected[i] = fusedClusterVisible(frustum, centers[i], radii[i], axes[i], cutoffs[i], eye);
+            visible += expected[i] ? usize{1} : usize{0};
+            fusedVisible += fusedExpected[i] ? usize{1} : usize{0};
+            awayTotal += (inFrustum && away) ? usize{1} : usize{0};
+            fusedDifferences += expected[i] != fusedExpected[i] ? usize{1} : usize{0};
+            digest.add(u64{expected[i] ? 1u : 0u} + u64{fusedExpected[i] ? 2u : 0u});
+
+            for (usize axis = 0; axis < 3; ++axis) {
+                const f32 value = centers[i][axis];
+                if (!isNaN(value)) {
+                    boundsExpected.lower[axis] = boundsExpected.lower[axis] > value ? value : boundsExpected.lower[axis];
+                    boundsExpected.upper[axis] = value > boundsExpected.upper[axis] ? value : boundsExpected.upper[axis];
+                }
+            }
+            const Vec3 d = centers[i] - eye;
+            const f32 squared = (d.x * d.x + d.y * d.y) + d.z * d.z;
+            farthestExpected = squared > farthestExpected ? squared : farthestExpected;
+        }
+        for (usize axis = 0; axis < 3; ++axis) {
+            boundsExpected.lower[axis] = boundsExpected.lower[axis] + 0.0f;
+            boundsExpected.upper[axis] = boundsExpected.upper[axis] + 0.0f;
+            digest.add(boundsExpected.lower[axis]);
+            digest.add(boundsExpected.upper[axis]);
+        }
+        digest.add(farthestExpected);
+        visibleTotal += visible;
+        testedTotal += count;
+
+        forEachTier([&](CpuBackend) {
+            for (const usize offset : kOffsets) {
+                Block<f32> cx(count, offset, false);
+                Block<f32> cy(count, offset + 1, false);
+                Block<f32> cz(count, offset + 2, false);
+                Block<f32> radius(count, offset + 3, false);
+                Block<f32> ax(count, offset, false);
+                Block<f32> ay(count, offset + 1, false);
+                Block<f32> az(count, offset + 2, false);
+                Block<f32> cutoff(count, offset + 3, false);
+                for (usize i = 0; i < count; ++i) {
+                    cx[i] = centers[i].x;
+                    cy[i] = centers[i].y;
+                    cz[i] = centers[i].z;
+                    radius[i] = radii[i];
+                    ax[i] = axes[i].x;
+                    ay[i] = axes[i].y;
+                    az[i] = axes[i].z;
+                    cutoff[i] = cutoffs[i];
+                }
+                const ConstSphereSoa spheres{cx.data(), cy.data(), cz.data(), radius.data()};
+                const ConstConeSoa cones{ax.data(), ay.data(), az.data(), cutoff.data()};
+                const usize words = visibilityWordCount(count);
+                Block<u64> bits(words, offset & 1, true);
+                for (const KernelArithmetic mode : {KernelArithmetic::Exact, KernelArithmetic::Fused}) {
+                    // Fused: the fused formula where the tier has the instruction, the exact one elsewhere.
+                    const bool fused = mode == KernelArithmetic::Fused && fusedKernelsAvailable();
+                    const std::vector<bool>& reference = fused ? fusedExpected : expected;
+                    CHECK_EQ(cullSpheresAndCones(frustum, spheres, cones, eye, bits.data(), count, mode),
+                             fused ? fusedVisible : visible);
+                    usize wrong = 0;
+                    for (usize i = 0; i < count; ++i) {
+                        wrong += isVisible(bits.data(), i) == reference[i] ? usize{0} : usize{1};
+                    }
+                    for (usize i = count; i < words * 64; ++i) {
+                        wrong += isVisible(bits.data(), i) ? usize{1} : usize{0};
+                    }
+                    CHECK_EQ(wrong, usize{0});
+                    CHECK(bits.intact());
+                }
+
+                const ConstVec3Soa points{cx.data(), cy.data(), cz.data()};
+                const Aabb bounds = boundsOfPoints(points, count);
+                CHECK(sameBits(bounds.lower.x, boundsExpected.lower.x) && sameBits(bounds.lower.y, boundsExpected.lower.y) &&
+                      sameBits(bounds.lower.z, boundsExpected.lower.z));
+                CHECK(sameBits(bounds.upper.x, boundsExpected.upper.x) && sameBits(bounds.upper.y, boundsExpected.upper.y) &&
+                      sameBits(bounds.upper.z, boundsExpected.upper.z));
+                CHECK_BITS(maxDistanceSquared(points, count, eye), farthestExpected);
+            }
+        });
+    }
+    std::printf("       clusters: %llu visible, %llu hidden by their cone alone, of %llu; %llu answers differ with "
+                "fused arithmetic; digest 0x%016llX\n",
+                static_cast<unsigned long long>(visibleTotal), static_cast<unsigned long long>(awayTotal),
+                static_cast<unsigned long long>(testedTotal), static_cast<unsigned long long>(fusedDifferences),
+                static_cast<unsigned long long>(digest.value()));
+    // The frustum and the cone both reject, and both keep.
+    CHECK(visibleTotal * 20 > testedTotal && testedTotal > visibleTotal * 2);
+    CHECK(awayTotal * 40 > testedTotal);
+    CHECK_EQ(digest.value(), u64{0xF907FADA6E1290D4ull}); // identical on every platform
+
+    forEachTier([&](CpuBackend) {
+        // No points: the empty box and a zero radius. All NaN on one coordinate: empty on that one.
+        const f32 nan = Constants<f32>::nan;
+        const f32 xs[3] = {nan, nan, nan};
+        const f32 ys[3] = {2.0f, nan, -3.0f};
+        const f32 zs[3] = {-0.0f, 0.0f, -0.0f};
+        CHECK(boundsOfPoints(ConstVec3Soa{}, 0) == Aabb{});
+        CHECK_BITS(maxDistanceSquared(ConstVec3Soa{}, 0, Vec3::zero()), 0.0f);
+        const Aabb partial = boundsOfPoints(ConstVec3Soa{xs, ys, zs}, 3);
+        CHECK(partial.lower.x == Constants<f32>::infinity && partial.upper.x == -Constants<f32>::infinity);
+        CHECK(partial.lower.y == -3.0f && partial.upper.y == 2.0f);
+        CHECK_BITS(partial.lower.z, 0.0f); // +0, whatever the zeros were
+        CHECK_BITS(partial.upper.z, 0.0f);
+        CHECK(partial.isEmpty());
+        // A point with a NaN coordinate has no distance: it is skipped.
+        CHECK_BITS(maxDistanceSquared(ConstVec3Soa{ys, ys, zs}, 3, Vec3::zero()), 18.0f);
+    });
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Translation of separate arrays
+// ---------------------------------------------------------------------------------------------------
+CYSKALYR_TEST(TranslationMatchesTheAddition) {
+    cysokl::Pcg32 rng(0x7A45ull);
+    Digest digest;
+    for (const usize count : testLengths()) {
+        const Vec3 offset = rng.nextBounded(4) == 0 ? randomVec3(rng) : randomPoint(rng, 70000.0);
+        std::vector<Vec3> points(count);
+        std::vector<Vec3> expected(count);
+        for (usize i = 0; i < count; ++i) {
+            points[i] = randomVec3(rng);
+            expected[i] = points[i] + offset;
+            digest.add(expected[i].x);
+            digest.add(expected[i].y);
+            digest.add(expected[i].z);
+        }
+        forEachTier([&](CpuBackend) {
+            for (const usize offsetInBlock : kOffsets) {
+                for (const bool inPlace : {false, true}) {
+                    Block<f32> x(count, offsetInBlock, true);
+                    Block<f32> y(count, offsetInBlock + 1, true);
+                    Block<f32> z(count, offsetInBlock + 2, true);
+                    Block<f32> ox(count, offsetInBlock + 3, true);
+                    Block<f32> oy(count, offsetInBlock, true);
+                    Block<f32> oz(count, offsetInBlock + 1, true);
+                    for (usize i = 0; i < count; ++i) {
+                        x[i] = points[i].x;
+                        y[i] = points[i].y;
+                        z[i] = points[i].z;
+                    }
+                    const ConstVec3Soa in{x.data(), y.data(), z.data()};
+                    const Vec3Soa out = inPlace ? Vec3Soa{x.data(), y.data(), z.data()}
+                                                : Vec3Soa{ox.data(), oy.data(), oz.data()};
+                    translatePoints(in, offset, out, count);
+                    usize wrong = 0;
+                    for (usize i = 0; i < count; ++i) {
+                        wrong += same(Vec3{out.x[i], out.y[i], out.z[i]}, expected[i]) ? usize{0} : usize{1};
+                    }
+                    CHECK_EQ(wrong, usize{0});
+                    CHECK(x.intact() && y.intact() && z.intact() && ox.intact() && oy.intact() && oz.intact());
+                }
+            }
+        });
+    }
+    std::printf("       translation: digest 0x%016llX\n", static_cast<unsigned long long>(digest.value()));
+    CHECK_EQ(digest.value(), u64{0x2E732A3616A2618Cull}); // identical on every platform
+}
+
+// ---------------------------------------------------------------------------------------------------
 // Fused arithmetic (KernelArithmetic::Fused)
 // ---------------------------------------------------------------------------------------------------
 // The formulas of the fused kernels, as documented in src/kernels/KernelsImpl.inl, written with the

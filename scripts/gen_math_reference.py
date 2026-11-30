@@ -259,6 +259,33 @@ def emit() -> str:
                 else:
                     powers.append((1.0 + gen.log_uniform(-40, -4), gen.log_uniform(0, 44)))
         out += binary_vectors("Pow", mpmath.power, powers, single)
+        cube_rng = random.Random(0xCB27 + (1 if single else 0))
+        cube_limit = 120 if single else 1000
+        cubes = [1.0, 8.0, -27.0, 0.001, 2.0, -2.0, 1.0e-40 if single else 1.0e-310]
+        for i in range(COUNT):
+            if i % 2:
+                magnitude = math.ldexp(1.0 + cube_rng.random(), cube_rng.randrange(-cube_limit, cube_limit))
+                cubes.append(magnitude * cube_rng.choice([-1.0, 1.0]))
+            else:
+                cubes.append(cube_rng.uniform(-10.0, 10.0))
+        out += unary_vectors("Cbrt", lambda v: mpmath.sign(v) * mpmath.cbrt(abs(v)), cubes, single)
+        more = random.Random(0xE2 + (1 if single else 0))
+
+        def spread(low: int, high: int) -> float:
+            return math.ldexp(1.0 + more.random(), more.randrange(low, high)) * more.choice([-1.0, 1.0])
+
+        power_range = (-148.0, 127.0) if single else (-1021.0, 1023.0)
+        powers_of_two = [0.5, -0.5, 10.0, 1.0e-10] + [
+            more.uniform(*power_range) if i % 2 else spread(-40, 6) for i in range(COUNT)]
+        out += unary_vectors("Exp2", lambda v: mpmath.power(2, v), powers_of_two, single)
+        positives = [abs(spread(-cube_limit, cube_limit)) if i % 2 else more.uniform(1.0e-3, 4.0)
+                     for i in range(COUNT)]
+        out += unary_vectors("Log2", lambda v: mpmath.log(v, 2), [2.0, 0.5, 10.0] + positives, single)
+        out += unary_vectors("Log10", mpmath.log10, [10.0, 1000.0, 0.1] + positives, single)
+        near_zero = [spread(-60, 2) if i % 2 else more.uniform(-0.99, 4.0) for i in range(COUNT)]
+        out += unary_vectors("Log1p", mpmath.log1p, [v for v in near_zero if v > -1.0], single)
+        slopes = [spread(-40, 5) if i % 2 else more.uniform(-20.0, 20.0) for i in range(COUNT)]
+        out += unary_vectors("Tanh", mpmath.tanh, slopes, single)
     out += ["} // namespace cyskalyr::test::reference", ""]
     return "\n".join(out)
 

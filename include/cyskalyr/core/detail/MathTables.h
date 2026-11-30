@@ -90,6 +90,14 @@ inline constexpr f64 kLn2Hi = 0x1.62e42fefa3800p-1;
 inline constexpr f64 kLn2Lo = 0x1.ef35793c76730p-45;
 inline constexpr f64 kLn2Lo2 = 0x1.f97b57a079a19p-103;
 
+// --- ln 2, 1 / ln 2 and 1 / ln 10 as pairs (hi + lo is the constant to 2^-107): exp2, log2, log10 --
+inline constexpr f64 kLn2PairHi = 0x1.62e42fefa39efp-1;
+inline constexpr f64 kLn2PairLo = 0x1.abc9e3b39803fp-56;
+inline constexpr f64 kInvLn2PairHi = 0x1.71547652b82fep+0;
+inline constexpr f64 kInvLn2PairLo = 0x1.777d0ffda0d24p-56;
+inline constexpr f64 kInvLn10PairHi = 0x1.bcb7b1526e50ep-2;
+inline constexpr f64 kInvLn10PairLo = 0x1.95355baaafad3p-57;
+
 // --- Polynomial coefficients (Taylor, nearest f64) ----------------------------------------------
 // sin(r) = r + r^3 * (c0 + c1 r^2 + ...): (-1)^n / (2n+1)!, n = 1..8
 inline constexpr f64 kSinCoefficients[8] = {

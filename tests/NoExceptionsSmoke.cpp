@@ -163,6 +163,84 @@ int run() {
     expect(wall.hit && nearlyEqual(wall.time, 0.5f, 1.0e-6f) && nearlyEqual(wall.normal, -Vec3::forward(), 1.0e-6f),
            "swept capsule against a wall");
 
+    // Physics tools: a ray prepared for a node of eight boxes, a box against the same node, a
+    // joint rotation split into swing and twist, a spin integrated, the tangents of a contact.
+    const f32 infinite = Constants<f32>::infinity;
+    const f32 nodeLower[8] = {opaque(4.0f), infinite, 1.0f, infinite, infinite, infinite, infinite, infinite};
+    const f32 nodeUpper[8] = {6.0f, -infinite, 2.0f, -infinite, -infinite, -infinite, -infinite, -infinite};
+    const f32 nodeLowerYZ[8] = {-1.0f, infinite, -1.0f, infinite, infinite, infinite, infinite, infinite};
+    const f32 nodeUpperYZ[8] = {1.0f, -infinite, 1.0f, -infinite, -infinite, -infinite, -infinite, -infinite};
+    const ConstBoundsSoa node{nodeLower, nodeLowerYZ, nodeLowerYZ, nodeUpper, nodeUpperYZ, nodeUpperYZ};
+    const RaySlabs prepared = raySlabs(Ray(Vec3::zero(), Vec3::forward()));
+    f32 nodeEntries[8];
+    u64 nodeMask = 0;
+    expect(intersectAabbs(prepared, infinite, node, nodeEntries, &nodeMask, 8) == 2 && nodeMask == 0x05 &&
+               nodeEntries[0] == 4.0f && nodeEntries[2] == 1.0f && nodeEntries[1] == infinite,
+           "a prepared ray against the eight boxes of a node");
+    expect(intersect(prepared, Aabb(Vec3(4.0f, -1.0f, -1.0f), Vec3(6.0f, 1.0f, 1.0f)), opaque(5.0f)).exit == 5.0f,
+           "a prepared ray against one box, stopped inside it");
+    expect(overlapAabbs(Aabb(Vec3(1.5f, 0.0f, 0.0f), Vec3(3.0f, 0.5f, 0.5f)), node, &nodeMask, 8) == 1 &&
+               nodeMask == 0x04,
+           "a box against the eight boxes of a node");
+    const Quat jointTwist = Quat::fromAxisAngle(Vec3::forward(), opaque(0.5f));
+    const Quat jointSwing = Quat::fromAxisAngle(Vec3::up(), 0.25f);
+    const SwingTwist jointParts = swingTwist(jointSwing * jointTwist, Vec3::forward());
+    expect(nearlyEqual(jointParts.twist, jointTwist, 1.0e-6f) && nearlyEqual(jointParts.swing, jointSwing, 1.0e-6f),
+           "swing and twist");
+    expect(nearlyEqual(integrateRotation(Quat::identity(), Vec3(0.0f, 0.0f, opaque(0.25f)), 1.0f), jointSwing, 1.0e-6f),
+           "an angular velocity integrated over one step");
+    const OrthonormalBasis contactBasis = orthonormalBasis(Vec3(0.0f, 0.0f, opaque(1.0f)));
+    expect(contactBasis.tangent == Vec3::forward() && contactBasis.bitangent == Vec3::right(), "orthonormal basis");
+
+    // Clusters of triangles: cube root, cone of normals, bounds of a cloud of points.
+    expect(cbrt(opaque(27.0f)) == 3.0f && cbrt(opaque(-8.0)) == -2.0, "cube root");
+    const f32 clusterX[3] = {opaque(10.0f), 10.0f, -10.0f};
+    const f32 clusterYZ[3] = {0.0f, 0.0f, 0.0f};
+    const f32 clusterRadius[3] = {1.0f, 1.0f, 1.0f};
+    const f32 coneX[3] = {1.0f, -1.0f, 1.0f};
+    const f32 coneCutoff[3] = {0.5f, 0.5f, 0.5f};
+    u64 clusterMask = 0;
+    expect(cullSpheresAndCones(Frustum{}, ConstSphereSoa{clusterX, clusterYZ, clusterYZ, clusterRadius},
+                               ConstConeSoa{coneX, clusterYZ, clusterYZ, coneCutoff}, Vec3::zero(), &clusterMask,
+                               3) == 2 &&
+               clusterMask == 0x06,
+           "the cluster that faces away is culled");
+    const Aabb cloud = boundsOfPoints(ConstVec3Soa{clusterX, clusterYZ, clusterYZ}, 3);
+    expect(cloud.lower == Vec3(-10.0f, 0.0f, 0.0f) && cloud.upper == Vec3(10.0f, 0.0f, 0.0f), "bounds of points");
+    expect(maxDistanceSquared(ConstVec3Soa{clusterX, clusterYZ, clusterYZ}, 3, Vec3(4.0f, 0.0f, 0.0f)) == 196.0f,
+           "largest squared distance");
+
+    // What the migrations asked for: elementary functions, boxes, segments, sectors, packing.
+    expect(exp2(opaque(10.0f)) == 1024.0f && log2(opaque(8.0)) == 3.0 && log10(opaque(1000.0f)) == 3.0f &&
+               log1p(opaque(0.0)) == 0.0 && tanh(opaque(40.0f)) == 1.0f && ldexp(opaque(0.75), 4) == 12.0 &&
+               frexp(opaque(8.0f)).exponent == 4,
+           "exp2, log2, log10, log1p, tanh, ldexp, frexp");
+    const Aabb zone(Vec3::zero(), Vec3(10.0f, 10.0f, 10.0f));
+    expect(containsHalfOpen(zone, Vec3::zero()) && !containsHalfOpen(zone, Vec3(opaque(10.0f), 5.0f, 5.0f)) &&
+               !overlapsInterior(zone, translated(zone, Vec3(10.0f, 0.0f, 0.0f))) &&
+               distanceSquared(zone, translated(zone, Vec3(13.0f, 14.0f, 0.0f))) == 25.0f &&
+               depthInside(zone, Vec3(1.0f, 5.0f, 8.0f)) == 1.0f,
+           "half-open containment, strict overlap, box distance, depth");
+    const Segment sight(Vec3(-6.0f, 5.0f, 5.0f), Vec3(opaque(26.0f), 5.0f, 5.0f));
+    const Triangle wallTriangle(Vec3(10.0f, -10.0f, -10.0f), Vec3(10.0f, 30.0f, -10.0f), Vec3(10.0f, -10.0f, 30.0f));
+    expect(intersect(sight, zone).entry == 0.1875f && intersect(sight, wallTriangle).hit && overlaps(wallTriangle, zone),
+           "segment against box and triangle, triangle against box");
+    expect(nearlyEqual(fromRotationVector(rotationVector(jointSwing)), jointSwing, 1.0e-6f) &&
+               projectOnPlane(Vec3(1.0f, 2.0f, opaque(3.0f)), Vec3::up()) == Vec3(1.0f, 2.0f, 0.0f),
+           "rotation vector, projection on a plane");
+    const DualQuat rigid = DualQuat::fromRotationTranslation(Quat::identity(), Vec3(opaque(10.0f), 0.0f, 0.0f));
+    expect(transformPoint(rigid, Vec3(1.0f, 2.0f, 3.0f)) == Vec3(11.0f, 2.0f, 3.0f), "dual quaternion");
+    expect(sectorOf(DVec3(-1.0, opaque(65536.0), 0.0)) == SectorCoord{-1, 1, 0} &&
+               unpackOctSnorm16(packOctSnorm16(Vec3::up())) == Vec3::up() && packSnorm16(opaque(1.0f)) == 32767 &&
+               halton(opaque(1u), 2u) == 0.5f && pcgHash(opaque(1u)) != pcgHash(2u) &&
+               pointFromFrame(kOpenXrFrame, Vec3(1.0f, 2.0f, opaque(-3.0f))) == Vec3(300.0f, 100.0f, 200.0f),
+           "sectors, packing, Halton, counter hash, OpenXR frame");
+    f32 shiftX[3] = {1.0f, 2.0f, 3.0f};
+    f32 shiftYZ[3] = {0.0f, 0.0f, 0.0f};
+    translatePoints(ConstVec3Soa{shiftX, shiftYZ, shiftYZ}, Vec3(opaque(10.0f), 0.0f, 0.0f),
+                    Vec3Soa{shiftX, shiftYZ, shiftYZ}, 3);
+    expect(shiftX[0] == 11.0f && shiftX[2] == 13.0f && shiftYZ[1] == 0.0f, "translation of separate arrays");
+
     // Random distributions, half floats, colours and curves.
     cysokl::Pcg32 rng(opaque(u64{42}));
     const Vec3 randomDirection = onUnitSphere(rng);

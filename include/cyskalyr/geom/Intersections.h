@@ -4,6 +4,8 @@
 //   if (const RayHit hit = intersect(ray, ground)) { Vec3 p = ray.pointAt(hit.distance); }
 //   const RayInterval span = intersect(ray, box);            // where the ray is inside the box
 //   const TriangleHit hit = intersect(ray, triangle);        // distance + barycentric coordinates
+//   const RaySlabs slabs = raySlabs(ray);                    // once per ray, then for every node:
+//   if (const RayInterval span = intersect(slabs, nodeBounds, nearestSoFar)) { ... }
 //
 // Every distance is measured along the ray from its origin, in world units, and is >= 0: a ray
 // does not see what is behind its origin. Shapes are closed sets (a ray grazing a face hits).
@@ -25,6 +27,8 @@
 #include "cyskalyr/geom/Triangle.h"
 #include "cyskalyr/linear/Forward.h"
 #include "cyskalyr/linear/Vec3.h"
+
+#include <type_traits>
 
 namespace cyskalyr {
 
@@ -145,6 +149,116 @@ template <Real T> [[nodiscard]] constexpr TRayInterval<T> intersect(const TRay<T
     }
     return detail::intersectSlabs(ray.origin, ray.direction, box.lower, box.upper);
 }
+/// The part of the segment inside the box, as PARAMETERS of the segment: `entry` and `exit` are in
+/// [0, 1], 0 at `a` and 1 at `b` (they are not lengths). A segment reduced to a point hits when
+/// the point is in the box. An empty box is never hit.
+template <Real T>
+[[nodiscard]] constexpr TRayInterval<T> intersect(const TSegment<T>& segment, const TAabb<T>& box) noexcept {
+    if (box.isEmpty()) {
+        return {};
+    }
+    const TRayInterval<T> span = detail::intersectSlabs(segment.a, segment.b - segment.a, box.lower, box.upper);
+    if (!span.hit || span.entry > T(1)) {
+        return {};
+    }
+    return {true, span.entry, span.exit > T(1) ? T(1) : span.exit};
+}
+
+/// Where the segment crosses the triangle (Moeller-Trumbore), from either side. `distance` is the
+/// PARAMETER of the crossing point along the segment, in [0, 1] (0 at `a`, 1 at `b`), not a
+/// length; `u` and `v` are the barycentric weights of vertices b and c. No hit when the segment
+/// is parallel to the triangle (even lying in it), when either is degenerate, or when the
+/// crossing lies beyond an end of the segment.
+template <Real T>
+[[nodiscard]] constexpr TTriangleHit<T> intersect(const TSegment<T>& segment, const TTriangle<T>& triangle) noexcept {
+    const TVec3<T> direction = segment.b - segment.a;
+    const TVec3<T> edge1 = triangle.b - triangle.a;
+    const TVec3<T> edge2 = triangle.c - triangle.a;
+    const TVec3<T> p = cross(direction, edge2);
+    const T determinant = dot(edge1, p);
+    if (determinant == T(0) || isNaN(determinant)) {
+        return {};
+    }
+    const T inverse = T(1) / determinant;
+    const TVec3<T> s = segment.a - triangle.a;
+    const T u = dot(s, p) * inverse;
+    if (!(u >= T(0) && T(1) >= u)) {
+        return {};
+    }
+    const TVec3<T> q = cross(s, edge1);
+    const T v = dot(direction, q) * inverse;
+    if (!(v >= T(0) && T(1) >= u + v)) {
+        return {};
+    }
+    const T t = dot(edge2, q) * inverse;
+    if (!(t >= T(0) && T(1) >= t)) {
+        return {};
+    }
+    // The front face is the one the normal cross(edge1, edge2) points to: the segment comes from
+    // that side when it travels against the normal.
+    return {true, t, u, v, T(0) > dot(direction, cross(edge1, edge2))};
+}
+
+namespace detail {
+
+/// One axis of the prepared-ray test: narrows [entry, exit] to the part of the ray between the
+/// two faces of that axis.
+template <Real T>
+constexpr void clipToSlab(T origin, T inverse, T lower, T upper, T& entry, T& exit) noexcept {
+    const bool backwards = T(0) > inverse;
+    const T toFirst = (backwards ? upper : lower) - origin;
+    const T toLast = (backwards ? lower : upper) - origin;
+    if (std::is_constant_evaluated()) {
+        // A constant expression may not produce a NaN (compilers reject it, or evaluate the
+        // comparison that follows wrongly). 0 * infinity is skipped instead, which is what the
+        // NaN does at run time: it leaves entry and exit unchanged.
+        if (!(toFirst == T(0) && isInf(inverse))) {
+            const T nearer = toFirst * inverse;
+            entry = nearer > entry ? nearer : entry;
+        }
+        if (!(toLast == T(0) && isInf(inverse))) {
+            const T farther = toLast * inverse;
+            exit = exit > farther ? farther : exit;
+        }
+        return;
+    }
+    const T nearer = toFirst * inverse;
+    const T farther = toLast * inverse;
+    // Written out: the operand kept when a product is NaN is part of the contract.
+    entry = nearer > entry ? nearer : entry;
+    exit = exit > farther ? farther : exit;
+}
+
+} // namespace detail
+
+/// The part of the prepared ray inside the box, no farther than `maxDistance`: the test of a
+/// bounding-volume traversal, where `maxDistance` is the nearest hit found so far. No division.
+///
+/// On each axis the ray meets one face of the box first and the opposite one last (the upper face
+/// first when it travels backwards, 0 > inverseDirection):
+///     entry = max over the axes of (first - origin) * inverseDirection, and 0
+///     exit  = min over the axes of (last - origin) * inverseDirection, and maxDistance
+/// and the box is hit when exit >= entry. The result is the same bits everywhere, and the same as
+/// the batch kernel intersectAabbs. It may differ in the last bit from intersect(Ray, Aabb),
+/// which divides where this one multiplies by a rounded inverse.
+///
+/// Like every shape the box is a closed set: a ray parallel to a face and lying in it hits (the
+/// product 0 * infinity is NaN there, and a NaN leaves entry and exit unchanged). An empty box is
+/// never hit. A negative or NaN `maxDistance` gives no hit.
+template <Real T>
+[[nodiscard]] constexpr TRayInterval<T> intersect(const TRaySlabs<T>& slabs, const TAabb<T>& box,
+                                                  T maxDistance = Constants<T>::infinity) noexcept {
+    T entry = T(0);
+    T exit = maxDistance;
+    detail::clipToSlab(slabs.origin.x, slabs.inverseDirection.x, box.lower.x, box.upper.x, entry, exit);
+    detail::clipToSlab(slabs.origin.y, slabs.inverseDirection.y, box.lower.y, box.upper.y, entry, exit);
+    detail::clipToSlab(slabs.origin.z, slabs.inverseDirection.z, box.lower.z, box.upper.z, entry, exit);
+    if (!(exit >= entry)) {
+        return {};
+    }
+    return {true, entry, exit};
+}
+
 /// The part of the ray inside the oriented box (the ray is brought into the box's frame).
 template <Real T> [[nodiscard]] constexpr TRayInterval<T> intersect(const TRay<T>& ray, const TObb<T>& box) noexcept {
     return detail::intersectSlabs(toLocal(box, ray.origin), inverseRotate(box.rotation, ray.direction),

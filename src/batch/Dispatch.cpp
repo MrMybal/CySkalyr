@@ -238,6 +238,14 @@ void transformPointsToClip(const Mat4& m, const Vec3* in, Vec4* out, usize count
     active(arithmetic).transformPointsToClip(floats(&m), floats(in), reinterpret_cast<f32*>(out), count);
 }
 
+void translatePoints(const ConstVec3Soa& in, const Vec3& offset, const Vec3Soa& out, usize count) noexcept {
+    CY_ASSERT_MSG(count == 0 || (in.x != nullptr && in.y != nullptr && in.z != nullptr && out.x != nullptr &&
+                                 out.y != nullptr && out.z != nullptr),
+                  "translatePoints: null array");
+    const f32 fixed[3] = {offset.x, offset.y, offset.z};
+    active().translatePointsSoa(in.x, in.y, in.z, fixed, out.x, out.y, out.z, count);
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Matrix products
 // ---------------------------------------------------------------------------------------------------
@@ -317,5 +325,80 @@ usize cullSpheres(const Frustum& frustum, const ConstSphereSoa& spheres, u64* vi
                          count);
     return countBits(visibleBits, count);
 }
+
+usize cullSpheresAndCones(const Frustum& frustum, const ConstSphereSoa& spheres, const ConstConeSoa& cones,
+                          const Vec3& viewpoint, u64* visibleBits, usize count,
+                          KernelArithmetic arithmetic) noexcept {
+    CY_ASSERT_MSG(count == 0 || (spheres.centerX != nullptr && spheres.centerY != nullptr &&
+                                 spheres.centerZ != nullptr && spheres.radius != nullptr && cones.axisX != nullptr &&
+                                 cones.axisY != nullptr && cones.axisZ != nullptr && cones.cutoff != nullptr &&
+                                 visibleBits != nullptr),
+                  "cullSpheresAndCones: null array");
+    const Planes planes = planesOf(frustum);
+    const f32 eye[3] = {viewpoint.x, viewpoint.y, viewpoint.z};
+    active(arithmetic).cullSpheresAndCones(planes.p, spheres.centerX, spheres.centerY, spheres.centerZ, spheres.radius,
+                                           cones.axisX, cones.axisY, cones.axisZ, cones.cutoff, eye, visibleBits,
+                                           count);
+    return countBits(visibleBits, count);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Bounds of a cloud of points
+// ---------------------------------------------------------------------------------------------------
+Aabb boundsOfPoints(const ConstVec3Soa& points, usize count) noexcept {
+    CY_ASSERT_MSG(count == 0 || (points.x != nullptr && points.y != nullptr && points.z != nullptr),
+                  "boundsOfPoints: null array");
+    // Lower x, y, z then upper x, y, z; the last value carries +infinity into the kernel.
+    f32 bounds[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, Constants<f32>::infinity};
+    active().boundsOfPoints(points.x, points.y, points.z, count, bounds);
+    return Aabb{Vec3{bounds[0], bounds[1], bounds[2]}, Vec3{bounds[3], bounds[4], bounds[5]}};
+}
+
+f32 maxDistanceSquared(const ConstVec3Soa& points, usize count, const Vec3& center) noexcept {
+    CY_ASSERT_MSG(count == 0 || (points.x != nullptr && points.y != nullptr && points.z != nullptr),
+                  "maxDistanceSquared: null array");
+    const f32 fixed[3] = {center.x, center.y, center.z};
+    return active().maxDistanceSquared(points.x, points.y, points.z, count, fixed);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Bounding-volume queries
+// ---------------------------------------------------------------------------------------------------
+namespace detail {
+
+usize intersectAabbsKernel(const RaySlabs& slabs, f32 maxDistance, const ConstBoundsSoa& boxes, f32* entryOut,
+                           u64* hitBits, usize count) noexcept {
+    CY_ASSERT_MSG(count == 0 || (hasArrays(boxes) && entryOut != nullptr && hitBits != nullptr),
+                  "intersectAabbs: null array");
+    // Origin, inverse direction, maximum distance, and the entry stored for a box that is missed.
+    const f32 ray[8] = {slabs.origin.x,
+                        slabs.origin.y,
+                        slabs.origin.z,
+                        slabs.inverseDirection.x,
+                        slabs.inverseDirection.y,
+                        slabs.inverseDirection.z,
+                        maxDistance,
+                        Constants<f32>::infinity};
+    active().intersectAabbs(ray, boxes.lowerX, boxes.lowerY, boxes.lowerZ, boxes.upperX, boxes.upperY, boxes.upperZ,
+                            entryOut, hitBits, count);
+    return countBits(hitBits, count);
+}
+
+usize overlapAabbsKernel(const Aabb& query, const ConstBoundsSoa& boxes, u64* overlapBits, usize count) noexcept {
+    CY_ASSERT_MSG(count == 0 || (hasArrays(boxes) && overlapBits != nullptr), "overlapAabbs: null array");
+    if (query.isEmpty()) { // overlaps() is false for an empty box, whatever the other one
+        for (usize word = 0; word < visibilityWordCount(count); ++word) {
+            overlapBits[word] = 0;
+        }
+        return 0;
+    }
+    const f32 lower[3] = {query.lower.x, query.lower.y, query.lower.z};
+    const f32 upper[3] = {query.upper.x, query.upper.y, query.upper.z};
+    active().overlapAabbs(lower, upper, boxes.lowerX, boxes.lowerY, boxes.lowerZ, boxes.upperX, boxes.upperY,
+                          boxes.upperZ, overlapBits, count);
+    return countBits(overlapBits, count);
+}
+
+} // namespace detail
 
 } // namespace cyskalyr

@@ -153,6 +153,13 @@ def emit() -> str:
     w(f"inline constexpr f64 kLn2Lo2 = {exact_f64(ln2_lo2)};")
     w("")
 
+    w("// --- ln 2, 1 / ln 2 and 1 / ln 10 as pairs (hi + lo is the constant to 2^-107): exp2, log2, log10 --")
+    for name, value in (("Ln2Pair", ln2), ("InvLn2Pair", 1 / ln2), ("InvLn10Pair", 1 / mpmath.log(10))):
+        pair_hi, pair_lo = double_double(value)
+        w(f"inline constexpr f64 k{name}Hi = {pair_hi};")
+        w(f"inline constexpr f64 k{name}Lo = {pair_lo};")
+    w("")
+
     def table(name: str, comment: str, values) -> None:
         values = list(values)
         w(f"// {comment}")

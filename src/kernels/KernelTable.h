@@ -10,6 +10,7 @@
 //   Mat4              4 columns of 4 floats (c0 .. c3)     (64 bytes)
 //   planes            6 x (normal.x, normal.y, normal.z, d)
 //   visibility        bit i of word i / 64; the unused bits of the last word are 0
+//   boxes by corners  six arrays: lower x, y, z and upper x, y, z
 //
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #pragma once
@@ -51,6 +52,37 @@ struct KernelTable {
     ///   0 > (((n.x*c.x + n.y*c.y) + n.z*c.z) + d) + radius
     void (*cullSpheres)(const float* planes, const float* centerX, const float* centerY, const float* centerZ,
                         const float* radius, std::uint64_t* visibleBits, std::size_t count) noexcept;
+    /// One ray against many boxes. `ray` has eight values: origin x y z, inverse x y z, maxDistance
+    /// and the value stored for a miss. On each axis the ray meets first the lower corner, or the
+    /// upper one when 0 > inverse:
+    ///   entry = max over the axes of (first - origin) * inverse, starting from 0
+    ///   exit  = min over the axes of (last - origin) * inverse, starting from maxDistance
+    /// with max(t, e) = t > e ? t : e and min(t, e) = e > t ? t : e (a NaN t changes nothing).
+    /// Bit i is set when exit >= entry; entryOut[i] is then `entry`, and the miss value otherwise.
+    void (*intersectAabbs)(const float* ray, const float* lowerX, const float* lowerY, const float* lowerZ,
+                           const float* upperX, const float* upperY, const float* upperZ, float* entryOut,
+                           std::uint64_t* hitBits, std::size_t count) noexcept;
+    /// One box against many. Bit i is set when, on the three axes,
+    ///   queryUpper >= lower  and  upper >= queryLower  and  upper >= lower
+    void (*overlapAabbs)(const float* queryLower, const float* queryUpper, const float* lowerX, const float* lowerY,
+                         const float* lowerZ, const float* upperX, const float* upperY, const float* upperZ,
+                         std::uint64_t* overlapBits, std::size_t count) noexcept;
+    /// cullSpheres, and a cone of normals: bit i is also cleared when, with d = centre - viewpoint,
+    ///   (d.x*a.x + d.y*a.y) + d.z*a.z >= cutoff * sqrt((d.x*d.x + d.y*d.y) + d.z*d.z) + radius
+    /// `cones` are four arrays (axis x, y, z and cutoff); `viewpoint` has three values.
+    void (*cullSpheresAndCones)(const float* planes, const float* centerX, const float* centerY, const float* centerZ,
+                                const float* radius, const float* axisX, const float* axisY, const float* axisZ,
+                                const float* cutoff, const float* viewpoint, std::uint64_t* visibleBits,
+                                std::size_t count) noexcept;
+    /// out = lower x, y, z then upper x, y, z of the points: minima and maxima that skip NaN
+    /// values, +infinity / -infinity when there is none; a zero bound is +0.
+    void (*boundsOfPoints)(const float* x, const float* y, const float* z, std::size_t count, float* out) noexcept;
+    /// Largest (dx*dx + dy*dy) + dz*dz, d = point - center; NaN values skipped; 0 without points.
+    float (*maxDistanceSquared)(const float* x, const float* y, const float* z, std::size_t count,
+                                const float* center) noexcept;
+    /// out = in + offset, array by array (`offset` has three values). Each output may be its input.
+    void (*translatePointsSoa)(const float* x, const float* y, const float* z, const float* offset, float* outX,
+                               float* outY, float* outZ, std::size_t count) noexcept;
 };
 
 // One accessor per translation unit of src/kernels/. Only those of the target architecture exist.

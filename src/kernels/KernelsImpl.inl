@@ -459,10 +459,284 @@ void cullSpheres(const float* planes, const float* centerX, const float* centerY
     }
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Boxes given by their corners: one ray, or one box, against many
+// ---------------------------------------------------------------------------------------------------
+// These two have no "a * b + c" step: the exact and the fused units compile the same code.
+//
+// A node of a bounding-volume hierarchy has 4 or 8 boxes, fewer than the lanes of the wide tiers:
+// the last, partial vector is loaded and stored with loadPartialF / storePartialF (masked on AVX2
+// and AVX-512), not through a padded copy of the six arrays.
+
+/// The ray, each value repeated in every lane.
+struct WideRay {
+    WideF origin[3];
+    WideF inverse[3];
+    WideF maxDistance;
+    WideF zero;
+    WideF miss;
+};
+
+/// Lanes where the ray meets the box, and where it enters it (the miss value in the other lanes).
+/// `first` / `last` are the corners the ray meets first and last on each axis.
+///   entry = max((first - origin) * inverse, entry), from 0, axis after axis
+///   exit  = min((last - origin) * inverse, exit), from maxDistance
+/// A NaN product (0 * infinity: the ray is parallel to a face and starts on it) leaves `entry` or
+/// `exit` unchanged, because maxF and minF return their second operand then.
+CYSKALYR_KERNEL_INLINE MaskF rayEntry(const WideRay& ray, WideF first0, WideF last0, WideF first1, WideF last1,
+                                      WideF first2, WideF last2, WideF& entryOut) noexcept {
+    WideF entry = ray.zero;
+    WideF exit = ray.maxDistance;
+    entry = maxF(mulF(subF(first0, ray.origin[0]), ray.inverse[0]), entry);
+    exit = minF(mulF(subF(last0, ray.origin[0]), ray.inverse[0]), exit);
+    entry = maxF(mulF(subF(first1, ray.origin[1]), ray.inverse[1]), entry);
+    exit = minF(mulF(subF(last1, ray.origin[1]), ray.inverse[1]), exit);
+    entry = maxF(mulF(subF(first2, ray.origin[2]), ray.inverse[2]), entry);
+    exit = minF(mulF(subF(last2, ray.origin[2]), ray.inverse[2]), exit);
+    const MaskF hit = cmpGeF(exit, entry);
+    entryOut = selectF(hit, entry, ray.miss);
+    return hit;
+}
+
+void intersectAabbs(const float* rayValues, const float* lowerX, const float* lowerY, const float* lowerZ,
+                    const float* upperX, const float* upperY, const float* upperZ, float* entryOut,
+                    std::uint64_t* hitBits, std::size_t count) noexcept {
+    const float* origin = rayValues;
+    const float* inverse = rayValues + 3;
+    // The upper corner comes first on an axis the ray travels backwards.
+    const float* first[3] = {0.0f > inverse[0] ? upperX : lowerX, 0.0f > inverse[1] ? upperY : lowerY,
+                             0.0f > inverse[2] ? upperZ : lowerZ};
+    const float* last[3] = {0.0f > inverse[0] ? lowerX : upperX, 0.0f > inverse[1] ? lowerY : upperY,
+                            0.0f > inverse[2] ? lowerZ : upperZ};
+    WideRay ray;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        ray.origin[axis] = splatF(origin[axis]);
+        ray.inverse[axis] = splatF(inverse[axis]);
+    }
+    ray.maxDistance = splatF(rayValues[6]);
+    ray.zero = splatF(0.0f);
+    ray.miss = splatF(rayValues[7]);
+
+    clearBits(hitBits, count);
+    std::size_t i = 0;
+    for (; i + kLanes <= count; i += kLanes) {
+        WideF entry;
+        const MaskF hit = rayEntry(ray, loadF(first[0] + i), loadF(last[0] + i), loadF(first[1] + i),
+                                   loadF(last[1] + i), loadF(first[2] + i), loadF(last[2] + i), entry);
+        storeF(entryOut + i, entry);
+        hitBits[i >> 6] |= static_cast<std::uint64_t>(bitsM(hit) & kLaneBits) << (i & 63);
+    }
+    if (i < count) {
+        const std::size_t rest = count - i;
+        WideF entry;
+        const MaskF hit =
+            rayEntry(ray, loadPartialF(first[0] + i, rest), loadPartialF(last[0] + i, rest),
+                     loadPartialF(first[1] + i, rest), loadPartialF(last[1] + i, rest),
+                     loadPartialF(first[2] + i, rest), loadPartialF(last[2] + i, rest), entry);
+        storePartialF(entryOut + i, rest, entry);
+        hitBits[i >> 6] |= static_cast<std::uint64_t>(bitsM(hit) & ((1u << rest) - 1u)) << (i & 63);
+    }
+}
+
+/// The query box, each value repeated in every lane.
+struct WideBox {
+    WideF lower[3];
+    WideF upper[3];
+};
+
+/// Lanes where the box [lower, upper] is not empty and shares a point with the query box.
+CYSKALYR_KERNEL_INLINE MaskF overlapMask(const WideBox& query, WideF lowerX, WideF lowerY, WideF lowerZ, WideF upperX,
+                                         WideF upperY, WideF upperZ) noexcept {
+    const MaskF x = andM(cmpGeF(query.upper[0], lowerX), cmpGeF(upperX, query.lower[0]));
+    const MaskF y = andM(cmpGeF(query.upper[1], lowerY), cmpGeF(upperY, query.lower[1]));
+    const MaskF z = andM(cmpGeF(query.upper[2], lowerZ), cmpGeF(upperZ, query.lower[2]));
+    const MaskF notEmpty = andM(cmpGeF(upperX, lowerX), andM(cmpGeF(upperY, lowerY), cmpGeF(upperZ, lowerZ)));
+    return andM(andM(x, y), andM(z, notEmpty));
+}
+
+void overlapAabbs(const float* queryLower, const float* queryUpper, const float* lowerX, const float* lowerY,
+                  const float* lowerZ, const float* upperX, const float* upperY, const float* upperZ,
+                  std::uint64_t* overlapBits, std::size_t count) noexcept {
+    WideBox query;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        query.lower[axis] = splatF(queryLower[axis]);
+        query.upper[axis] = splatF(queryUpper[axis]);
+    }
+    clearBits(overlapBits, count);
+    std::size_t i = 0;
+    for (; i + kLanes <= count; i += kLanes) {
+        const MaskF overlap = overlapMask(query, loadF(lowerX + i), loadF(lowerY + i), loadF(lowerZ + i),
+                                          loadF(upperX + i), loadF(upperY + i), loadF(upperZ + i));
+        overlapBits[i >> 6] |= static_cast<std::uint64_t>(bitsM(overlap) & kLaneBits) << (i & 63);
+    }
+    if (i < count) {
+        const std::size_t rest = count - i;
+        const MaskF overlap =
+            overlapMask(query, loadPartialF(lowerX + i, rest), loadPartialF(lowerY + i, rest),
+                        loadPartialF(lowerZ + i, rest), loadPartialF(upperX + i, rest),
+                        loadPartialF(upperY + i, rest), loadPartialF(upperZ + i, rest));
+        overlapBits[i >> 6] |= static_cast<std::uint64_t>(bitsM(overlap) & ((1u << rest) - 1u)) << (i & 63);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Clusters of triangles: frustum and cone of normals, bounds of a cloud of points
+// ---------------------------------------------------------------------------------------------------
+/// The viewpoint, each coordinate repeated in every lane.
+struct WideViewpoint {
+    WideF x;
+    WideF y;
+    WideF z;
+};
+
+/// One bit per lane: set when the sphere is not entirely behind a plane AND its cone of normals
+/// does not face away from the viewpoint. With d = centre - viewpoint:
+///   along    = (d.x*a.x + d.y*a.y) + d.z*a.z       fused: fma(d.z, a.z, fma(d.x, a.x, d.y*a.y))
+///   distance = sqrt((d.x*d.x + d.y*d.y) + d.z*d.z) fused: sqrt(fma(d.z, d.z, fma(d.x, d.x, d.y*d.y)))
+///   away when along >= cutoff * distance + radius  fused: fma(cutoff, distance, radius)
+CYSKALYR_KERNEL_INLINE unsigned visibleClusters(const WidePlanes& planes, const WideViewpoint& eye, WideF cx, WideF cy,
+                                                WideF cz, WideF r, WideF ax, WideF ay, WideF az,
+                                                WideF cutoff) noexcept {
+    const WideF zero = splatF(0.0f);
+    MaskF culled = cmpGtF(zero, zero);
+    for (std::size_t p = 0; p < 6; ++p) {
+        culled = orM(culled, cmpGtF(zero, addF(planeDistance(planes, p, cx, cy, cz), r)));
+    }
+    const WideF dx = subF(cx, eye.x);
+    const WideF dy = subF(cy, eye.y);
+    const WideF dz = subF(cz, eye.z);
+    const WideF along = addMulF(mulAddF(dx, ax, mulF(dy, ay)), dz, az);
+    const WideF distance = sqrtF(addMulF(mulAddF(dx, dx, mulF(dy, dy)), dz, dz));
+    culled = orM(culled, cmpGeF(along, mulAddF(cutoff, distance, r)));
+    return ~bitsM(culled) & kLaneBits;
+}
+
+void cullSpheresAndCones(const float* planes, const float* centerX, const float* centerY, const float* centerZ,
+                         const float* radius, const float* axisX, const float* axisY, const float* axisZ,
+                         const float* cutoff, const float* viewpoint, std::uint64_t* visibleBits,
+                         std::size_t count) noexcept {
+    const WidePlanes wide = loadPlanes(planes);
+    const WideViewpoint eye = {splatF(viewpoint[0]), splatF(viewpoint[1]), splatF(viewpoint[2])};
+    clearBits(visibleBits, count);
+    std::size_t i = 0;
+    for (; i + kLanes <= count; i += kLanes) {
+        const unsigned visible =
+            visibleClusters(wide, eye, loadF(centerX + i), loadF(centerY + i), loadF(centerZ + i), loadF(radius + i),
+                            loadF(axisX + i), loadF(axisY + i), loadF(axisZ + i), loadF(cutoff + i));
+        visibleBits[i >> 6] |= static_cast<std::uint64_t>(visible) << (i & 63);
+    }
+    if (i < count) {
+        const std::size_t rest = count - i;
+        const unsigned visible =
+            visibleClusters(wide, eye, loadPartialF(centerX + i, rest), loadPartialF(centerY + i, rest),
+                            loadPartialF(centerZ + i, rest), loadPartialF(radius + i, rest),
+                            loadPartialF(axisX + i, rest), loadPartialF(axisY + i, rest),
+                            loadPartialF(axisZ + i, rest), loadPartialF(cutoff + i, rest)) &
+            ((1u << rest) - 1u);
+        visibleBits[i >> 6] |= static_cast<std::uint64_t>(visible) << (i & 63);
+    }
+}
+
+/// Smallest and largest value of an array, NaN values skipped: minF(v, m) and maxF(v, m) return
+/// `m` when `v` is NaN. The lanes are combined, then the last elements one by one: the order does
+/// not matter, because the only values that compare equal with different bits are the two zeros,
+/// and the caller turns a zero bound into +0.
+CYSKALYR_KERNEL_INLINE void rangeOf(const float* values, std::size_t count, float infinity, float& lowest,
+                                    float& highest) noexcept {
+    WideF low = splatF(infinity);
+    WideF high = splatF(-infinity);
+    std::size_t i = 0;
+    for (; i + kLanes <= count; i += kLanes) {
+        const WideF v = loadF(values + i);
+        low = minF(v, low);
+        high = maxF(v, high);
+    }
+    float lows[kLanes];
+    float highs[kLanes];
+    storeF(lows, low);
+    storeF(highs, high);
+    lowest = lows[0];
+    highest = highs[0];
+    for (std::size_t k = 1; k < kLanes; ++k) {
+        lowest = lowest > lows[k] ? lows[k] : lowest;
+        highest = highs[k] > highest ? highs[k] : highest;
+    }
+    for (; i < count; ++i) {
+        const float v = values[i];
+        lowest = lowest > v ? v : lowest;
+        highest = v > highest ? v : highest;
+    }
+    // x + 0 is x, but for -0 + 0, which is +0.
+    lowest = lowest + 0.0f;
+    highest = highest + 0.0f;
+}
+
+void boundsOfPoints(const float* x, const float* y, const float* z, std::size_t count, float* out) noexcept {
+    // out[5] holds +infinity on entry: this file has no floating-point constant of its own.
+    const float infinity = out[5];
+    rangeOf(x, count, infinity, out[0], out[3]);
+    rangeOf(y, count, infinity, out[1], out[4]);
+    rangeOf(z, count, infinity, out[2], out[5]);
+}
+
+/// Always a multiplication then an addition, in the fused units too: the radius of a refitted
+/// bound is stored, and must be the same on every machine.
+float maxDistanceSquared(const float* x, const float* y, const float* z, std::size_t count,
+                         const float* center) noexcept {
+    const WideF cx = splatF(center[0]);
+    const WideF cy = splatF(center[1]);
+    const WideF cz = splatF(center[2]);
+    WideF farthest = splatF(0.0f);
+    std::size_t i = 0;
+    for (; i + kLanes <= count; i += kLanes) {
+        const WideF dx = subF(loadF(x + i), cx);
+        const WideF dy = subF(loadF(y + i), cy);
+        const WideF dz = subF(loadF(z + i), cz);
+        farthest = maxF(addF(addF(mulF(dx, dx), mulF(dy, dy)), mulF(dz, dz)), farthest);
+    }
+    float lanes[kLanes];
+    storeF(lanes, farthest);
+    float result = lanes[0];
+    for (std::size_t k = 1; k < kLanes; ++k) {
+        result = lanes[k] > result ? lanes[k] : result;
+    }
+    for (; i < count; ++i) {
+        const float dx = x[i] - center[0];
+        const float dy = y[i] - center[1];
+        const float dz = z[i] - center[2];
+        const float squared = (dx * dx + dy * dy) + dz * dz;
+        result = squared > result ? squared : result;
+    }
+    return result;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Translation of separate arrays (a floating origin that moves)
+// ---------------------------------------------------------------------------------------------------
+CYSKALYR_KERNEL_INLINE void translateStream(const float* in, float offset, float* out, std::size_t count) noexcept {
+    const WideF wide = splatF(offset);
+    std::size_t i = 0;
+    for (; i + kLanes <= count; i += kLanes) {
+        storeF(out + i, addF(loadF(in + i), wide));
+    }
+    for (; i < count; ++i) {
+        out[i] = in[i] + offset;
+    }
+}
+
+void translatePointsSoa(const float* x, const float* y, const float* z, const float* offset, float* outX, float* outY,
+                        float* outZ, std::size_t count) noexcept {
+    translateStream(x, offset[0], outX, count);
+    translateStream(y, offset[1], outY, count);
+    translateStream(z, offset[2], outZ, count);
+}
+
 constexpr KernelTable kTable = {
     &transformPoints,          &transformVectors, &transformPointsSoa, &transformVectorsSoa,
     &transformPointsToClip,    &multiplyMat4,     &multiplyMat3x4,     &worldToCameraRelative,
-    &worldToCameraRelativeSoa, &cullAabbs,        &cullSpheres,
+    &worldToCameraRelativeSoa, &cullAabbs,        &cullSpheres,        &intersectAabbs,
+    &overlapAabbs,             &cullSpheresAndCones, &boundsOfPoints,  &maxDistanceSquared,
+    &translatePointsSoa,
 };
 
 } // namespace

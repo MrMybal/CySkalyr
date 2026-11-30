@@ -164,6 +164,21 @@ template <Real T> [[nodiscard]] constexpr TVec3<T> normalizeOr(const TVec3<T>& v
     }
     return v / sqrt(squared);
 }
+/// normalize(v), or `fallback` when the length of `v` is not greater than `minLength` (or is not
+/// finite): the form for code that has a tolerance of its own, such as "a contact normal shorter
+/// than a micron is no normal". The comparison is on the length itself, v / length as normalize.
+template <Real T>
+[[nodiscard]] constexpr TVec3<T> normalizeOr(const TVec3<T>& v, const TVec3<T>& fallback, T minLength) noexcept {
+    const T squared = lengthSquared(v);
+    if (!isFinite(squared)) {
+        return fallback;
+    }
+    const T l = sqrt(squared);
+    if (!(l > minLength)) {
+        return fallback;
+    }
+    return v / l;
+}
 /// True when |v|^2 is within `tolerance` of 1.
 template <Real T>
 [[nodiscard]] constexpr bool isNormalized(const TVec3<T>& v, T tolerance = Constants<T>::unitTolerance) noexcept {
@@ -251,6 +266,27 @@ template <Real T> [[nodiscard]] constexpr T angleBetween(const TVec3<T>& a, cons
 template <Real T> [[nodiscard]] constexpr TVec3<T> anyPerpendicular(const TVec3<T>& v) noexcept {
     return abs(v.x) > abs(v.z) ? TVec3<T>{-v.y, v.x, T(0)} : TVec3<T>{T(0), -v.z, v.y};
 }
+/// Two unit vectors that complete a unit vector into an orthonormal basis.
+template <Real T> struct TOrthonormalBasis {
+    TVec3<T> tangent{};
+    TVec3<T> bitangent{};
+};
+using OrthonormalBasis = TOrthonormalBasis<f32>;
+using DOrthonormalBasis = TOrthonormalBasis<f64>;
+
+/// A tangent and a bitangent for the unit vector `unitNormal`: both of unit length, perpendicular
+/// to it and to each other, with cross(tangent, bitangent) == unitNormal (so tangent, bitangent,
+/// normal are laid out like X, Y, Z). No square root, no division by a small number, no branch on
+/// the direction (Duff et al., "Building an Orthonormal Basis, Revisited", 2017): the same bits
+/// everywhere, hence the same contact tangents or the same sampling frame on every machine.
+/// The basis is not continuous across unitNormal.z == 0: do not interpolate it.
+template <Real T> [[nodiscard]] constexpr TOrthonormalBasis<T> orthonormalBasis(const TVec3<T>& unitNormal) noexcept {
+    const T s = copySign(T(1), unitNormal.z);
+    const T a = T(-1) / (s + unitNormal.z);
+    const T b = (unitNormal.x * unitNormal.y) * a;
+    return {{T(1) + (s * (unitNormal.x * unitNormal.x)) * a, s * b, -s * unitNormal.x},
+            {b, s + (unitNormal.y * unitNormal.y) * a, -unitNormal.y}};
+}
 /// Reflection of `incident` on the plane of unit normal `normal`: i - 2 dot(i, n) n.
 template <Real T> [[nodiscard]] constexpr TVec3<T> reflect(const TVec3<T>& incident, const TVec3<T>& normal) noexcept {
     return incident - normal * (T(2) * dot(incident, normal));
@@ -258,6 +294,12 @@ template <Real T> [[nodiscard]] constexpr TVec3<T> reflect(const TVec3<T>& incid
 /// Component of `v` along `onto` (not necessarily unit; must be non-zero).
 template <Real T> [[nodiscard]] constexpr TVec3<T> project(const TVec3<T>& v, const TVec3<T>& onto) noexcept {
     return onto * (dot(v, onto) / dot(onto, onto));
+}
+/// The part of `v` that lies in the plane of unit normal `unitNormal`: v - n * dot(v, n). The
+/// same as reject(v, n) for a unit n, without its division.
+template <Real T>
+[[nodiscard]] constexpr TVec3<T> projectOnPlane(const TVec3<T>& v, const TVec3<T>& unitNormal) noexcept {
+    return v - unitNormal * dot(v, unitNormal);
 }
 /// v - project(v, onto): the part of `v` perpendicular to `onto`.
 template <Real T> [[nodiscard]] constexpr TVec3<T> reject(const TVec3<T>& v, const TVec3<T>& onto) noexcept {

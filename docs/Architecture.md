@@ -36,10 +36,12 @@ include/cyskalyr/
   conventions/            Projection (view, reversed-depth projections), Screen (pixels, picking
                           rays), CoordinateSystems
   geom/                   Aabb, Sphere, Plane, Ray (+ Segment), Triangle (+ Capsule), Obb, Frustum,
-                          Intersections (ray casts), Sweeps (moving sphere / capsule / box)
-  lwc/                    WorldCoords
-  batch/                  Kernels (array API), Dispatch (which instruction set runs)
-  random/                 Distributions
+                          Intersections (ray casts), Sweeps (moving sphere / capsule / box),
+                          NormalCone (back-facing clusters of triangles)
+  lwc/                    WorldCoords, Sectors (64-bit sector coordinates)
+  batch/                  Kernels (array API; the bounding-volume queries are inline up to 64
+                          boxes), Dispatch (which instruction set runs)
+  random/                 Distributions, Sequences (stateless counter hash, Halton)
   extra/                  Color, Curves, Half
 src/
   core/Version.cpp        the only compiled code besides the kernels

@@ -281,6 +281,8 @@ if(CYSKALYR_BUILD_TESTS)
     cyskalyr_add_test(cyskalyr_geometry_regression tests/GeometryRegression.cpp)
     cyskalyr_add_test(cyskalyr_lwc_regression tests/LwcRegression.cpp)
     cyskalyr_add_test(cyskalyr_engine_tools_regression tests/EngineToolsRegression.cpp)
+    cyskalyr_add_test(cyskalyr_physics_tools_regression tests/PhysicsToolsRegression.cpp)
+    cyskalyr_add_test(cyskalyr_migration_tools_regression tests/MigrationToolsRegression.cpp)
 
     cyskalyr_add_test(cyskalyr_random_and_extras_regression tests/RandomAndExtrasRegression.cpp)
     cyskalyr_add_test(cyskalyr_kernel_parity_regression tests/KernelParityRegression.cpp)

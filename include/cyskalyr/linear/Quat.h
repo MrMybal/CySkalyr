@@ -308,6 +308,94 @@ template <Real T> [[nodiscard]] constexpr T angleBetween(const TQuat<T>& a, cons
 }
 
 // ---------------------------------------------------------------------------------------------------
+// Swing and twist, angular velocity
+// ---------------------------------------------------------------------------------------------------
+/// A rotation split in two: `twist` turns about a chosen axis, `swing` about an axis
+/// perpendicular to it, and rotation == swing * twist (the twist is applied first).
+template <Real T> struct TSwingTwist {
+    TQuat<T> swing{};
+    TQuat<T> twist{};
+};
+using SwingTwist = TSwingTwist<f32>;
+using DSwingTwist = TSwingTwist<f64>;
+
+/// Splits the unit quaternion `q` into a twist about `unitTwistAxis` and a swing that tilts that
+/// axis: q == swing * twist. What a joint needs to limit the roll of a limb (the twist) apart from
+/// the cone its direction may sweep (the swing).
+///
+/// twist = (unitTwistAxis * d, q.w) / sqrt(d*d + q.w*q.w), with d = dot(q.xyz, unitTwistAxis), and
+/// swing = q * conjugate(twist). The swing always has w >= 0 (it never goes the long way round).
+/// The twist keeps the sign of q: pass a quaternion with w >= 0 (negate it otherwise: q and -q
+/// are the same rotation) to read a twist angle in [-pi, pi] as
+/// 2 * atan2(dot(twist.xyz, unitTwistAxis), twist.w).
+///
+/// When q is a half turn about an axis perpendicular to `unitTwistAxis` every twist fits (d and
+/// q.w are both zero): the twist returned is the identity and the swing is q.
+template <Real T>
+[[nodiscard]] constexpr TSwingTwist<T> swingTwist(const TQuat<T>& q, const TVec3<T>& unitTwistAxis) noexcept {
+    CY_ASSERT_MSG(isNormalized(unitTwistAxis), "swingTwist: the twist axis must be a unit vector");
+    const T along = dot(q.xyz(), unitTwistAxis);
+    const T squared = along * along + q.w * q.w;
+    if (!(squared > Constants<T>::epsilon * Constants<T>::epsilon)) {
+        return {q, TQuat<T>::identity()};
+    }
+    const T norm = sqrt(squared);
+    const T scale = along / norm;
+    const TQuat<T> twist{unitTwistAxis.x * scale, unitTwistAxis.y * scale, unitTwistAxis.z * scale, q.w / norm};
+    return {q * conjugate(twist), twist};
+}
+
+/// The rotation vector of the unit quaternion `q`: its axis times its angle, by the shortest way
+/// round (length in [0, pi]; q and -q give the same vector). Twice the logarithm of q. What an
+/// inertialisation, a PD controller or an angular velocity is made of: the difference of two
+/// orientations as a vector, rotationVector(target * conjugate(current)).
+template <Real T> [[nodiscard]] constexpr TVec3<T> rotationVector(const TQuat<T>& q) noexcept {
+    const TVec3<T> v = signBit(q.w) ? -q.xyz() : q.xyz();
+    const T sine = length(v); // sin(angle / 2)
+    if (!(sine > T(0))) {
+        return TVec3<T>::zero();
+    }
+    const T angle = T(2) * atan2(sine, abs(q.w));
+    return v * (angle / sine);
+}
+/// The rotation of |v| radians about v (the sense of fromAxisAngle): the inverse of
+/// rotationVector, the exponential of v / 2. A vector too short to have a direction gives the
+/// identity plus its first-order term.
+template <Real T> [[nodiscard]] constexpr TQuat<T> fromRotationVector(const TVec3<T>& v) noexcept {
+    const T angleSquared = lengthSquared(v);
+    if (!(angleSquared >= Constants<T>::minPositive) || !isFinite(angleSquared)) {
+        return isFinite(angleSquared) ? TQuat<T>{v.x * T(0.5), v.y * T(0.5), v.z * T(0.5), T(1)}
+                                      : TQuat<T>::identity();
+    }
+    const T angle = sqrt(angleSquared);
+    const SinCos<T> half = sinCos(angle * T(0.5));
+    const T scale = half.sin / angle;
+    return {v.x * scale, v.y * scale, v.z * scale, half.cos};
+}
+
+/// The orientation `q` after turning for `dt` at the angular velocity `angularVelocity`: a vector
+/// along the axis of rotation, in the frame `q` rotates into (world space for a body), whose
+/// length is the rate in radians per unit of time, with the sense of fromAxisAngle.
+///
+/// Exact for a constant velocity (the exponential map, not its first-order approximation):
+/// normalize(delta * q), delta being the rotation of |angularVelocity| * dt about its direction.
+/// A turn too small to have a direction (squared angle below the smallest normal number) returns
+/// q unchanged. For a velocity given in the body's own frame, pass rotate(q, bodyVelocity).
+template <Real T>
+[[nodiscard]] constexpr TQuat<T> integrateRotation(const TQuat<T>& q, const TVec3<T>& angularVelocity, T dt) noexcept {
+    const TVec3<T> turn = angularVelocity * dt;
+    const T angleSquared = lengthSquared(turn);
+    if (!(angleSquared >= Constants<T>::minPositive) || !isFinite(angleSquared)) {
+        return q;
+    }
+    const T angle = sqrt(angleSquared);
+    const SinCos<T> half = sinCos(angle * T(0.5));
+    const T scale = half.sin / angle;
+    const TQuat<T> delta{turn.x * scale, turn.y * scale, turn.z * scale, half.cos};
+    return normalize(delta * q);
+}
+
+// ---------------------------------------------------------------------------------------------------
 // Interpolation
 // ---------------------------------------------------------------------------------------------------
 /// Normalised linear interpolation along the shortest arc: cheap, commutative, not constant

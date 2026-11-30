@@ -275,6 +275,198 @@ CYSKALYR_TEST(F32ExpLogWithinHalfUlp) {
     expectWithin(logStats, kF32Bound, "log(f32)");
 }
 
+CYSKALYR_TEST(CbrtIsCorrectlyRounded) {
+    // f32: computed in f64 and rounded once, against the C library's f64 cube root.
+    UlpStats singleStats;
+    forEachF32([&](f32 raw) {
+        const f32 x = opaque(raw);
+        const f64 xd = static_cast<f64>(x);
+        recordF32(singleStats, cbrt(x), std::cbrt(xd), xd);
+    });
+    expectWithin(singleStats, kF32Bound, "cbrt(f32)");
+
+    // f64: every exponent, subnormal numbers included, of both signs.
+    cysokl::Pcg32 rng(0xCB27ull);
+    UlpStats wideStats;
+    int notOdd = 0;
+    int notMonotonic = 0;
+    const int count = 2000000 / kWorkDivisor;
+    for (int i = 0; i < count; ++i) {
+        const f64 x = opaque(randomLogUniform(rng, -1073, 1023));
+        const f64 root = cbrt(x);
+        recordF64(wideStats, root, std::cbrt(static_cast<Extended>(x)), x);
+        notOdd += sameBits(cbrt(-x), -root) ? 0 : 1;
+        // The next number up has a root that is not smaller.
+        const f64 next = std::nextafter(x, kInfD);
+        notMonotonic += cbrt(next) >= root ? 0 : 1;
+    }
+    expectWithin(wideStats, kF64Bound, "cbrt(f64)");
+    if (kHasExtendedReference) {
+        CHECK(0.5 + 1.0e-3 >= wideStats.worst); // correctly rounded, as far as an 80-bit reference can tell
+    }
+    CHECK_EQ(notOdd, 0);
+    CHECK_EQ(notMonotonic, 0);
+
+    // Perfect cubes give their root exactly, whatever the scale.
+    int inexact = 0;
+    for (int n = 1; n <= 200000; n += (n < 4096 ? 1 : 37)) {
+        const f64 root = static_cast<f64>(n);
+        const f64 cube = root * root * root; // exact: below 2^53
+        inexact += cbrt(opaque(cube)) == root ? 0 : 1;
+        inexact += cbrt(opaque(-cube)) == -root ? 0 : 1;
+        inexact += cbrt(opaque(std::ldexp(cube, 900))) == std::ldexp(root, 300) ? 0 : 1;
+        inexact += cbrt(opaque(std::ldexp(cube, -1050))) == std::ldexp(root, -350) ? 0 : 1;
+    }
+    for (int n = 1; n <= 255; ++n) {
+        const f32 root = static_cast<f32>(n);
+        inexact += cbrt(opaque(root * root * root)) == root ? 0 : 1; // exact: below 2^24
+        inexact += cbrt(opaque(std::ldexp(root * root * root, -120))) == std::ldexp(root, -40) ? 0 : 1;
+    }
+    CHECK_EQ(inexact, 0);
+    // The smallest numbers.
+    CHECK_BITS(cbrt(opaque(0x1.0p-1074)), 0x1.0p-358);
+    CHECK_BITS(cbrt(opaque(0x1.0p-149f)), static_cast<f32>(std::cbrt(0x1.0p-149)));
+    CHECK_BITS(cbrt(opaque(-0.0)), -0.0);
+    CHECK_BITS(cbrt(opaque(-0.0f)), -0.0f);
+}
+
+CYSKALYR_TEST(Exp2LogsAndTanhAreAccurate) {
+    // f32: computed in f64 and rounded once, against the C library's f64 functions.
+    UlpStats exp2Single, log2Single, log10Single, log1pSingle, tanhSingle;
+    forEachF32([&](f32 raw) {
+        const f32 x = opaque(raw);
+        const f64 xd = static_cast<f64>(x);
+        recordF32(exp2Single, exp2(x), std::exp2(xd), xd);
+        recordF32(tanhSingle, tanh(x), std::tanh(xd), xd);
+        if (x > 0.0f) {
+            recordF32(log2Single, log2(x), std::log2(xd), xd);
+            recordF32(log10Single, log10(x), std::log10(xd), xd);
+        }
+        if (x > -1.0f) {
+            recordF32(log1pSingle, log1p(x), std::log1p(xd), xd);
+        }
+    });
+    expectWithin(exp2Single, kF32Bound, "exp2(f32)");
+    expectWithin(log2Single, kF32Bound, "log2(f32)");
+    expectWithin(log10Single, kF32Bound, "log10(f32)");
+    expectWithin(log1pSingle, kF32Bound, "log1p(f32)");
+    expectWithin(tanhSingle, kF32Bound, "tanh(f32)");
+
+    cysokl::Pcg32 rng(0xE2106ull);
+    UlpStats exp2Stats, log2Stats, log10Stats, log1pStats, tanhStats;
+    int subnormalFailures = 0;
+    const int count = 2000000 / kWorkDivisor;
+    for (int i = 0; i < count; ++i) {
+        const f64 e = opaque(i % 4 == 0 ? randomLogUniform(rng, -60, 10) : randomRange(rng, -1080.0, 1030.0));
+        const Extended exp2Reference = std::exp2(static_cast<Extended>(e));
+        if (exp2Reference >= static_cast<Extended>(0x1.0p-1021)) {
+            recordF64(exp2Stats, exp2(e), exp2Reference, e);
+        } else if (ulpDistance(exp2(e), static_cast<f64>(exp2Reference)) > 2) {
+            ++subnormalFailures; // gradual underflow: one extra rounding is allowed
+        }
+        const f64 p = opaque(std::fabs(randomLogUniform(rng, -1073, 1023)));
+        recordF64(log2Stats, log2(p), std::log2(static_cast<Extended>(p)), p);
+        recordF64(log10Stats, log10(p), std::log10(static_cast<Extended>(p)), p);
+        const f64 q = opaque(i % 2 == 0 ? randomLogUniform(rng, -60, 60) : randomRange(rng, -1.0, 4.0));
+        if (q > -1.0) {
+            recordF64(log1pStats, log1p(q), std::log1p(static_cast<Extended>(q)), q);
+        }
+        const f64 h = opaque(i % 2 == 0 ? randomLogUniform(rng, -40, 5) : randomRange(rng, -22.0, 22.0));
+        recordF64(tanhStats, tanh(h), std::tanh(static_cast<Extended>(h)), h);
+    }
+    expectWithin(exp2Stats, kF64Bound, "exp2(f64)");
+    expectWithin(log2Stats, kF64Bound, "log2(f64)");
+    expectWithin(log10Stats, kF64Bound, "log10(f64)");
+    expectWithin(log1pStats, kF64Bound, "log1p(f64)");
+    expectWithin(tanhStats, kF64Bound, "tanh(f64)");
+    CHECK_EQ(subnormalFailures, 0);
+
+    // Powers of two and of ten come out exactly.
+    int inexact = 0;
+    for (int n = -1074; n <= 1023; ++n) {
+        inexact += sameBits(exp2(opaque(static_cast<f64>(n))), std::ldexp(1.0, n)) ? 0 : 1;
+        inexact += sameBits(log2(opaque(std::ldexp(1.0, n))), static_cast<f64>(n)) ? 0 : 1;
+    }
+    for (int n = -149; n <= 127; ++n) {
+        inexact += sameBits(exp2(opaque(static_cast<f32>(n))), std::ldexp(1.0f, n)) ? 0 : 1;
+        inexact += sameBits(log2(opaque(std::ldexp(1.0f, n))), static_cast<f32>(n)) ? 0 : 1;
+    }
+    f64 powerOfTen = 1.0;
+    for (int n = 0; n <= 22; ++n) { // exact up to 10^22
+        inexact += sameBits(log10(opaque(powerOfTen)), static_cast<f64>(n)) ? 0 : 1;
+        powerOfTen *= 10.0;
+    }
+    f32 powerOfTenSingle = 1.0f;
+    for (int n = 0; n <= 10; ++n) { // exact up to 10^10
+        inexact += sameBits(log10(opaque(powerOfTenSingle)), static_cast<f32>(n)) ? 0 : 1;
+        powerOfTenSingle *= 10.0f;
+    }
+    CHECK_EQ(inexact, 0);
+}
+
+/// x * 2^shift rounded once to nearest even, from the integer mantissa: independent of the C
+/// library, whose ldexp is not correctly rounded for subnormal results everywhere (MSVC).
+f64 referenceLdexp(f64 x, int shift) {
+    if (x == 0.0 || !isFinite(x)) {
+        return x;
+    }
+    int exponent = 0;
+    const f64 fraction = std::frexp(std::fabs(x), &exponent);        // [0.5, 1)
+    u64 mantissa = static_cast<u64>(std::ldexp(fraction, 53));       // 53-bit integer, exact
+    const long long scale = static_cast<long long>(exponent) - 53 + shift; // |x| == mantissa * 2^scale
+    f64 magnitude = 0.0;
+    if (scale >= -1074) {
+        magnitude = scale > 1100 ? kInfD : std::ldexp(static_cast<f64>(mantissa), static_cast<int>(scale)); // exact
+    } else {
+        const long long drop = -1074 - scale; // bits lost below the smallest subnormal
+        if (drop > 54) {
+            magnitude = 0.0;
+        } else {
+            const u64 kept = drop >= 64 ? 0 : mantissa >> drop;
+            const u64 rest = mantissa & ((u64{1} << drop) - 1);
+            const u64 half = u64{1} << (drop - 1);
+            mantissa = kept + ((rest > half || (rest == half && (kept & 1u) != 0)) ? 1u : 0u);
+            magnitude = std::ldexp(static_cast<f64>(mantissa), -1074); // exact
+        }
+    }
+    return std::signbit(x) ? -magnitude : magnitude;
+}
+
+CYSKALYR_TEST(LdexpAndFrexpAreExact) {
+    cysokl::Pcg32 rng(0x1DE8ull);
+    int wrong = 0;
+    int libraryDisagrees = 0;
+    for (int i = 0; i < 400000 / kWorkDivisor; ++i) {
+        const f64 x = opaque(randomBitsF64(rng));
+        const int shift = rng.rangeInt(-2200, 2200);
+        wrong += sameBits(ldexp(x, shift), referenceLdexp(x, shift)) ? 0 : 1;
+        libraryDisagrees += sameBits(std::ldexp(x, shift), referenceLdexp(x, shift)) ? 0 : 1;
+        int expected = 0;
+        const f64 mantissa = std::frexp(x, &expected);
+        const FrexpResult<f64> parts = frexp(x);
+        // The C library leaves the exponent of an infinity or a NaN unspecified: ours is 0.
+        wrong += sameBits(parts.mantissa, mantissa) && (parts.exponent == expected || !isFinite(x)) ? 0 : 1;
+        wrong += isFinite(x) || parts.exponent == 0 ? 0 : 1;
+        wrong += !isFinite(x) || sameBits(ldexp(parts.mantissa, parts.exponent), x) ? 0 : 1;
+
+        const f32 y = opaque(randomBitsF32(rng));
+        const int shiftSingle = rng.rangeInt(-400, 400);
+        // In f64 the product is exact (normal range): one rounding to f32.
+        const f32 expectedSingleProduct = static_cast<f32>(std::ldexp(static_cast<f64>(y), shiftSingle));
+        wrong += sameBits(ldexp(y, shiftSingle), expectedSingleProduct) ? 0 : 1;
+        libraryDisagrees += sameBits(std::ldexp(y, shiftSingle), expectedSingleProduct) ? 0 : 1;
+        int expectedSingle = 0;
+        const f32 mantissaSingle = std::frexp(y, &expectedSingle);
+        const FrexpResult<f32> partsSingle = frexp(y);
+        wrong += sameBits(partsSingle.mantissa, mantissaSingle) &&
+                         (partsSingle.exponent == expectedSingle || !isFinite(y))
+                     ? 0
+                     : 1;
+    }
+    std::printf("       ldexp / frexp: exact; the C library's ldexp differs on %d results\n", libraryDisagrees);
+    CHECK_EQ(wrong, 0);
+}
+
 CYSKALYR_TEST(F32Atan2AndPowWithinHalfUlp) {
     cysokl::Pcg32 rng(0xA7A2ull);
     UlpStats atan2Stats, powStats;
@@ -569,6 +761,12 @@ CYSKALYR_TEST(ExactReferenceVectors) {
     CYSKALYR_BINARY_VECTORS(Atan2, atan2)
     CYSKALYR_UNARY_VECTORS(Exp, exp)
     CYSKALYR_UNARY_VECTORS(Log, log)
+    CYSKALYR_UNARY_VECTORS(Cbrt, cbrt)
+    CYSKALYR_UNARY_VECTORS(Exp2, exp2)
+    CYSKALYR_UNARY_VECTORS(Log2, log2)
+    CYSKALYR_UNARY_VECTORS(Log10, log10)
+    CYSKALYR_UNARY_VECTORS(Log1p, log1p)
+    CYSKALYR_UNARY_VECTORS(Tanh, tanh)
     CYSKALYR_BINARY_VECTORS(Pow, pow)
 #undef CYSKALYR_UNARY_VECTORS
 #undef CYSKALYR_BINARY_VECTORS
@@ -703,6 +901,23 @@ static_assert(isNaN(atan2(kNaND, 1.0)) && isNaN(atan2(1.0, kNaND)) && isNaN(atan
 static_assert(isNaN(exp(kNaNF)) && isNaN(exp(kNaND)) && isNaN(log(kNaND)) && isNaN(log(kNaNF)) && isNaN(sqrt(kNaND)) &&
               isNaN(sqrt(kNaNF)));
 static_assert(isNaN(pow(kNaND, 2.0)) && isNaN(pow(2.0, kNaND)) && isNaN(pow(kNaNF, 2.0f)) && isNaN(pow(2.0f, kNaNF)));
+static_assert(isNaN(cbrt(kNaND)) && isNaN(cbrt(kNaNF)));
+static_assert(cbrt(27.0) == 3.0 && cbrt(-8.0) == -2.0 && cbrt(-125.0f) == -5.0f && cbrt(0.001f) == 0.1f);
+static_assert(cbrt(0.0) == 0.0 && signBit(cbrt(-0.0)) && signBit(cbrt(-0.0f)) && !signBit(cbrt(0.0f)));
+static_assert(cbrt(kInfD) == kInfD && cbrt(-kInfD) == -kInfD && cbrt(-kInfF) == -kInfF);
+static_assert(cbrt(2.0) == 0x1.428a2f98d728bp+0 && cbrt(0x1.0p1023) == 0x1.0p341 && cbrt(0x1.0p-1074) == 0x1.0p-358);
+static_assert(exp2(10.0) == 1024.0 && exp2(-1074.0) == 0x1.0p-1074 && exp2(1024.0) == kInfD && exp2(-1075.0) == 0.0);
+static_assert(exp2(0.5f) == 0x1.6a09e6p+0f && exp2(-kInfF) == 0.0f && isNaN(exp2(kNaND)));
+static_assert(log2(1024.0) == 10.0 && log2(0.125f) == -3.0f && log10(1000.0) == 3.0 && log10(kInfD) == kInfD);
+static_assert(log2(0.0) == -kInfD && log10(0.0f) == -kInfF && isNaN(log2(-1.0)) && isNaN(log10(-1.0f)));
+static_assert(log1p(0.0) == 0.0 && signBit(log1p(-0.0)) && log1p(-1.0) == -kInfD && isNaN(log1p(-2.0)));
+static_assert(log1p(1.0e-300) == 1.0e-300 && log1p(kInfD) == kInfD && isNaN(log1p(kNaNF)));
+static_assert(tanh(0.0) == 0.0 && signBit(tanh(-0.0f)) && tanh(40.0) == 1.0 && tanh(-kInfD) == -1.0);
+static_assert(isNaN(tanh(kNaND)) && tanh(1.0e-300) == 1.0e-300 && tanh(-30.0f) == -1.0f);
+static_assert(frexp(8.0).mantissa == 0.5 && frexp(8.0).exponent == 4 && frexp(-0.75f).mantissa == -0.75f);
+static_assert(frexp(-0.75f).exponent == 0 && frexp(0x1.0p-1074).exponent == -1073 && frexp(0.0).exponent == 0);
+static_assert(ldexp(0.75, 4) == 12.0 && ldexp(1.0f, -149) == 0x1.0p-149f && ldexp(1.0, 2000) == kInfD);
+static_assert(ldexp(-1.0, -2000) == 0.0 && signBit(ldexp(-1.0, -2000)) && ldexp(0x1.0p-1074, 1074) == 1.0);
 
 // The IEEE-754 / C Annex F table, at compile time.
 static_assert(detail::toBits(sin(-0.0)) == 0x8000000000000000ull && detail::toBits(sin(-0.0f)) == 0x80000000u);
@@ -852,6 +1067,15 @@ constexpr auto kSqrtF32 = mapArray(kPositiveF32, [](f32 x) { return sqrt(x); });
 constexpr auto kSqrtF64 = mapArray(kPositiveF64, [](f64 x) { return sqrt(x); });
 constexpr auto kExpF32 = mapArray(kExponentsF32, [](f32 x) { return exp(x); });
 constexpr auto kExpF64 = mapArray(kExponentsF64, [](f64 x) { return exp(x); });
+constexpr auto kCbrtF32 = mapArray(kAnglesF32, [](f32 x) { return cbrt(x); });
+constexpr auto kCbrtF64 = mapArray(kAnglesF64, [](f64 x) { return cbrt(x); });
+constexpr auto kCbrtWideF64 = mapArray(kPositiveF64, [](f64 x) { return cbrt(x); });
+constexpr auto kExp2F32 = mapArray(kExponentsF32, [](f32 x) { return exp2(x); });
+constexpr auto kExp2F64 = mapArray(kExponentsF64, [](f64 x) { return exp2(x); });
+constexpr auto kLogsF32 = mapArray(kPositiveF32, [](f32 x) { return (log2(x) + log10(x)) + log1p(x); });
+constexpr auto kLogsF64 = mapArray(kPositiveF64, [](f64 x) { return (log2(x) + log10(x)) + log1p(x); });
+constexpr auto kTanhF32 = mapArray(kAnglesF32, [](f32 x) { return tanh(x); });
+constexpr auto kTanhF64 = mapArray(kAnglesF64, [](f64 x) { return tanh(x); });
 constexpr auto kPowF32 = mapArray(kPositiveF32, [](f32 x) { return pow(x, 0.37f) + pow(x, -1.75f); });
 constexpr auto kPowF64 =
     mapArray(kPositiveF64, [](f64 x) { return pow(x, 0.37) + pow(1.0 + x * 1.0e-310, 12345.678); });
@@ -891,6 +1115,17 @@ CYSKALYR_TEST(CompileTimeEqualsRunTime) {
     expectRuntimeMatches(kPositiveF64, kSqrtF64, [](f64 x) { return sqrt(x); }, "sqrt(f64)");
     expectRuntimeMatches(kExponentsF32, kExpF32, [](f32 x) { return exp(x); }, "exp(f32)");
     expectRuntimeMatches(kExponentsF64, kExpF64, [](f64 x) { return exp(x); }, "exp(f64)");
+    expectRuntimeMatches(kAnglesF32, kCbrtF32, [](f32 x) { return cbrt(x); }, "cbrt(f32)");
+    expectRuntimeMatches(kAnglesF64, kCbrtF64, [](f64 x) { return cbrt(x); }, "cbrt(f64)");
+    expectRuntimeMatches(kPositiveF64, kCbrtWideF64, [](f64 x) { return cbrt(x); }, "cbrt(f64), every scale");
+    expectRuntimeMatches(kExponentsF32, kExp2F32, [](f32 x) { return exp2(x); }, "exp2(f32)");
+    expectRuntimeMatches(kExponentsF64, kExp2F64, [](f64 x) { return exp2(x); }, "exp2(f64)");
+    expectRuntimeMatches(
+        kPositiveF32, kLogsF32, [](f32 x) { return (log2(x) + log10(x)) + log1p(x); }, "log2, log10, log1p (f32)");
+    expectRuntimeMatches(
+        kPositiveF64, kLogsF64, [](f64 x) { return (log2(x) + log10(x)) + log1p(x); }, "log2, log10, log1p (f64)");
+    expectRuntimeMatches(kAnglesF32, kTanhF32, [](f32 x) { return tanh(x); }, "tanh(f32)");
+    expectRuntimeMatches(kAnglesF64, kTanhF64, [](f64 x) { return tanh(x); }, "tanh(f64)");
     expectRuntimeMatches(
         kPositiveF32, kPowF32, [](f32 x) { return pow(x, opaque(0.37f)) + pow(x, opaque(-1.75f)); }, "pow(f32)");
     expectRuntimeMatches(
@@ -963,6 +1198,18 @@ const DigestCase kDigests[] = {
     {"pow(f64)", 0x6B0B1F3B11D8E414ull,
      [] { return digestF64(30, [](f64 x) { return pow(abs(x), 0.3) + pow(1.5, x); }); }},
     {"sqrt(f64)", 0xA2D582BBC3498388ull, [] { return digestF64(31, [](f64 x) { return sqrt(abs(x)); }); }},
+    {"cbrt(f32)", 0x3526A54309AD0D36ull, [] { return digestF32(40, [](f32 x) { return cbrt(x); }); }},
+    {"cbrt(f64)", 0x3D7A62EBD4FFCAF1ull, [] { return digestF64(41, [](f64 x) { return cbrt(x); }); }},
+    {"exp2(f32)", 0xA434637115D170CBull, [] { return digestF32(42, [](f32 x) { return exp2(x); }); }},
+    {"exp2(f64)", 0xA6AEF540E2EFB78Dull, [] { return digestF64(43, [](f64 x) { return exp2(x); }); }},
+    {"log2(f32)", 0xCAEF9D0ADF11FC1Dull, [] { return digestF32(44, [](f32 x) { return log2(abs(x)); }); }},
+    {"log2(f64)", 0x340F5D9E518185B0ull, [] { return digestF64(45, [](f64 x) { return log2(abs(x)); }); }},
+    {"log10(f32)", 0x7388DE2FB4A6FE87ull, [] { return digestF32(46, [](f32 x) { return log10(abs(x)); }); }},
+    {"log10(f64)", 0xD0A8195F8929A8FDull, [] { return digestF64(47, [](f64 x) { return log10(abs(x)); }); }},
+    {"log1p(f32)", 0x89BBF8DBB624029Bull, [] { return digestF32(48, [](f32 x) { return log1p(x); }); }},
+    {"log1p(f64)", 0x1981BBE4175D98CDull, [] { return digestF64(49, [](f64 x) { return log1p(x); }); }},
+    {"tanh(f32)", 0x025573394FA721C2ull, [] { return digestF32(50, [](f32 x) { return tanh(x); }); }},
+    {"tanh(f64)", 0x45EB4ADE38134A3Eull, [] { return digestF64(51, [](f64 x) { return tanh(x); }); }},
     {"fmod(f64)", 0x7329D87A8AF6AD7Full,
      [] { return digestF64(32, [](f64 x) { return fmod(x, 0.7) + wrapAngle(x); }); }},
 };

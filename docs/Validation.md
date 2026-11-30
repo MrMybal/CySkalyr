@@ -32,7 +32,7 @@ install + consumer step.
 | Test | Jalon | Content |
 |---|---|---|
 | `cyskalyr_contracts` | 0 | CySokl linkage and version match, strict floating-point environment (no FMA contraction, in the test and in the library), error codes (0x8100 range), constants (bit patterns, relations, units), every scalar helper at compile time (`static_assert`, NaN included), rounding functions and `fmod` **bit for bit against the C library** (400 000 random bit patterns + edge values, per type), `mod` / `wrap` / `pingPong` properties, interpolation properties, ulp arithmetic against `nextafter`, angle helpers |
-| `cyskalyr_scalar_math_regression` | 0 | `sqrt` on both paths against the C library (bit for bit); accuracy in ulps of every f32 function over a strided sweep of all 2^32 bit patterns; accuracy of every f64 function against `long double` (Linux) or the C library (Windows); 5 258 exact mpmath vectors; special values against the C library for all pairs of 34 special inputs; exact `pow` cases; compile-time results equal run-time results; cross-platform digests |
+| `cyskalyr_scalar_math_regression` | 0 | `sqrt` on both paths against the C library (bit for bit); accuracy in ulps of every f32 function over a strided sweep of all 2^32 bit patterns; accuracy of every f64 function against `long double` (Linux) or the C library (Windows); 5 258 exact mpmath vectors; special values against the C library for all pairs of 34 special inputs; exact `pow` cases; compile-time results equal run-time results; cross-platform digests **Jalon 9:** `cbrt` over the same f32 sweep and over 2 000 000 f64 values of every exponent (subnormal numbers included) against `long double`, 494 exact vectors, perfect cubes at every scale, oddness, monotonicity **Jalon 10:** `exp2`, `log2`, `log10`, `log1p`, `tanh` over the f32 sweep and over 2 000 000 f64 values against `long double`, 2 417 exact vectors, every power of two and of ten exact; `ldexp` and `frexp` against a reference built from the integer mantissa (not the C library, whose `ldexp` is wrong on subnormal results under MSVC) |
 | `cyskalyr_simd_layer_regression` | 1 | every operation of `simd/Float4.h` against the same operation written lane by lane (300 000 random lane sets with special values): arithmetic, `sqrt`, `min` / `max` semantics (NaN, signed zeros), comparisons and masks, `select`, swizzles and shuffles, fixed-order horizontal sums, `dot3` / `dot4` / `cross3`, `mulAdd` without fusion; `load3` / `store3` / `load2` / `store2` on exact-size heap blocks (ASan) |
 | `cyskalyr_linear_algebra_regression` | 1 | layout contracts and every vector operation at compile time (`static_assert`, frame handedness included); **Vec4 at run time (SIMD) equals the compile-time results** on 96 generated cases per operation, and equals scalar reference formulas on 200 000 random inputs with special values; dot / cross identities, normalisation accuracy, `normalizeOr` degenerate cases, geometry helpers, i32 and f64 vectors, hashing (`HashMap<IVec3, int>`), stable type names |
 | `cyskalyr_rotation_and_matrix_regression` | 2 | conventions at compile time (sense of rotation, `a * b` applies `b` first, column vectors, Rotator signs and order, exact cardinal angles, layouts); **f32 run-time results (SIMD) equal the compile-time results** for 21 operations on 48 generated cases, and equal the documented scalar formulas on 100 000 random inputs; quaternion algebra against matrices, every branch of matrix -> quaternion, axis-angle and shortest-arc, slerp / nlerp (constant speed, shortest path), Rotator against its definition and against Unreal's closed form, gimbal lock, `sinCosDegrees`, matrix inverses (general, affine, rigid) and singular-matrix reporting, Transform composition against matrices, f64 world transforms 10 million km from the origin |
@@ -40,9 +40,11 @@ install + consumer step.
 | `cyskalyr_geometry_regression` | 3 | shapes at compile time (layouts, empty box as the neutral element, plane winding, exact ray casts); `Aabb` / `Sphere` operations against brute force on random points, `Sphere::fromPoints` always containing its points (radius measured against the optimum); closest points (plane, segment, ray, triangle, pair of segments) against sampled candidates and independent constructions; **oriented boxes: the 15 separating axes against an independent reference** (an edge of one box meets the other, evaluated on slightly grown and shrunk boxes: 20 000 random pairs); ray casts against plane / sphere / box / oriented box / triangle checked by re-evaluating the hit point, degenerate rays (parallel to a face, origin inside, grazing); frustum planes extracted from reversed-depth projections (finite and infinite far plane, both `ClipSpaceY`), against the clip-space definition on random points |
 | `cyskalyr_lwc_regression` | 3 | world f64 to camera f32: error of at most 0.5 ulp of the relative vector at 1e12 cm and beyond, against up to 984 m when the subtraction is done in f32; camera-relative matrices and transforms; **bounds rounded outward** (the f32 box / sphere contains the f64 one, checked exactly); floating origin: exact shifts with power-of-two cells, rebasing without drift, resolution helpers |
 | `cyskalyr_engine_tools_regression` | 7 | pixels, `worldToScreen`, `screenToWorld` and `screenRay` on the three projections and both clip-space Y directions (round trips, orientation, ray origin on the near plane, back to f64 world space); `decompose` / `tryDecompose` (rebuilt matrix, mirrors, zero scales, shear, non-finite input); `closestPoints(segment, triangle | box)` against a minimisation; the ten sphere and capsule sweeps and the box sweep against root finding on the gap between the shapes, in f64 and f32 (hit / miss, time, contact point, normal); `intersect(ray, capsule)`; closed-form cases at compile time; a cross-platform digest |
+| `cyskalyr_physics_tools_regression` | 8 | `raySlabs` and `intersect(RaySlabs, Aabb, maxDistance)` in f64 and f32 against a slab test written with divisions, evaluated on a grown and a shrunk box (120 000 rays, a third of them parallel to one or two pairs of faces); 24 exact cases (rays lying in a face, along an edge, through corners, zeros of both signs, flat and empty boxes, `maxDistance` reached exactly or one ulp short) whose **run-time result equals the compile-time result bit for bit**; `swingTwist` on rotations built from a known swing and a known twist, which must come back; `integrateRotation` against the rotation built with the C library, sixteen small steps against one, body-space velocity, non-finite and vanishing velocities; `orthonormalBasis` orthonormal and oriented on 200 000 normals, the seam `z == 0` and the poles included; a cross-platform digest |
+| `cyskalyr_migration_tools_regression` | 10 | box helpers against the same quantities written from centres and half extents, and a grid of cells in which every point has exactly one owner; `overlaps(triangle, box)` against the distance between the two (closest-point functions of Jalon 7), 40 000 pairs with the grazing ones set aside, degenerate triangles; `intersect(segment, box | triangle)` and `raySlabs(segment)` against the ray queries; `rotationVector` / `fromRotationVector` round trips and their agreement with `integrateRotation`; dual quaternions against the rotation and translation they were built from, products, blends that preserve lengths; sectors that tile the world up to 7e13 cm; every code of the normalised formats, octahedral vectors within 6.4e-5 rad in 32 bits; `CounterRng` independent of the order of the draws, Halton stratification; `kOpenXrFrame`; a cross-platform digest |
 | `cyskalyr_random_and_extras_regression` | 5 | random distributions: ranges, then mean, variance and higher moments within five standard errors on 400 000 samples (uniform, normal, exponential), directions uniform over the circle, the sphere (ten equal-area bands, eight octants), the hemisphere, the cone (uniform in solid angle) and the cosine-weighted hemisphere, rotations uniform over the 3-sphere, points uniform in boxes, balls, triangles and segments, the 24 orders of a four-element shuffle equally often, weighted choice; digests of 2 000 rounds of every distribution for `Pcg32` and `Xoshiro256`; compile time equals run time. `Half`: all 65 536 values exact and round-tripping, float to half against an independent reference on every 1021st of the 2^32 floats and around every tie (all 2^32 with `CYSKALYR_TEST_EXHAUSTIVE=1`). Colours: sRGB curves against their definition in f64, monotonic, inverse of each other, **all 256 byte values round-trip**, HSV, premultiplication. Easing: the 30 functions exact at 0 and 1, relations between In / Out / InOut, monotonic families, continuity, f32 against f64. Splines: Bezier against De Casteljau, derivatives against finite differences, Hermite and Catmull-Rom end conditions |
 | `cyskalyr_example_*` (3) | 6 | the programs of `examples/` return 0 only if their own checks pass (kernel against one-element function on 10 000 boxes, conventions, a cross-platform digest) |
-| `cyskalyr_kernel_parity_regression` | 4 | every batch kernel on **every tier the machine can run**, forced in turn with `cysokl::setMaxCpuBackend`, against the one-element functions: 0 ulp, for every length from 0 to 67 plus 127 to 4099, five offsets, in place or not, on data with zeros of both signs, denormals, huge values, infinities and NaN; culling with points placed on the frustum planes; canaries after every output and exact-size inputs; digests of the expected results; dispatch follows CySokl; four threads running kernels while the tier is switched **Jalon 7:** the same kernels with `KernelArithmetic::Fused` against their fused formulas written with `std::fma` (0 ulp on the tiers that have a fused multiply-add, the exact results on the others), a digest, and a bound on the distance to the exact results |
+| `cyskalyr_kernel_parity_regression` | 4 | every batch kernel on **every tier the machine can run**, forced in turn with `cysokl::setMaxCpuBackend`, against the one-element functions: 0 ulp, for every length from 0 to 67 plus 127 to 4099, five offsets, in place or not, on data with zeros of both signs, denormals, huge values, infinities and NaN; culling with points placed on the frustum planes; canaries after every output and exact-size inputs; digests of the expected results; dispatch follows CySokl; four threads running kernels while the tier is switched **Jalon 7:** the same kernels with `KernelArithmetic::Fused` against their fused formulas written with `std::fma` (0 ulp on the tiers that have a fused multiply-add, the exact results on the others), a digest, and a bound on the distance to the exact results **Jalon 8:** `intersectAabbs` and `overlapAabbs` against `intersect(RaySlabs, Aabb)` and `overlaps(Aabb, Aabb)`, 0 ulp, for every length, through the public functions (inline up to 64 boxes) **and** through the kernel of every tier; rays parallel to faces they start on, arbitrary and special values, empty boxes, boxes touching the query box; canaries after the entry distances and the masks **Jalon 9:** `cullSpheresAndCones` against `overlaps(frustum, sphere) && !facesAway(...)` in exact mode and against the same formula written with `std::fma` in fused mode, with clusters placed exactly on the edge of their cone; `boundsOfPoints` and `maxDistanceSquared` against a loop, with NaN, infinities and zeros of both signs in the data **Jalon 10:** `translatePoints` against the addition, in place or not |
 | `cyskalyr_kernel_symbols` | 4 | object files of `src/kernels/`: each exports only its table accessor; no fused multiply-add instruction; 256-bit registers only in the AVX2 / AVX-512 units, 512-bit only in the AVX-512 unit **Jalon 7:** fused multiply-add instructions required in the three fused units (`Kernels*Fma.cpp`), still forbidden in the exact ones |
 | `cyskalyr_no_exceptions_smoke` | 0 to 7 | the public API compiled with `-fno-exceptions -fno-rtti` / `/EHs-c- /GR-` |
 | `cyskalyr_header_hygiene` | 0 | no OS header in `include/cyskalyr/`; intrinsics only under `include/cyskalyr/simd/` |
@@ -681,6 +683,236 @@ What the Clang run on Linux shows:
 
 Still not verified: macOS; libc++ on Linux (Clang was run with libstdc++); Clang with
 ThreadSanitizer or as a shared build on Linux; the other points listed at the end of Jalon 7.
+
+## Jalons 8 and 9 — 2026-11-30 (version 0.3.0)
+
+What the first two libraries that moved to CySkalyr asked for: the physics engine (Jalon 8:
+bounding-volume queries, swing-twist, integration of an angular velocity, orthonormal basis) and
+the meshlet library (Jalon 9: cube root, culling with a cone of normals, bounds of a cloud of
+points). Additions only: every digest of the earlier milestones is unchanged.
+
+`python scripts/validate.py --wsl`, then `python scripts/build_android.py --run-tests --measure`:
+**every step passes.**
+
+| Configuration | Result |
+|---|---|
+| `msvc-debug`, `msvc-release`, `msvc-asan`, `msvc-shared-debug`, `msvc-release-scalar` | 18/18 pass |
+| `clangcl-release`, `clangcl-asan-ubsan`, `clangcl-shared-asan-ubsan` | 18/18 pass |
+| `g++-debug`, `g++-release`, `g++-asan-ubsan`, `g++-tsan`, `g++-shared-asan-ubsan`, `g++-shared-tsan`, `g++-release-scalar` | 18/18 pass |
+| `clang-release`, `clang-asan-ubsan` (Clang 18.1.3, Linux) | 18/18 pass |
+| install + consumer, static and shared, Windows and Linux | the consumer reports CySkalyr 0.3.0 and calls the new functions |
+| Windows ARM64 (syntax) | every source compiles |
+| Android ARM64 on the device (Meta Quest 3) | 17/17 programs pass, same digests |
+
+New digests, identical on the six toolchains and on ARM64: physics tools `0xB76AE17B2B95E39C`,
+bounding-volume queries `0x53FA02CE4F0F02A1`, clusters `0xF907FADA6E1290D4`, `cbrt(f32)`
+`0x3526A54309AD0D36`, `cbrt(f64)` `0x3D7A62EBD4FFCAF1`.
+
+### Accuracy
+
+| Function | Reference | Result |
+|---|---|---|
+| `intersect(RaySlabs, Aabb)` f64 | slab test with divisions, on a grown and a shrunk box | 60 000 rays, no disagreement, distance error 1.1e-13 |
+| `intersect(RaySlabs, Aabb)` f32 | the same in f64 on the rounded inputs | no disagreement outside 14 grazing rays set aside, distance error 9.9e-5 (distances up to 1 000) |
+| the 24 exact cases (faces, edges, corners, zeros of both signs) | compile-time evaluation | run time equals compile time, bit for bit |
+| `intersectAabbs`, `overlapAabbs` | the one-box functions | 0 ulp, every length, inline path and kernel of every tier |
+| `swingTwist` | the swing and the twist the rotation was built from | components within 8.9e-16 (f64), 2.4e-7 (f32) |
+| `integrateRotation` | the rotation built with the C library; sixteen steps against one | 4.4e-16 in both cases (f64) |
+| `orthonormalBasis` | lengths, right angles, orientation | 5.5e-16 (f64), 2.9e-7 (f32); exact on the axes |
+| `cbrt` f32 | the C library's f64 cube root, one f32 in 509 | 0.5000 ulp |
+| `cbrt` f64 | `long double` (Linux, Android), 2 000 000 values | 0.5000 ulp; 247 of 247 exact vectors correctly rounded |
+| `cullSpheresAndCones`, `boundsOfPoints`, `maxDistanceSquared` | their formulas, and `std::fma` in fused mode | 0 ulp on every tier |
+
+On Windows the f64 cube root is 2 representable values away from the C library's at worst: the
+C library is the one that is off there (the exact vectors and the 80-bit reference agree with
+CySkalyr).
+
+### Speed
+
+One call, in ns (Zen 4 Windows / Zen 4 Linux / Quest 3):
+
+| Operation | Windows | Linux | Android |
+|---|---|---|---|
+| `intersectAabbs`, node of 4 boxes | 6.2 | 4.3 | 9.6 |
+| `intersectAabbs`, node of 8 boxes | 7.0 | 6.0 | 19.6 |
+| `intersectAabbs`, node of 16 boxes | 9.7 | 10.1 | 37.9 |
+| eight `intersect(RaySlabs, Aabb)` | 18.9 | 20.3 | 60.3 |
+| the dispatched kernel on 8 boxes | 16.3 | 19.4 | 58.6 |
+| `overlapAabbs`, node of 8 boxes | 4.6 | 3.1 | 13.8 |
+| eight `overlaps(Aabb, Aabb)` | 8.9 | 10.7 | 65.7 |
+| `swingTwist` | 7.5 | 6.3 | 21.8 |
+| `integrateRotation` | 15.1 | 17.0 | 45.8 |
+| `orthonormalBasis` | 2.9 | 2.2 | 6.4 |
+| `cbrt` f32 (C library) | 17.4 (23.5) | 28.9 (13.2) | 63.7 (9.9) |
+| `cbrt` f64 (C library) | 14.3 (30.8) | 23.6 (13.9) | 63.9 (15.7) |
+
+Arrays of 4 096 elements, ns per element, plain loop then the best tier:
+
+| Kernel | Windows | Linux | Android |
+|---|---|---|---|
+| `intersectAabbs` | 2.29 / 0.22 (x10) | 3.26 / 0.40 (x8) | 7.14 / 2.34 (x3.0) |
+| `overlapAabbs` | 1.12 / 0.17 (x6.5) | 1.43 / 0.26 (x5.4) | 6.32 / 1.57 (x4.0) |
+| `cullSpheresAndCones` | 5.25 / 0.49 (x10.7) | 4.89 / 0.58 (x8.5) | 22.0 / 6.40 (x3.4) |
+| `boundsOfPoints` | 1.75 / 0.08 (x21) | 0.65 / 0.10 (x6.8) | 3.94 / 2.82 (x1.4) |
+| `maxDistanceSquared` | 0.73 / 0.08 (x9.1) | 0.72 / 0.09 (x7.8) | 3.40 / 0.91 (x3.7) |
+
+### Findings worth knowing
+
+- **A dispatched kernel costs about 16 ns per call**, whatever it does (20 ns on Linux, 60 ns on
+  the ARM64 device): the selection, the call through the table, the registers the Windows calling
+  convention makes it save. That is nothing on an array and more than the work itself on the
+  eight boxes of a node. The two bounding-volume queries are therefore inline up to 64 boxes, on
+  the 128-bit layer; the kernels take over beyond. A node of eight boxes costs 6 to 7 ns that
+  way, against 16 to 19 ns through the kernel or with eight one-box tests.
+- **MSVC evaluates NaN comparisons wrongly in constant expressions** (already known, section 2 of
+  SimdAndDeterminism.md) and the other compilers reject a NaN produced there: the ray lying in a
+  face (`0 * infinity`) takes a branch of its own at compile time, with the same result as the
+  NaN at run time. Without it six `static_assert` failed under MSVC only.
+- **MSVC reports "potential divide by 0" (C4723)** on a guarded division once it is inlined with
+  a constant zero (`raySlabs` of an axis-aligned ray): the warning is disabled around that one
+  function.
+- **The symbol check caught a real mistake**: the scalar kernel first took its square root from
+  `<cmath>`, and unoptimised builds emitted `std::sqrt` in the kernel object file. Seven Debug
+  configurations failed on it; the scalar unit now uses the compiler's own square root.
+- **The measurement program was measuring itself**: a test reached through a second function was
+  not inlined by MSVC and paid ten register saves per call. Each loop is now written out.
+- `cbrt` needs four divisions: it is faster than the C library on Windows, 1.7 to 2.2 times
+  slower on Linux, 4 to 6 times slower on the ARM64 device. It is the price of the same bits
+  everywhere and of a correct rounding.
+- On the ARM64 device `boundsOfPoints` brings little over the plain loop (x1.4): Clang already
+  vectorises the loop.
+
+### What is verified at the end of Jalons 8 and 9
+
+- Everything listed at the end of Jalon 7 and of version 0.2.0, re-run on the new tree.
+- The functions of the table "Accuracy" above, on the six toolchains, on x86-64 (scalar, SSE2,
+  SSE4.2, AVX2, AVX-512) and on ARM64 (scalar, NEON), under ASan, UBSan and TSan.
+- The inline path and the kernels of the bounding-volume queries give the same bits.
+
+### What is not verified
+
+- Everything listed as not verified before (macOS, libc++ on Linux, Windows ARM64 beyond a syntax
+  check, ARM64 under sanitizers and on other devices, AVX-512 on Intel).
+- **The new functions inside Cyphys and Cyprism**: they are tested here against their
+  definitions, not yet in the tree traversal or in the culling of those libraries, where the data
+  layout and the call sites decide the real cost.
+- `cbrt(f32)` on all 2^32 inputs: the sweep covers one input in 509. A misrounded f32 result
+  would need the f64 root to fall within 2^-29 of a rounding boundary; none was found.
+- The scalar kernel's square root under MSVC for ARM64 (the syntax check uses clang-cl, which
+  takes the built-in).
+- `boundsOfPoints` and `maxDistanceSquared` skip NaN values by design; whether Cyprism's refit
+  expects exactly that convention is for its migration to confirm.
+
+## Jalon 10 — 2026-11-30 (version 0.4.0)
+
+What the ten migration audits asked for (Cyphys, Cyprism, Cyveyl, CyVekyr, CyPylor, CyPhonyr,
+CyOrbe, CyNodyr, CyNebyr, CyKine), blocks A and B of the plan: five elementary functions and exact
+`ldexp` / `frexp`, box helpers, triangle against box, segment queries, rotation vectors, dual
+quaternions, sectors, GPU packing, counter-based random numbers, Halton, the OpenXR frame, a
+translation kernel. Additions only: every digest of the earlier milestones is unchanged.
+
+`python scripts/validate.py --wsl`, then `python scripts/build_android.py --run-tests --measure`:
+**every step passes.**
+
+| Configuration | Result |
+|---|---|
+| `msvc-debug`, `msvc-release`, `msvc-asan`, `msvc-shared-debug`, `msvc-release-scalar` | 19/19 pass |
+| `clangcl-release`, `clangcl-asan-ubsan`, `clangcl-shared-asan-ubsan` | 19/19 pass |
+| `g++-debug`, `g++-release`, `g++-asan-ubsan`, `g++-tsan`, `g++-shared-asan-ubsan`, `g++-shared-tsan`, `g++-release-scalar` | 19/19 pass |
+| `clang-release`, `clang-asan-ubsan` (Clang 18.1.3, Linux) | 19/19 pass |
+| install + consumer, static and shared, Windows and Linux | the consumer reports CySkalyr 0.4.0 and calls the new functions |
+| Windows ARM64 (syntax) | every source compiles |
+| Android ARM64 on the device (Meta Quest 3) | 18/18 programs pass, same digests |
+
+New digests, identical on the six toolchains and on ARM64: migration tools
+`0xD13EFA2E650322EF`, translation `0x2E732A3616A2618C`, and ten for the elementary functions
+(`exp2`, `log2`, `log10`, `log1p`, `tanh`, in f32 and f64) in `tests/ScalarMathRegression.cpp`.
+
+### Accuracy
+
+| Function | Reference | Result |
+|---|---|---|
+| `exp2`, `log2`, `log10`, `log1p`, `tanh` f32 | the C library's f64 functions, one f32 in 509 | 0.5000 ulp each; 1 207 of 1 207 exact vectors correctly rounded |
+| `exp2` f64 | `long double`, 2 000 000 values | 0.68 ulp; exact for every integer from -1074 to 1023 |
+| `log2` f64 | idem | 0.50 ulp; exact for every power of two |
+| `log10` f64 | idem | 0.50 ulp; exact for 10^0 to 10^22 |
+| `log1p` f64 | idem | 0.66 ulp |
+| `tanh` f64 | idem | 0.80 ulp |
+| `ldexp`, `frexp` | a reference built from the integer mantissa | exact, 400 000 bit patterns, shifts of +-2200 |
+| box helpers | centres and half extents, face by face | exact (`depthInside`), 1e-9 (`distanceSquared`); a point of a grid has exactly one owner |
+| `overlaps(triangle, box)` | the distance between the two shapes | 40 000 pairs (6 870 overlapping), no disagreement, 1 grazing pair set aside |
+| `intersect(segment, box / triangle)`, `raySlabs(segment)` | the ray queries | 60 000 cases, no disagreement; parameters within 1e-9 |
+| `rotationVector`, `fromRotationVector` | the axis and angle they were built from | 1.1e-15; agree with `integrateRotation` |
+| dual quaternions | the rotation and translation they were built from | 1e-9; blends preserve lengths |
+| sectors | the position must come back | exact with a power-of-two size, up to 7e13 cm |
+| normalised integers | every code | all 131 584 codes round-trip; error 0.5 step |
+| octahedral unit vectors | the vector itself | 3.0e-7 rad unpacked, 6.4e-5 rad in 32 bits (0.004 degree) |
+| `CounterRng`, `halton` | the hash of the counter; the fraction in f64 | independent of the order of the draws; one point per interval for 2^k points |
+| `translatePoints` | the addition | 0 ulp on every tier, in place or not |
+
+On Windows the f64 functions are compared with the C library, which is itself up to 2
+representable values away: the 80-bit reference of Linux and Android is the one that measures.
+
+### Speed
+
+One call, in ns (Zen 4 Windows / Zen 4 Linux / Quest 3); the C library in parentheses:
+
+| Function | Windows | Linux | Android |
+|---|---|---|---|
+| `exp2` f32 | 14.0 (29.5) | 19.7 (2.8) | 32.9 (3.9) |
+| `log2` f32 | 11.0 (15.5) | 12.6 (3.0) | 29.4 (4.2) |
+| `log10` f32 | 13.3 (3.5) | 13.3 (6.2) | 28.6 (11.9) |
+| `log1p` f32 | 12.3 (5.7) | 16.0 (10.2) | 29.2 (16.3) |
+| `tanh` f32 | 15.7 (5.5) | 22.5 (19.1) | 34.1 (15.6) |
+| `exp2` f64 | 12.2 (30.0) | 17.3 (4.2) | 29.9 (4.4) |
+| `log2` f64 | 42.3 (4.8) | 55.8 (6.0) | 97.7 (6.4) |
+| `tanh` f64 | 25.2 (8.6) | 33.1 (16.0) | 52.1 (30.9) |
+| `rotationVector` | 16.0 | 11.5 | 29.3 |
+| `overlaps(Triangle, Aabb)` | 29.8 | 35.7 | 77.4 |
+| `intersect(Segment, Aabb)` | 20.7 | 12.0 | 18.2 |
+| `octEncode` + `octDecode` | 13.4 | 7.9 | 13.3 |
+| `packOctSnorm16` | 13.2 | 8.5 | 15.0 |
+| `DualQuat` from parts + `transformPoint` | 8.6 | 6.8 | 21.5 |
+| `sectorOf` | 15.8 | 7.8 | 16.8 |
+| `pcgHash` of four values | 1.5 | 1.7 | 2.1 |
+| `halton`, base 3 | 11.0 | 11.0 | 21.2 |
+
+### Findings worth knowing
+
+- **The C library of MSVC rounds `ldexp` wrongly when the result is subnormal**: 2 384 of 800 000
+  random cases differ from the exact value (none under glibc or bionic). CySkalyr's `ldexp` is
+  checked against a reference built from the integer mantissa instead.
+- **The f32 logarithms first cost 45 ns**: they went through the double-double evaluation the f64
+  overloads need. A plain f64 path gives the same rounded f32 result (the digests did not change)
+  in 10 to 13 ns. The f64 `log2` and `log10` keep the double-double (40 to 55 ns): that is the
+  price of an error below one ulp.
+- The elementary functions are slower than the C library everywhere but `exp2` and `log2` on
+  Windows (1.2 to 7 times, 2 to 8 times on the ARM64 device). They buy the same bits on every
+  machine and at compile time; where neither matters and speed does, the C library remains.
+- A test threshold written as an absolute count failed in the eleven Debug and sanitizer
+  configurations, which run a sixteenth of the cases: thresholds on "how many cases of each kind"
+  are now divided by `kWorkDivisor`. The checks of substance passed everywhere from the first run.
+- `overlaps(triangle, box)` costs 30 to 36 ns (thirteen axes): a voxeliser should reject by
+  bounds first.
+
+### What is verified at the end of Jalon 10
+
+- Everything listed at the end of Jalons 8 and 9, re-run on the new tree.
+- The functions of the table "Accuracy" above, on the six toolchains, on x86-64 and on ARM64,
+  under ASan, UBSan and TSan, at compile time (closed-form cases) and at run time.
+
+### What is not verified
+
+- Everything listed as not verified before (macOS, libc++ on Linux, Windows ARM64 beyond a syntax
+  check, ARM64 under sanitizers and on other devices, AVX-512 on Intel).
+- **The new functions inside the libraries that asked for them.** In particular `pcgHash` is the
+  formula read in CyNebyr's C++ code; its Slang copies were not run here.
+- The animation kernels asked for by CyKine (skinning, TRS to `Mat3x4`, quaternion arrays): **not
+  done**, see the plan.
+- The f32 elementary functions on all 2^32 inputs: the sweep covers one input in 509.
+- `halfUlp` and `packHalf2x16` follow Cyveyl's code; their intended signatures were not in its
+  report. `halton` is correctly rounded, which Cyveyl's loop in f32 is not: its jitter sequence
+  changes in the last bit.
 
 ## Exhaustive f32 sweep — 2026-11-29
 

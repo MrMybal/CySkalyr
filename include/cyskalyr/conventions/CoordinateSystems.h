@@ -13,6 +13,7 @@
 //   kUnityFrame      left         +X      +Y    +Z        m
 //   kGltfFrame       right        -X      +Y    +Z        m       (glTF 2.0: +Y up, +Z front)
 //   kBlenderFrame    right        +X      +Z    +Y        m       (+Y is away from the front view)
+//   kOpenXrFrame     right        +X      +Y    -Z        m       (headset and controller poses)
 //
 // What is exact: the axis permutation and the sign changes. The change of unit is ONE correctly
 // rounded operation per component (a division by 100 toward metres, a multiplication by 100
@@ -72,7 +73,12 @@ inline constexpr FrameConvention kGltfFrame{{1, 2, 0}, {-1, 1, 1}, 100.0};
 /// Blender: x = right, y = forward (away from the front view), z = up; metres; right-handed.
 inline constexpr FrameConvention kBlenderFrame{{1, 0, 2}, {1, 1, 1}, 100.0};
 
+/// OpenXR (reference spaces, poses of the headset and of the controllers): x = right, y = up,
+/// z = backward (the user looks along -z); metres; right-handed.
+inline constexpr FrameConvention kOpenXrFrame{{1, 2, 0}, {1, 1, -1}, 100.0};
+
 static_assert(kCyngineFrame.isValid() && kUnityFrame.isValid() && kGltfFrame.isValid() && kBlenderFrame.isValid());
+static_assert(kOpenXrFrame.isValid() && kOpenXrFrame.handedness() == -1);
 static_assert(kCyngineFrame.handedness() == 1 && kUnityFrame.handedness() == 1);
 static_assert(kGltfFrame.handedness() == -1 && kBlenderFrame.handedness() == -1);
 

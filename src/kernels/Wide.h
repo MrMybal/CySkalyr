@@ -19,8 +19,9 @@
 // library or from the public headers is used. scripts/check_kernel_symbols.py checks the
 // resulting object files.
 //
-// Determinism: only IEEE-754 additions, subtractions, multiplications, comparisons and
-// conversions, in the order written by KernelsImpl.inl; never an approximate reciprocal, and no
+// Determinism: only IEEE-754 additions, subtractions, multiplications, square roots (correctly
+// rounded: sqrtps and its equivalents), comparisons and conversions, in the order written by
+// KernelsImpl.inl; never an approximate reciprocal or reciprocal square root, and no
 // fused multiply-add: every instruction set therefore returns the same bits.
 //
 // The fused units (CYSKALYR_KERNEL_FUSED) are the opt-in exception (KernelArithmetic::Fused in
@@ -34,7 +35,19 @@
 #include <cstddef>
 #include <cstdint>
 
-#if CYSKALYR_KERNEL_ISA_SSE || CYSKALYR_KERNEL_ISA_AVX2 || CYSKALYR_KERNEL_ISA_AVX512
+#if CYSKALYR_KERNEL_ISA_SCALAR
+// The scalar unit takes its square root from the compiler, not from <cmath>: std::sqrt is an
+// inline function, and an unoptimised build would emit it in this object file (the isolation rule
+// above; scripts/check_kernel_symbols.py catches it). GCC and Clang have a built-in; MSVC goes
+// through the one-lane form of the intrinsic of its architecture, which the baseline has.
+#if defined(_MSC_VER) && !defined(__clang__)
+#if defined(_M_ARM64)
+#include <arm64_neon.h>
+#else
+#include <immintrin.h>
+#endif
+#endif
+#elif CYSKALYR_KERNEL_ISA_SSE || CYSKALYR_KERNEL_ISA_AVX2 || CYSKALYR_KERNEL_ISA_AVX512
 #include <immintrin.h>
 #elif CYSKALYR_KERNEL_ISA_NEON
 #if defined(_MSC_VER) && !defined(__clang__)
@@ -87,6 +100,47 @@ CYSKALYR_KERNEL_INLINE MaskF orM(MaskF a, MaskF b) noexcept {
 /// One bit per lane, lane 0 in bit 0.
 CYSKALYR_KERNEL_INLINE unsigned bitsM(MaskF m) noexcept {
     return m;
+}
+CYSKALYR_KERNEL_INLINE WideF subF(WideF a, WideF b) noexcept {
+    return a - b;
+}
+/// a > b ? a : b in every lane: `b` when either is NaN, and when both are zeros.
+CYSKALYR_KERNEL_INLINE WideF maxF(WideF a, WideF b) noexcept {
+    return a > b ? a : b;
+}
+/// b > a ? a : b in every lane: `b` when either is NaN, and when both are zeros.
+CYSKALYR_KERNEL_INLINE WideF minF(WideF a, WideF b) noexcept {
+    return b > a ? a : b;
+}
+/// Lanes where a >= b (false when either is NaN).
+CYSKALYR_KERNEL_INLINE MaskF cmpGeF(WideF a, WideF b) noexcept {
+    return a >= b ? 1u : 0u;
+}
+CYSKALYR_KERNEL_INLINE MaskF andM(MaskF a, MaskF b) noexcept {
+    return a & b;
+}
+/// `a` in the lanes of the mask, `b` in the others.
+CYSKALYR_KERNEL_INLINE WideF selectF(MaskF m, WideF a, WideF b) noexcept {
+    return m != 0 ? a : b;
+}
+/// The first `n` lanes from memory (0 < n < kLanes) and zeros in the others; nothing is read past
+/// p[n - 1]. (With one lane there is never a partial vector: these two are not reached.)
+CYSKALYR_KERNEL_INLINE WideF loadPartialF(const float* p, std::size_t) noexcept {
+    return *p;
+}
+/// The first `n` lanes to memory (0 < n < kLanes); nothing is written past p[n - 1].
+CYSKALYR_KERNEL_INLINE void storePartialF(float* p, std::size_t, WideF v) noexcept {
+    *p = v;
+}
+/// Correctly rounded square root of every lane.
+CYSKALYR_KERNEL_INLINE WideF sqrtF(WideF a) noexcept {
+#if !defined(_MSC_VER) || defined(__clang__)
+    return __builtin_sqrtf(a);
+#elif defined(_M_ARM64)
+    return vgetq_lane_f32(vsqrtq_f32(vdupq_n_f32(a)), 0);
+#else
+    return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(a)));
+#endif
 }
 inline constexpr std::size_t kLanesA = kLanes;
 using WideA = WideF;
@@ -252,6 +306,36 @@ CYSKALYR_KERNEL_INLINE MaskF orM(MaskF a, MaskF b) noexcept {
 CYSKALYR_KERNEL_INLINE unsigned bitsM(MaskF m) noexcept {
     return static_cast<unsigned>(m);
 }
+CYSKALYR_KERNEL_INLINE WideF subF(WideF a, WideF b) noexcept {
+    return _mm512_sub_ps(a, b);
+}
+// maxps / minps return their SECOND operand when either is NaN and when both are zeros: exactly
+// "a > b ? a : b" and "b > a ? a : b".
+CYSKALYR_KERNEL_INLINE WideF maxF(WideF a, WideF b) noexcept {
+    return _mm512_max_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF minF(WideF a, WideF b) noexcept {
+    return _mm512_min_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskF cmpGeF(WideF a, WideF b) noexcept {
+    return _mm512_cmp_ps_mask(a, b, _CMP_GE_OQ);
+}
+CYSKALYR_KERNEL_INLINE MaskF andM(MaskF a, MaskF b) noexcept {
+    return static_cast<MaskF>(static_cast<unsigned>(a) & static_cast<unsigned>(b));
+}
+CYSKALYR_KERNEL_INLINE WideF selectF(MaskF m, WideF a, WideF b) noexcept {
+    return _mm512_mask_blend_ps(m, b, a);
+}
+// Masked loads and stores do not touch (and do not fault on) the lanes left out.
+CYSKALYR_KERNEL_INLINE WideF loadPartialF(const float* p, std::size_t n) noexcept {
+    return _mm512_maskz_loadu_ps(static_cast<__mmask16>((1u << n) - 1u), p);
+}
+CYSKALYR_KERNEL_INLINE void storePartialF(float* p, std::size_t n, WideF v) noexcept {
+    _mm512_mask_storeu_ps(p, static_cast<__mmask16>((1u << n) - 1u), v);
+}
+CYSKALYR_KERNEL_INLINE WideF sqrtF(WideF a) noexcept {
+    return _mm512_sqrt_ps(a);
+}
 #elif CYSKALYR_KERNEL_ISA_AVX2
 CYSKALYR_KERNEL_INLINE MaskF cmpGtF(WideF a, WideF b) noexcept {
     return _mm256_cmp_ps(a, b, _CMP_GT_OQ);
@@ -262,6 +346,37 @@ CYSKALYR_KERNEL_INLINE MaskF orM(MaskF a, MaskF b) noexcept {
 CYSKALYR_KERNEL_INLINE unsigned bitsM(MaskF m) noexcept {
     return static_cast<unsigned>(_mm256_movemask_ps(m));
 }
+CYSKALYR_KERNEL_INLINE WideF subF(WideF a, WideF b) noexcept {
+    return _mm256_sub_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF maxF(WideF a, WideF b) noexcept {
+    return _mm256_max_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF minF(WideF a, WideF b) noexcept {
+    return _mm256_min_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskF cmpGeF(WideF a, WideF b) noexcept {
+    return _mm256_cmp_ps(a, b, _CMP_GE_OQ);
+}
+CYSKALYR_KERNEL_INLINE MaskF andM(MaskF a, MaskF b) noexcept {
+    return _mm256_and_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF selectF(MaskF m, WideF a, WideF b) noexcept {
+    return _mm256_blendv_ps(b, a, m);
+}
+/// All ones in the first `n` 32-bit lanes.
+CYSKALYR_KERNEL_INLINE __m256i firstLanes(std::size_t n) noexcept {
+    return _mm256_cmpgt_epi32(_mm256_set1_epi32(static_cast<int>(n)), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+}
+CYSKALYR_KERNEL_INLINE WideF loadPartialF(const float* p, std::size_t n) noexcept {
+    return _mm256_maskload_ps(p, firstLanes(n));
+}
+CYSKALYR_KERNEL_INLINE void storePartialF(float* p, std::size_t n, WideF v) noexcept {
+    _mm256_maskstore_ps(p, firstLanes(n), v);
+}
+CYSKALYR_KERNEL_INLINE WideF sqrtF(WideF a) noexcept {
+    return _mm256_sqrt_ps(a);
+}
 #else
 CYSKALYR_KERNEL_INLINE MaskF cmpGtF(WideF a, WideF b) noexcept {
     return _mm_cmpgt_ps(a, b);
@@ -271,6 +386,41 @@ CYSKALYR_KERNEL_INLINE MaskF orM(MaskF a, MaskF b) noexcept {
 }
 CYSKALYR_KERNEL_INLINE unsigned bitsM(MaskF m) noexcept {
     return static_cast<unsigned>(_mm_movemask_ps(m));
+}
+CYSKALYR_KERNEL_INLINE WideF subF(WideF a, WideF b) noexcept {
+    return _mm_sub_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF maxF(WideF a, WideF b) noexcept {
+    return _mm_max_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF minF(WideF a, WideF b) noexcept {
+    return _mm_min_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskF cmpGeF(WideF a, WideF b) noexcept {
+    return _mm_cmpge_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskF andM(MaskF a, MaskF b) noexcept {
+    return _mm_and_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF selectF(MaskF m, WideF a, WideF b) noexcept {
+    return _mm_or_ps(_mm_and_ps(m, a), _mm_andnot_ps(m, b));
+}
+CYSKALYR_KERNEL_INLINE WideF loadPartialF(const float* p, std::size_t n) noexcept {
+    float padded[4] = {};
+    for (std::size_t k = 0; k < n; ++k) {
+        padded[k] = p[k];
+    }
+    return _mm_loadu_ps(padded);
+}
+CYSKALYR_KERNEL_INLINE void storePartialF(float* p, std::size_t n, WideF v) noexcept {
+    float lanes[4];
+    _mm_storeu_ps(lanes, v);
+    for (std::size_t k = 0; k < n; ++k) {
+        p[k] = lanes[k];
+    }
+}
+CYSKALYR_KERNEL_INLINE WideF sqrtF(WideF a) noexcept {
+    return _mm_sqrt_ps(a);
 }
 #endif
 
@@ -468,6 +618,43 @@ CYSKALYR_KERNEL_INLINE MaskF orM(MaskF a, MaskF b) noexcept {
 CYSKALYR_KERNEL_INLINE unsigned bitsM(MaskF m) noexcept {
     static const std::uint32_t kWeights[4] = {1u, 2u, 4u, 8u};
     return vaddvq_u32(vandq_u32(m, vld1q_u32(kWeights)));
+}
+CYSKALYR_KERNEL_INLINE WideF subF(WideF a, WideF b) noexcept {
+    return vsubq_f32(a, b);
+}
+// Written as a comparison and a selection: vmaxq_f32 / vminq_f32 treat NaN and signed zeros
+// differently from "a > b ? a : b", which is the contract (and what maxps / minps do on x86).
+CYSKALYR_KERNEL_INLINE WideF maxF(WideF a, WideF b) noexcept {
+    return vbslq_f32(vcgtq_f32(a, b), a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF minF(WideF a, WideF b) noexcept {
+    return vbslq_f32(vcltq_f32(a, b), a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskF cmpGeF(WideF a, WideF b) noexcept {
+    return vcgeq_f32(a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskF andM(MaskF a, MaskF b) noexcept {
+    return vandq_u32(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF selectF(MaskF m, WideF a, WideF b) noexcept {
+    return vbslq_f32(m, a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF loadPartialF(const float* p, std::size_t n) noexcept {
+    float padded[4] = {};
+    for (std::size_t k = 0; k < n; ++k) {
+        padded[k] = p[k];
+    }
+    return vld1q_f32(padded);
+}
+CYSKALYR_KERNEL_INLINE void storePartialF(float* p, std::size_t n, WideF v) noexcept {
+    float lanes[4];
+    vst1q_f32(lanes, v);
+    for (std::size_t k = 0; k < n; ++k) {
+        p[k] = lanes[k];
+    }
+}
+CYSKALYR_KERNEL_INLINE WideF sqrtF(WideF a) noexcept {
+    return vsqrtq_f32(a);
 }
 inline constexpr std::size_t kLanesA = kLanes;
 using WideA = WideF;

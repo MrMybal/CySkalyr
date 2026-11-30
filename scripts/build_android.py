@@ -38,6 +38,8 @@ TEST_BINARIES = [
     "cyskalyr_linear_algebra_regression", "cyskalyr_rotation_and_matrix_regression",
     "cyskalyr_conventions_regression", "cyskalyr_geometry_regression", "cyskalyr_lwc_regression",
     "cyskalyr_engine_tools_regression",
+    "cyskalyr_physics_tools_regression",
+    "cyskalyr_migration_tools_regression",
     "cyskalyr_random_and_extras_regression", "cyskalyr_kernel_parity_regression", "cyskalyr_no_exceptions_smoke",
     "cyskalyr_example_CameraAndCulling", "cyskalyr_example_TransformsAndConventions",
     "cyskalyr_example_DeterministicRandomAndCurves",

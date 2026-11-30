@@ -50,14 +50,14 @@ const Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));
 
 | Module | Contenu |
 |---|---|
-| `core/` | scalaires, angles, comparaisons en ulps, `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `exp` `log` `pow` `sqrt` déterministes |
+| `core/` | scalaires, angles, comparaisons en ulps, `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `exp` `exp2` `log` `log2` `log10` `log1p` `pow` `sqrt` `cbrt` `tanh` déterministes, `ldexp` / `frexp` exacts |
 | `simd/` | `Float4`, `Mask4` : SSE2, NEON ou scalaire, mêmes résultats |
-| `linear/` | `Vec2/3/4`, `IVec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, `Rotator` et leurs homologues f64 ; décomposition de matrice |
+| `linear/` | `Vec2/3/4`, `IVec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, `Rotator` et leurs homologues f64 ; décomposition de matrice, swing-twist, vecteurs de rotation, intégration d'une vitesse angulaire, quaternions duaux |
 | `conventions/` | matrices de vue, projections à profondeur inversée, pixels et rayons de picking, conversions vers les repères glTF / Unity / Blender / Unreal |
-| `geom/` | `Aabb`, `Sphere`, `Plane`, `Ray`, `Segment`, `Triangle`, `Capsule`, `Obb`, `Frustum`, lancers de rayon, points les plus proches, balayages de sphère / capsule / boîte |
-| `lwc/` | monde f64 vers caméra f32, bornes conservatrices, origine flottante |
-| `batch/` | noyaux sur tableaux (transformations, produits de matrices, positions relatives à la caméra, culling par frustum) avec dispatch à l'exécution ; multiplication-addition fusionnée sur demande, appel par appel |
-| `random/` | lois uniforme, normale, exponentielle, directions, rotations, points dans des formes, mélange, tirage pondéré |
+| `geom/` | `Aabb`, `Sphere`, `Plane`, `Ray`, `Segment`, `Triangle`, `Capsule`, `Obb`, `Frustum`, lancers de rayon (aussi avec un rayon préparé pour de nombreuses boîtes), points les plus proches, balayages de sphère / capsule / boîte, cône de normales d'un meshlet |
+| `lwc/` | monde f64 vers caméra f32, bornes conservatrices, origine flottante, coordonnées de secteur 64 bits |
+| `batch/` | noyaux sur tableaux (transformations, produits de matrices, positions relatives à la caméra, culling par frustum avec ou sans cône de normales, bornes d'un nuage de points, un rayon ou une boîte contre de nombreuses boîtes) avec dispatch à l'exécution ; multiplication-addition fusionnée sur demande, appel par appel |
+| `random/` | lois uniforme, normale, exponentielle, directions, rotations, points dans des formes, mélange, tirage pondéré ; hachage de compteur sans état (identique dans un shader), Halton |
 | `extra/` | `Color` / `Color8` (sRGB exact), flottants `Half`, fonctions d'accélération et splines |
 
 ## Construire
@@ -79,7 +79,7 @@ cmake --build build/release && ctest --test-dir build/release
 Depuis un autre projet :
 
 ```cmake
-find_package(CySkalyr 0.2 CONFIG REQUIRED)
+find_package(CySkalyr 0.4 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr)
 ```
 
@@ -105,7 +105,7 @@ anglais.
 
 ## État
 
-Version 0.2.0. Vérifiée sous Windows x64 (MSVC, clang-cl) et Linux x64 (GCC, Clang), avec les
+Version 0.4.0. Vérifiée sous Windows x64 (MSVC, clang-cl) et Linux x64 (GCC, Clang), avec les
 sanitizers, en statique et en partagé, et sur un appareil Android ARM64 (NEON), avec partout les
 mêmes empreintes de résultats. Non vérifié : macOS (jamais construit), Windows ARM64 au-delà d'un
 contrôle syntaxique. L'état exact est dans

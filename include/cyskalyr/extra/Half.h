@@ -27,6 +27,7 @@
 #include "cysokl/hash/Hasher.h"
 #include "cysokl/types/TypeId.h"
 
+#include <limits>
 #include <type_traits>
 
 namespace cyskalyr {
@@ -152,6 +153,35 @@ struct HalfVec4 {
 };
 
 static_assert(sizeof(HalfVec2) == 4 && sizeof(HalfVec3) == 6 && sizeof(HalfVec4) == 8);
+
+// ---------------------------------------------------------------------------------------------------
+// Two halves in one word, precision of a half
+// ---------------------------------------------------------------------------------------------------
+/// `x` and `y` as two half floats in one u32, `x` in the low 16 bits (packHalf2x16 of GLSL).
+[[nodiscard]] constexpr u32 packHalf2x16(f32 x, f32 y) noexcept {
+    return static_cast<u32>(floatToHalfBits(x)) | (static_cast<u32>(floatToHalfBits(y)) << 16);
+}
+[[nodiscard]] constexpr u32 packHalf2x16(const Vec2& value) noexcept {
+    return packHalf2x16(value.x, value.y);
+}
+[[nodiscard]] constexpr Vec2 unpackHalf2x16(u32 packed) noexcept {
+    return {halfBitsToFloat(static_cast<u16>(packed & 0xFFFFu)), halfBitsToFloat(static_cast<u16>(packed >> 16))};
+}
+
+/// The spacing of the half floats at `value`: the distance from the half nearest to `value` to
+/// the next one away from zero (to the previous one at the largest finite half). Half of it
+/// bounds the error of a conversion to half. Infinity when `value` does not fit in a half, or is
+/// not a number.
+[[nodiscard]] constexpr f32 halfUlp(f32 value) noexcept {
+    const u16 bits = static_cast<u16>(floatToHalfBits(value) & 0x7FFFu);
+    if (bits >= 0x7C00u) {
+        return std::numeric_limits<f32>::infinity();
+    }
+    if (bits >= 0x7BFFu) {
+        return halfBitsToFloat(0x7BFFu) - halfBitsToFloat(0x7BFEu);
+    }
+    return halfBitsToFloat(static_cast<u16>(bits + 1u)) - halfBitsToFloat(bits);
+}
 
 } // namespace cyskalyr
 

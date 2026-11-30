@@ -5,7 +5,8 @@
 >
 > **État : conventions validées le 2026-11-29** (section 4, choix recommandés retenus tels quels).
 > L'implémentation a suivi la feuille de route de la section 6, jalon par jalon : **les jalons 0 à 7
-> sont terminés** (état détaillé en section 8, preuves dans [Validation.md](Validation.md)).
+> sont terminés**, ainsi que les jalons 8, 9 et 10 ajoutés à la demande des bibliothèques en
+> cours de migration (état détaillé en section 8, preuves dans [Validation.md](Validation.md)).
 
 ---
 
@@ -25,7 +26,15 @@ Cyngine Core (modules, jobs, mémoire, scène, rendu...)
   dispatch à l'exécution, LWC (monde f64 → caméra f32, changement d'origine), distributions
   aléatoires sur `cysokl::Pcg32`, intégration socle (`hash()`, `CY_STABLE_TYPE_NAME`) ; depuis
   le jalon 7 : pixels et rayons de picking, décomposition de matrice, tests balayés (sphère,
-  capsule, boîte), multiplication-addition fusionnée sur demande dans les noyaux.
+  capsule, boîte), multiplication-addition fusionnée sur demande dans les noyaux ; depuis les
+  jalons 8 et 9, ce que Cyphys et Cyprism ont demandé en migrant : rayon préparé et requêtes sur
+  les boîtes d'un nœud de hiérarchie, swing-twist, intégration d'une vitesse angulaire, base
+  orthonormée, racine cubique, culling de sphères avec cône de normales, bornes d'un nuage de
+  points.
+* **Rôle dans l'écosystème** : CySkalyr est la base mathématique commune de toutes les
+  bibliothèques Cyngine (décision du 2026-11-30), et plus seulement de Cyngine Core. Une
+  bibliothèque qui a besoin d'une fonction absente la demande ici au lieu de la réécrire chez
+  elle. Le repère ne change pas : +X avant, +Y droite, +Z haut, main gauche, 1 unité = 1 cm.
 * **Ne fait PAS** : aucune détection CPU, macro `CY_*`, primitif, PRNG ou conteneur redéfini
   (tout vient de CySokl) ; pas de physique, d'animation (courbes à clés, squelettes), de
   structures spatiales (BVH, octree), de science des couleurs avancée, de sérialisation.
@@ -100,7 +109,7 @@ CySkalyr/
 │   │   ├── Scalar.h                                 # min/max/clamp/saturate/lerp/remap/smoothstep...
 │   │   ├── Approx.h                                 # nearlyEqual (abs/rel), ulpDistance, nearlyEqualUlps
 │   │   ├── Angle.h                                  # radians/degrees, _deg, wrapAngle, deltaAngle
-│   │   └── Math.h                                   # sqrt, sin, cos, tan, asin, acos, atan, atan2, exp, log, pow
+│   │   └── Math.h                                   # sqrt, cbrt, sin, cos, tan, asin, acos, atan, atan2, exp, log, pow
 │   ├── simd/                                        # SEULS headers autorisés à inclure des intrinsics
 │   │   ├── Simd.h                                   # choix du backend inline : SSE2 | NEON | scalaire
 │   │   └── Float4.h                                 # Float4, Mask4 (+ Int4 si nécessaire)
@@ -109,26 +118,30 @@ CySkalyr/
 │   │   ├── Quat.h, Rotator.h
 │   │   ├── Mat3.h, Mat4.h, Mat3x4.h
 │   │   ├── Transform.h
-│   │   └── Decomposition.h                          # matrice -> translation, rotation, échelle
+│   │   ├── Decomposition.h                          # matrice -> translation, rotation, échelle
+│   │   └── DualQuat.h                               # rotation + translation, mélange sans perte de volume
 │   ├── conventions/
 │   │   ├── Projection.h                             # lookBasis, lookAt, viewMatrix, perspective / ortho reversed-Z
 │   │   ├── Screen.h                                 # Viewport, pixels <-> NDC, worldToScreen, screenRay
 │   │   └── CoordinateSystems.h                      # conversions glTF, Unity, Blender (axes + unités)
 │   ├── lwc/
-│   │   └── WorldCoords.h                            # monde f64 -> caméra f32, changement d'origine
+│   │   ├── WorldCoords.h                            # monde f64 -> caméra f32, changement d'origine
+│   │   └── Sectors.h                                # coordonnées de secteur i64
 │   ├── geom/
 │   │   ├── Aabb.h, Sphere.h, Plane.h, Obb.h, Frustum.h
 │   │   ├── Ray.h                                    # Ray + Segment
 │   │   ├── Triangle.h                               # Triangle + Capsule, points les plus proches
 │   │   ├── Intersections.h                          # lancers de rayon, classification par un plan
-│   │   └── Sweeps.h                                 # sphère, capsule ou boîte en translation
+│   │   ├── Sweeps.h                                 # sphère, capsule ou boîte en translation
+│   │   └── NormalCone.h                             # cône de normales d'un groupe de triangles
 │   ├── batch/
 │   │   ├── Kernels.h                                # API par lots (pointeurs + tailles, SoA / AoS)
 │   │   └── Dispatch.h                               # selectKernels, activeKernelBackend, hasKernelBackend
 │   ├── random/
-│   │   └── Distributions.h                          # sur cysokl::Pcg32 / Xoshiro256
+│   │   ├── Distributions.h                          # sur cysokl::Pcg32 / Xoshiro256
+│   │   └── Sequences.h                              # hachage de compteur sans état, Halton
 │   └── extra/                                       # selon la convention 8
-│       ├── Color.h, Curves.h, Half.h
+│       ├── Color.h, Curves.h, Half.h, Packing.h
 ├── src/
 │   ├── core/Version.cpp
 │   ├── batch/Dispatch.cpp                           # table de pointeurs choisie une fois
@@ -154,6 +167,8 @@ CySkalyr/
 │   ├── GeometryRegression.cpp
 │   ├── LwcRegression.cpp
 │   ├── EngineToolsRegression.cpp                    # écran, décomposition, distances, balayages
+│   ├── PhysicsToolsRegression.cpp                   # rayon préparé, swing-twist, intégration, base
+│   ├── MigrationToolsRegression.cpp                 # boîtes, segments, secteurs, codage, quaternions duaux
 │   ├── KernelParityRegression.cpp
 │   ├── RandomAndExtrasRegression.cpp
 │   ├── NoExceptionsSmoke.cpp
@@ -317,7 +332,7 @@ le monde, f32 relatif à la caméra pour le rendu.**
 | `Segment`, `Triangle`, `Capsule` | Dedans | nécessaires aux tests d'intersection (rayon-triangle) et aux personnages |
 | Vecteurs entiers `IVec2/3/4` | Dedans, minimal | coordonnées de tuiles, tailles de viewport |
 | Quaternions duaux | Dehors | utile seulement au skinning, à traiter avec l'animation |
-| Secteurs `i64` | Dehors pour 0.1 | voir 4.6 |
+| Secteurs `i64` | Dehors pour 0.1, **ajoutés au jalon 10** (`lwc/Sectors.h`) | cinq bibliothèques en avaient chacune une variante incompatible ; ils nomment des régions et ne remplacent pas l'origine flottante de 4.6 |
 
 ### 4.9 Déterminisme et tolérances ✅ (point ajouté)
 
@@ -431,6 +446,10 @@ tailles et alignements sont figés par `static_assert` dans les headers.
 | `multiplyMat4`, `multiplyMat3x4` | deux tableaux de matrices → un tableau |
 | `worldToCameraRelative` | positions f64 (SoA ou `DVec3`) − origine → `Vec3` f32 |
 | `cullAabbs`, `cullSpheres` | boîtes ou sphères SoA contre un `Frustum` → masque de bits |
+| `cullSpheresAndCones` | sphères et cônes de normales SoA contre un `Frustum` et un point de vue → masque |
+| `intersectAabbs`, `overlapAabbs` | un rayon préparé, ou une boîte, contre des boîtes SoA par coins → masque (et distances d'entrée) ; en ligne jusqu'à 64 boîtes |
+| `boundsOfPoints`, `maxDistanceSquared` | points SoA → boîte englobante, plus grande distance au carré à un centre |
+| `translatePoints` | points SoA + décalage → points SoA (changement d'origine) |
 
 Toutes les fonctions acceptent des tailles quelconques (queue traitée sans lecture hors
 tableau), des pointeurs non alignés, et documentent le recouvrement autorisé.
@@ -546,6 +565,104 @@ Ajouts demandés après le bilan du jalon 6 (ce qu'un moteur réclame le plus t�
   contrôle du code machine (FMA présent dans les unités fusionnées, absent ailleurs) ; mesure du
   gain dans `cyskalyr_measurements`.
 
+### Jalon 8 — Ce que Cyphys a demandé : hiérarchies de boîtes et articulations ✅
+Manques relevés par l'audit de migration du moteur physique.
+* [x] `geom/Ray.h` : `RaySlabs` (origine, inverse de la direction, +infini là où la direction est
+  nulle) et `raySlabs(rayon)` ; `geom/Intersections.h` : `intersect(RaySlabs, Aabb, distanceMax)`,
+  sans division.
+* [x] `batch/Kernels.h` : `ConstBoundsSoa` (boîtes par coins), `intersectAabbs` (un rayon contre N
+  boîtes : masque et distances d'entrée), `overlapAabbs` (une boîte contre N boîtes).
+* [x] `linear/Quat.h` : `swingTwist(q, axe)` (q == swing * twist) et
+  `integrateRotation(q, vitesseAngulaire, dt)` (application exponentielle, vitesse en repère monde).
+* [x] `linear/Vec3.h` : `orthonormalBasis(normale)`, sans racine ni branchement.
+* Écarts par rapport à la demande : jusqu'à 64 boîtes, les deux requêtes s'exécutent en ligne sur
+  la couche 128 bits au lieu de passer par le dispatch, parce qu'un appel réparti coûte environ
+  16 ns et le test d'un nœud de huit boîtes environ 7 ns ; au-delà, elles passent par les noyaux.
+  `mulAddFloat`, `dotFloat`, `deterministicSum` et `SectorCoord` ne sont pas repris, comme
+  l'agent de Cyphys le proposait.
+* **Validation** : `PhysicsToolsRegression.cpp` (rayon préparé contre un test écrit avec des
+  divisions, 24 cas exacts identiques à la compilation et à l'exécution, swing-twist retrouvé à
+  partir d'une rotation construite, intégration contre la rotation bâtie avec la bibliothèque C,
+  base orthonormée) ; `KernelParityRegression.cpp` étendu (les deux requêtes par la fonction
+  publique et par le noyau de chaque palier, toutes les longueurs).
+
+### Jalon 9 — Ce que Cyprism a demandé : groupes de triangles ✅
+Manques relevés par l'audit de migration de la bibliothèque de meshlets.
+* [x] `core/Math.h` : `cbrt(f32)`, `cbrt(f64)`, correctement arrondies, de tout signe.
+* [x] `geom/NormalCone.h` : `NormalCone` et `facesAway(cône, sphère, point de vue)`.
+* [x] `batch/Kernels.h` : `ConstConeSoa`, `cullSpheresAndCones` (frustum et cône de normales en
+  une passe, exact ou fusionné), `boundsOfPoints` (NaN ignorés, zéro rendu en +0) et
+  `maxDistanceSquared`.
+* Écarts par rapport à la demande : le point de vue s'appelle `viewpoint` ; `boundsOfPoints`
+  ignore un NaN coordonnée par coordonnée (les autres coordonnées du point comptent) ;
+  `SectorCoord` n'est pas ajouté : un `DVec3` résout 0,1 mm jusqu'à 3 unités astronomiques
+  (convention 4.6), ce qui couvre les secteurs.
+* **Validation** : `ScalarMathRegression.cpp` étendu (`cbrt` sur le balayage f32, sur deux
+  millions de f64 contre `long double`, 494 vecteurs exacts, cubes parfaits, imparité,
+  monotonie) ; `KernelParityRegression.cpp` étendu (les trois noyaux sur chaque palier, mode
+  fusionné contre la formule écrite avec `std::fma`, groupes placés exactement au bord de leur
+  cône, NaN, infinis et zéros des deux signes).
+
+### Jalon 10 — Manques relevés par les dix audits de migration ✅
+Synthèse des rapports d'audit de Cyphys, Cyprism, Cyveyl, CyVekyr, CyPylor, CyPhonyr, CyOrbe,
+CyNodyr, CyNebyr et CyKine (2026-11-30), blocs A et B validés le même jour. Convention confirmée
+pour tout l'écosystème : repère d'Unreal (+X avant, +Y droite, +Z haut, main gauche), 1 unité =
+1 cm ; chaque bibliothèque l'adopte en interne et ne convertit qu'à ses entrées et sorties
+externes.
+
+**A. Ajouts sans décision de convention**
+* [x] `core/Math.h` : `exp2`, `log2`, `log10`, `log1p`, `tanh` (Cyveyl, CyPhonyr), `ldexp` et
+  `frexp` exacts (Cyveyl).
+* [x] `geom/Aabb.h` : `containsHalfOpen`, `overlapsInterior`, `distanceSquared(boîte, boîte)`,
+  `depthInside` (CyNodyr).
+* [x] `geom/` : `overlaps(triangle, boîte)` par axes séparateurs, `intersect(segment, triangle)`,
+  `intersect(segment, boîte)` et `raySlabs(segment)`, en paramètres dans [0, 1] (CyVekyr).
+* [x] `linear/Quat.h` : `rotationVector(q)` et `fromRotationVector(v)` (CyKine).
+* [x] `linear/Vec3.h` : `projectOnPlane(v, normaleUnitaire)` et `normalizeOr(v, repli, longueurMin)`.
+* [x] `conventions/CoordinateSystems.h` : `kOpenXrFrame` (CyPylor).
+* [x] `extra/Half.h` : `packHalf2x16`, `unpackHalf2x16`, `halfUlp` (Cyveyl).
+
+**B. Ajouts de principe (plusieurs bibliothèques avaient chacune leur version)**
+* [x] `lwc/Sectors.h` : `SectorCoord` en i64, `sectorOf`, `sectorOrigin`, `localInSector`,
+  `worldFromSector`, `sectorShift` ; taille par défaut 2^16 cm, celle de la cellule de l'origine
+  flottante. Revient sur la décision 4.8.
+* [x] `extra/Packing.h` : entiers normalisés (SNORM / UNORM 8 et 16 bits), vecteurs unitaires
+  octaédriques, `packOctSnorm16`.
+* [x] `random/Sequences.h` : `pcgHash` (un et quatre entiers, identique à celui de CyNebyr),
+  `CounterRng` utilisable par toutes les distributions, `halton`, `halton2D`.
+* [x] `linear/DualQuat.h` : `DualQuat`, produit, conjugué, `normalize`, `accumulate`,
+  `transformPoint`.
+* [x] `batch/Kernels.h` : `translatePoints` (tableaux séparés, changement d'origine).
+* [ ] **Non fait** : les noyaux d'animation (skinning, TRS vers `Mat3x4`, quaternions en tableaux).
+  Ils dépendent de la disposition d'une pose, qui appartient à CyKine ; les écrire sans elle
+  risquait de fixer une disposition inutilisable. À concevoir avec sa migration.
+
+**C. Reste dans les bibliothèques (code métier, pas des maths communes)**
+* Bruit de valeur et curl noise de CyNebyr : sa définition est recopiée opération par opération
+  dans ses shaders ; à reconsidérer si une deuxième bibliothèque demande du bruit.
+* Courbes à clés, dégradés, corps noir, échantillonnage trilinéaire (CyNebyr) ; quantification de
+  positions (Cyprism) ; tenseur d'inertie (Cyphys) ; noyaux de pose (CyKine) ; ORCA (CyVekyr) ;
+  dB et gains (CyPhonyr).
+
+**D. Hors de CySkalyr, à trancher ailleurs**
+* Plages de codes d'erreur : quatre bibliothèques proposent toutes 0x8500-0x85FF. Le registre est
+  dans CySokl (0x8100 CySkalyr, 0x8200 Core, 0x8300 CyKive, 0x8400 CySlyn) : il faut y attribuer
+  une plage par bibliothèque.
+* Schémas CyKive des types CySkalyr : à définir une seule fois (dans CyKive), sinon deux
+  bibliothèques qui les spécialisent entrent en conflit.
+* Préfixe Android de CySokl encore en 0.1.0 : à reconstruire avec le script de CySokl.
+
+* Écarts par rapport aux demandes : `halton` rend la valeur correctement arrondie, pas la somme
+  accumulée en f32 de Cyveyl (le dernier bit peut différer) ; `halfUlp` et `packHalf2x16` sont
+  repris de son code, les signatures n'étant pas dans le rapport ; les résultats des requêtes sur
+  segments sont des paramètres dans [0, 1], pas des longueurs ; en f32, `log2`, `log10`, `log1p`
+  et `tanh` prennent un chemin f64 simple (même résultat arrondi, quatre fois plus rapide).
+* **Validation** : `MigrationToolsRegression.cpp` (chaque fonction contre une référence
+  indépendante, empreinte commune) ; `ScalarMathRegression.cpp` étendu (balayage f32, deux
+  millions de f64 contre `long double`, 2 417 vecteurs exacts, puissances de deux et de dix
+  exactes, `ldexp` / `frexp` contre une référence construite sur la mantisse entière) ;
+  `KernelParityRegression.cpp` étendu (`translatePoints` sur chaque palier).
+
 ---
 
 ## 7. Consignes opérationnelles
@@ -571,7 +688,7 @@ Ajouts demandés après le bilan du jalon 6 (ce qu'un moteur réclame le plus t�
 
 ---
 
-## 8. État d'exécution (2026-11-30) — plan terminé, jalon 7 compris
+## 8. État d'exécution (2026-11-30) — plan terminé, jalons 8 à 10 compris
 
 | Étape | État |
 |---|---|
@@ -588,6 +705,9 @@ Ajouts demandés après le bilan du jalon 6 (ce qu'un moteur réclame le plus t�
 
 | Jalon 7 — outils de moteur et arithmétique fusionnée | ✅ terminé le 2026-11-30 : matrice entièrement verte (14 étapes Windows, 11 étapes Linux, 17 tests par configuration) ; Android ARM64 sur appareil : 16 programmes sur 16 ; `scripts/build.py` sans `--compiler` (clang++ sous Windows, hors matrice) : 17 sur 17 après correction du script de contrôle des noyaux |
 | Version 0.2.0 et Clang sous Linux | ✅ le 2026-11-30 : Clang 18.1.3 installé dans WSL, deux configurations (`clang-release`, `clang-asan-ubsan`) ; matrice entièrement verte (14 étapes Windows, 13 étapes Linux, 17 configurations à 17 tests) ; Android ARM64 sur appareil : les 15 programmes de test et d'exemple passent (le seizième du jalon 7 était le programme de mesures, non rejoué) |
+| Jalon 8 — hiérarchies de boîtes et articulations (Cyphys) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
+| Jalon 9 — groupes de triangles (Cyprism) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
+| Jalon 10 — manques relevés par les dix audits de migration | ✅ terminé le 2026-11-30 (blocs A et B, sauf les noyaux d'animation) : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 |
 
 **Vérifié à la fin du jalon 7** : tout ce qui l'était à la fin du jalon 6, rejoué sur le nouvel
 arbre : résultats identiques au bit près entre MSVC, clang-cl, clang++, GCC et le Clang du NDK, sur
@@ -605,21 +725,52 @@ Clang 18.1.3 sous Linux en plus (optimisé, puis sous ASan et UBSan). Aucune lig
 bibliothèque n'a dû changer, et Clang sous Linux donne les mêmes bits que les cinq autres chaînes
 de compilation, noyaux fusionnés compris.
 
+**Vérifié à la fin des jalons 8 et 9 (version 0.3.0)** : tout ce qui précède, rejoué sur le nouvel
+arbre, et : les deux requêtes sur boîtes identiques au bit près à `intersect(RaySlabs, Aabb)` et à
+`overlaps(Aabb, Aabb)`, par le chemin en ligne comme par les noyaux scalaire, SSE2, SSE4.2, AVX2,
+AVX-512 et NEON ; le rayon préparé identique à la compilation et à l'exécution sur les cas qui
+reposent sur le dernier bit ; le swing-twist, l'intégration de rotation et la base orthonormée
+contre des références indépendantes ; `cbrt` correctement arrondie (0,5 ulp en f32 sur le
+balayage, 0,5 ulp en f64 contre une référence à 80 bits, 494 vecteurs exacts sur 494) ; le culling
+avec cône, les bornes et la distance maximale identiques à leurs formules sur chaque palier, en
+mode exact comme en mode fusionné.
+
+**Vérifié à la fin du jalon 10 (version 0.4.0)** : tout ce qui précède, rejoué sur le nouvel
+arbre, et : `exp2`, `log2`, `log10`, `log1p`, `tanh` à 0,5 ulp en f32 sur le balayage et sous
+1 ulp en f64 contre une référence à 80 bits (0,68 / 0,50 / 0,50 / 0,66 / 0,80), exactes sur les
+puissances de deux et de dix ; `ldexp` et `frexp` exactes ; le test triangle contre boîte sans
+aucun désaccord avec la distance entre les deux formes sur 40 000 paires ; les requêtes sur
+segments contre les lancers de rayon ; les vecteurs de rotation, les quaternions duaux, les
+secteurs, le codage octaédrique (6,4e-5 rad en 32 bits) et l'aléatoire sans état contre des
+références indépendantes ; le noyau de translation sur chaque palier ; les mêmes empreintes sur
+les six chaînes de compilation et sur ARM64.
+
 **Non vérifié** : macOS (aucune machine, jamais construit) ; libc++ sous Linux (Clang y a été
 exécuté avec la bibliothèque standard de GCC ; libc++ n'a tourné que sur Android) ; Clang sous
-Linux avec TSan ou en bibliothèque partagée ; Windows ARM64 autrement que par contrôle syntaxique ; ARM64 sous sanitizers
-et sur d'autres appareils que le Quest 3 ; la variante partagée pour Android (`--shared`) ;
-AVX-512 sur processeur Intel (seul un AMD Zen 4 a été mesuré) ; les balayages sur une vraie scène
-(mesurés seulement sur des trajectoires dirigées vers l'obstacle) et loin de l'origine en f32.
+Linux avec TSan ou en bibliothèque partagée ; Windows ARM64 autrement que par contrôle syntaxique ;
+ARM64 sous sanitizers et sur d'autres appareils que le Quest 3 ; la variante partagée pour Android
+(`--shared`) ; AVX-512 sur processeur Intel (seul un AMD Zen 4 a été mesuré) ; les balayages sur
+une vraie scène et loin de l'origine en f32 ; **les fonctions des jalons 8 à 10 dans les
+bibliothèques qui les ont demandées** : elles sont testées ici contre leurs définitions, pas
+encore dans leur propre code ; l'identité de `pcgHash` avec les copies Slang de CyNebyr (même
+formule, lue dans son code C++, shaders non exécutés ici) ; les fonctions élémentaires f32 sur les
+2^32 entrées (le balayage couvre une entrée sur 509).
 
 **Points connus** : un contact capsule contre boîte coûte 1,5 µs sur PC et 2,6 µs sur l'appareil
-ARM64 (optimisation possible, voir `ConsumerHandoff.md`, section 8).
+ARM64 (optimisation possible, voir `ConsumerHandoff.md`, section 8) ; un appel de noyau par le
+dispatch coûte environ 16 ns quel que soit le nombre d'éléments, ce qui réserve les noyaux aux
+tableaux (les deux requêtes sur boîtes le contournent jusqu'à 64 boîtes) ; `cbrt` coûte 15 à 30 ns
+et les logarithmes f64 40 à 55 ns, plus que la bibliothèque C sous Linux et sur ARM64 ; les noyaux
+d'animation demandés par CyKine ne sont pas faits (jalon 10, bloc B).
 
-**Version** : 0.2.0 depuis le 2026-11-30. Le jalon 7 n'ajoute que des fonctions et ne change aucun
-résultat, mais les fonctions de noyaux exportées ont gagné un argument : la compatibilité binaire
-avec 0.1.0 (commit `cbc5906`) est rompue, d'où le changement de version mineure.
+**Version** : 0.4.0 depuis le 2026-11-30 (jalon 10). 0.3.0 : jalons 8 et 9. Ces deux versions
+n'ajoutent que des fonctions, aucun résultat existant ne change. 0.2.0 : le jalon 7 avait ajouté
+un argument aux fonctions de noyaux exportées, d'où la rupture de compatibilité binaire avec 0.1.0
+(commit `cbc5906`).
 
 **Commits** : les jalons 0 à 6 sont dans le commit `cbc5906` (branche `main`), le jalon 7 dans le
-commit `ef660dc` qui le suit, le passage en 0.2.0 et l'ajout de Clang sous Linux dans le commit
-d'après. Les commits se font sur demande explicite. CySokl n'a pas été modifié (`git status`
-propre).
+commit `ef660dc`, le passage en 0.2.0 et Clang sous Linux dans le commit `0b1c23a`. Les jalons 8,
+9 et 10 (versions 0.3.0 puis 0.4.0) sont dans le commit qui suit, créé sur la branche
+`claude/jalons-8-10-migration-tools`. Les commits se font sur demande explicite. Les agents des
+autres bibliothèques lisent les préfixes installés (`build/install*`) : une version qui n'est pas
+commitée est pour eux une version qui bouge. CySokl n'a pas été modifié (`git status` propre).

@@ -1,6 +1,6 @@
 # Consumer handoff — Cyngine Core
 
-Contract offered by **CySkalyr 0.1.0** to the layer built on top of it. Everything listed here is
+Contract offered by **CySkalyr 0.2.0** to the layer built on top of it. Everything listed here is
 implemented, tested (see [Validation.md](Validation.md)) and installed by
 `cmake --install <build> --prefix <prefix>`.
 
@@ -9,7 +9,7 @@ implemented, tested (see [Validation.md](Validation.md)) and installed by
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySkalyr 0.1 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
+find_package(CySkalyr 0.2 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
 target_link_libraries(CyngineCore PUBLIC CySkalyr::CySkalyr)
 ```
 
@@ -29,7 +29,7 @@ Installed tree:
 ```text
 <prefix>/include/cyskalyr/...                      public headers
 <prefix>/lib/cyskalyr.lib | libcyskalyr.a          (cyskalyrd.lib / libcyskalyrd.a in Debug)
-<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.1  shared build only
+<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.2  shared build only
 <prefix>/lib/cmake/CySkalyr/CySkalyrConfig.cmake   + CySkalyrConfigVersion.cmake, CySkalyrTargets*.cmake
 <prefix>/share/doc/CySkalyr/LICENSE, README.md
 ```
@@ -238,7 +238,7 @@ anything that must replay.
   `MAJOR.MINOR`.
 - `linkedVersion() == kCySkalyrVersion` checks headers against the linked library;
   `builtAgainstCySoklVersion()` tells which CySokl the library was built with.
-- Frozen within 0.1: the conventions of section 2, the layouts and sizes of the public types,
+- Frozen within 0.2: the conventions of section 2, the layouts and sizes of the public types,
   the `MathError` values, the stable type names, and **the bits of every result** (a change of
   result is a breaking change and bumps the minor version).
 
@@ -249,8 +249,8 @@ anything that must replay.
   `python scripts/build_android.py --run-tests` on the devices Core targets.
 - On that ARM64 device the batch kernels bring little over a plain loop (x1.0 to x1.4, x2.9 for
   box culling): Clang already vectorises the loop. The large gains are on x86-64 (x3 to x10).
-- macOS has never been built. Linux Clang has not been run (not installed here); Android's Clang
-  is the only Clang with the Itanium ABI that has run the tests.
+- macOS has never been built. Linux Clang (18.1) runs the tests with GCC's standard library
+  (libstdc++), in Release and under ASan + UBSan; libc++ has only been run on Android.
 - No SVE kernels (an SVE machine runs the NEON kernels) and no 32-bit targets.
 - The kernels cover the operations listed above only: there is no batch quaternion, skinning
   or matrix-inverse kernel yet.

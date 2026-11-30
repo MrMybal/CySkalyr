@@ -15,7 +15,7 @@ ctest --test-dir build/validate/<name>        # a single configuration, already 
 `validate.py` builds every configuration in `build/validate/<name>` with warnings as errors, runs
 `ctest`, installs a Release build to `build/install` and `build/install-shared`
 (`build/install-linux*` for the WSL leg), then configures the out-of-tree consumer
-`tests/consumer` with `find_package(CySkalyr 0.1 CONFIG REQUIRED)` under `/W4 /WX` or
+`tests/consumer` with `find_package(CySkalyr 0.2 CONFIG REQUIRED)` under `/W4 /WX` or
 `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`, builds it and runs it.
 
 ### CySokl variants
@@ -75,8 +75,9 @@ Machine: AMD Ryzen 9 7900X, Windows 10 LTSC 21H2 + WSL2 Ubuntu 24.04. `python sc
 | Windows ARM64 (syntax) | clang-cl 19 `--target=aarch64-pc-windows-msvc /Zs /W4 /WX` | every source and test compiles (nothing linked or run) |
 | policies | — | no OS header in the public API, intrinsics confined to the SIMD layer, no `CY_*` / `CYSOKL_*` macro redefined, no `-march=native`, no fast-math, no download, empty `third_party/manifest.json`, generated tables up to date |
 
-**Not covered on this machine**: macOS; Linux Clang (`clang++` is not installed in the WSL
-distribution); Android / NEON execution; running on Windows ARM64.
+**Not covered on this machine** (at the time of Jalon 0): macOS; Linux Clang (`clang++` was not
+installed in the WSL distribution; covered since 0.2.0, see below); Android / NEON execution
+(covered since Jalon 6); running on Windows ARM64.
 
 ### Accuracy of the elementary functions
 
@@ -642,6 +643,44 @@ segment-against-box query, itself twelve segment pairs); it is a candidate for o
   origin. At thousands of units from the origin f32 loses the corresponding digits: sweep in
   coordinates relative to the moving shape, as for rendering.
 - The speed of the sweeps was measured on aimed paths only, not on a real scene.
+
+## Version 0.2.0 and Linux Clang — 2026-11-30
+
+Two changes after the commit of Jalon 7, and no change to the code of the library itself:
+
+- **Version 0.2.0.** `CYSKALYR_VERSION_MINOR` goes from 1 to 2 (`core/Version.h`), because the
+  exported kernel functions gained an argument in Jalon 7. The consumer test now asks for
+  `find_package(CySkalyr 0.2 CONFIG REQUIRED)`; the shared library is `libcyskalyr.so.0.2`.
+- **Clang on Linux.** Clang 18.1.3 (Ubuntu package, with GCC 13's libstdc++) was installed in the
+  WSL distribution, and `validate.py` gained a second Clang configuration, `clang-asan-ubsan`,
+  next to `clang-release`, which already ran whenever `clang++` was present.
+
+`python scripts/validate.py --wsl` on that tree: **every step passes** (14 steps on Windows, the last
+one being the 13 steps of the Linux matrix).
+
+| Configuration | Result |
+|---|---|
+| `msvc-debug`, `msvc-release`, `msvc-asan`, `msvc-shared-debug`, `msvc-release-scalar` | 17/17 pass |
+| `clangcl-release`, `clangcl-asan-ubsan`, `clangcl-shared-asan-ubsan` | 17/17 pass |
+| `g++-debug`, `g++-release`, `g++-asan-ubsan`, `g++-tsan`, `g++-shared-asan-ubsan`, `g++-shared-tsan`, `g++-release-scalar` | 17/17 pass |
+| `clang-release` (Clang 18.1.3, Linux, `-O3`) | 17/17 pass |
+| `clang-asan-ubsan` (Clang 18.1.3, Linux, Debug, ASan + UBSan) | 17/17 pass |
+| install + consumer, static and shared, Windows and Linux | the consumer reports CySkalyr 0.2.0 on CySokl 0.2.0 |
+| Windows ARM64 (syntax) | 21 files compile |
+| Android ARM64 on the device (`build_android.py --run-tests`) | the 15 test and example programs pass, same digests (the 16th program of the Jalon 7 run was the measurement program, not re-run) |
+
+What the Clang run on Linux shows:
+
+- Nothing had to be changed: no warning under `-Werror` with Clang's warning set on Linux, and
+  no sanitizer report.
+- The tests compare against fixed digests, so Linux Clang gives **the same bits** as the five
+  other toolchains: exact kernels on the scalar, SSE2, SSE4.2, AVX2 and AVX-512 tiers, fused
+  kernels, elementary functions, swept tests.
+- `cyskalyr_kernel_symbols` passes on Clang's ELF objects: fused multiply-add instructions in
+  the three fused units only, each unit exporting only its table accessor.
+
+Still not verified: macOS; libc++ on Linux (Clang was run with libstdc++); Clang with
+ThreadSanitizer or as a shared build on Linux; the other points listed at the end of Jalon 7.
 
 ## Exhaustive f32 sweep — 2026-11-29
 

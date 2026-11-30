@@ -78,7 +78,7 @@ cmake --build build/release && ctest --test-dir build/release
 Use it from another project:
 
 ```cmake
-find_package(CySkalyr 0.1 CONFIG REQUIRED)
+find_package(CySkalyr 0.2 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr)
 ```
 
@@ -101,9 +101,9 @@ Options: `CYSKALYR_BUILD_TESTS`, `CYSKALYR_BUILD_EXAMPLES`, `CYSKALYR_BUILD_MEAS
 
 ## Status
 
-Version 0.1.0. Verified on Windows x64 (MSVC, clang-cl) and Linux x64 (GCC), with sanitizers,
-static and shared, and on one Android ARM64 device (NEON), with the same result digests
-everywhere. Not verified: macOS (never built), Linux Clang, Windows ARM64 beyond a syntax check.
+Version 0.2.0. Verified on Windows x64 (MSVC, clang-cl) and Linux x64 (GCC, Clang), with
+sanitizers, static and shared, and on one Android ARM64 device (NEON), with the same result
+digests everywhere. Not verified: macOS (never built), Windows ARM64 beyond a syntax check.
 The exact state is in [docs/Validation.md](docs/Validation.md).
 
 MIT licence — Copyright (c) 2026 MrMybal CyberAlien.

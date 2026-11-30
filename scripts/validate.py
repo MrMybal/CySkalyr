@@ -150,7 +150,8 @@ def host_matrix(env: dict[str, str]) -> list[dict]:
               dict(name=f"{cxx}-shared-tsan", config="RelWithDebInfo", compiler=cxx, tsan=True, shared=True),
               dict(name=f"{cxx}-release-scalar", config="Release", compiler=cxx, force_scalar=True)]
         if cy.has_tool("clang++", env) and cxx != "clang++" and platform.system() == "Linux":
-            m += [dict(name="clang-release", config="Release", compiler="clang++")]
+            m += [dict(name="clang-release", config="Release", compiler="clang++"),
+                  dict(name="clang-asan-ubsan", config="Debug", compiler="clang++", asan=True)]
     return m
 
 

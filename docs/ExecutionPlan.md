@@ -587,6 +587,7 @@ Ajouts demandés après le bilan du jalon 6 (ce qu'un moteur réclame le plus t�
 | Jalon 6 — mesures, exemples, multiplateforme, passation | ✅ terminé : matrice entièrement verte (14 étapes Windows, 11 étapes Linux, 16 tests par configuration) ; compilation croisée Android ARM64 et **exécution sur appareil** (Meta Quest 3) : 15 programmes sur 15, mêmes empreintes que sur x86-64 |
 
 | Jalon 7 — outils de moteur et arithmétique fusionnée | ✅ terminé le 2026-11-30 : matrice entièrement verte (14 étapes Windows, 11 étapes Linux, 17 tests par configuration) ; Android ARM64 sur appareil : 16 programmes sur 16 ; `scripts/build.py` sans `--compiler` (clang++ sous Windows, hors matrice) : 17 sur 17 après correction du script de contrôle des noyaux |
+| Version 0.2.0 et Clang sous Linux | ✅ le 2026-11-30 : Clang 18.1.3 installé dans WSL, deux configurations (`clang-release`, `clang-asan-ubsan`) ; matrice entièrement verte (14 étapes Windows, 13 étapes Linux, 17 configurations à 17 tests) ; Android ARM64 sur appareil : les 15 programmes de test et d'exemple passent (le seizième du jalon 7 était le programme de mesures, non rejoué) |
 
 **Vérifié à la fin du jalon 7** : tout ce qui l'était à la fin du jalon 6, rejoué sur le nouvel
 arbre : résultats identiques au bit près entre MSVC, clang-cl, clang++, GCC et le Clang du NDK, sur
@@ -599,21 +600,26 @@ indépendante en f64 sans aucun désaccord ; les allers-retours écran et la dé
 noyaux fusionnés, identiques au bit près à leurs formules sur AVX2, AVX-512 et NEON, et absents du
 code machine des unités exactes.
 
-Après le dernier changement (une tolérance de test resserrée), seules la validation rapide
-(`msvc-release`, `g++-release`, installations) et l'exécution Android ont été rejouées ; la matrice
-complète avait passé deux fois juste avant.
+**Vérifié depuis (version 0.2.0)** : la matrice complète a été rejouée sur l'arbre 0.2.0, avec
+Clang 18.1.3 sous Linux en plus (optimisé, puis sous ASan et UBSan). Aucune ligne de la
+bibliothèque n'a dû changer, et Clang sous Linux donne les mêmes bits que les cinq autres chaînes
+de compilation, noyaux fusionnés compris.
 
-**Non vérifié** : macOS (aucune machine, jamais construit) ; Clang sous Linux (`clang++` n'est
-pas installé dans la distribution WSL ; le seul Clang à ABI Itanium qui a exécuté les tests est
-celui d'Android) ; Windows ARM64 autrement que par contrôle syntaxique ; ARM64 sous sanitizers
+**Non vérifié** : macOS (aucune machine, jamais construit) ; libc++ sous Linux (Clang y a été
+exécuté avec la bibliothèque standard de GCC ; libc++ n'a tourné que sur Android) ; Clang sous
+Linux avec TSan ou en bibliothèque partagée ; Windows ARM64 autrement que par contrôle syntaxique ; ARM64 sous sanitizers
 et sur d'autres appareils que le Quest 3 ; la variante partagée pour Android (`--shared`) ;
 AVX-512 sur processeur Intel (seul un AMD Zen 4 a été mesuré) ; les balayages sur une vraie scène
 (mesurés seulement sur des trajectoires dirigées vers l'obstacle) et loin de l'origine en f32.
 
 **Points connus** : un contact capsule contre boîte coûte 1,5 µs sur PC et 2,6 µs sur l'appareil
-ARM64 (optimisation possible, voir `ConsumerHandoff.md`, section 8) ; la version reste 0.1.0 alors
-que les fonctions de noyaux exportées ont gagné un argument (rien n'a été publié ni étiqueté).
+ARM64 (optimisation possible, voir `ConsumerHandoff.md`, section 8).
 
-**Commits** : les jalons 0 à 6 sont dans le commit `cbc5906` (branche `main`). Le jalon 7 est dans
-le commit qui le suit, créé sur la branche `claude/jalon-7-engine-tools-fma`. Les commits se font
-sur demande explicite. CySokl n'a pas été modifié (`git status` propre).
+**Version** : 0.2.0 depuis le 2026-11-30. Le jalon 7 n'ajoute que des fonctions et ne change aucun
+résultat, mais les fonctions de noyaux exportées ont gagné un argument : la compatibilité binaire
+avec 0.1.0 (commit `cbc5906`) est rompue, d'où le changement de version mineure.
+
+**Commits** : les jalons 0 à 6 sont dans le commit `cbc5906` (branche `main`), le jalon 7 dans le
+commit `ef660dc` qui le suit, le passage en 0.2.0 et l'ajout de Clang sous Linux dans le commit
+d'après. Les commits se font sur demande explicite. CySokl n'a pas été modifié (`git status`
+propre).

@@ -7,10 +7,10 @@
 #include "cyskalyr/core/Config.h"
 
 #define CYSKALYR_VERSION_MAJOR 0
-#define CYSKALYR_VERSION_MINOR 1
+#define CYSKALYR_VERSION_MINOR 2
 #define CYSKALYR_VERSION_PATCH 0
 
-/// Encoded as M*1000000 + m*10000 + p (e.g. 0.1.0 -> 10000) for `#if CYSKALYR_VERSION >= ...` checks.
+/// Encoded as M*1000000 + m*10000 + p (e.g. 0.2.0 -> 20000) for `#if CYSKALYR_VERSION >= ...` checks.
 #define CYSKALYR_VERSION (CYSKALYR_VERSION_MAJOR * 1000000 + CYSKALYR_VERSION_MINOR * 10000 + CYSKALYR_VERSION_PATCH)
 #define CYSKALYR_VERSION_STRING                                                                                        \
     CY_STRINGIFY(CYSKALYR_VERSION_MAJOR)                                                                               \
@@ -25,7 +25,7 @@ inline constexpr cysokl::Version kCySkalyrVersion{CYSKALYR_VERSION_MAJOR, CYSKAL
 /// Version of the compiled CySkalyr library actually linked (detects header/library mismatches).
 [[nodiscard]] CYSKALYR_API cysokl::Version linkedVersion() noexcept;
 
-/// "0.1.0"
+/// "0.2.0"
 [[nodiscard]] CYSKALYR_API const char* versionString() noexcept;
 
 /// Version of the CySokl headers CySkalyr itself was compiled against. It must equal

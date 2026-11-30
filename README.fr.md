@@ -79,7 +79,7 @@ cmake --build build/release && ctest --test-dir build/release
 Depuis un autre projet :
 
 ```cmake
-find_package(CySkalyr 0.1 CONFIG REQUIRED)
+find_package(CySkalyr 0.2 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr)
 ```
 
@@ -105,10 +105,10 @@ anglais.
 
 ## État
 
-Version 0.1.0. Vérifiée sous Windows x64 (MSVC, clang-cl) et Linux x64 (GCC), avec les
+Version 0.2.0. Vérifiée sous Windows x64 (MSVC, clang-cl) et Linux x64 (GCC, Clang), avec les
 sanitizers, en statique et en partagé, et sur un appareil Android ARM64 (NEON), avec partout les
-mêmes empreintes de résultats. Non vérifié : macOS (jamais construit), Clang sous Linux, Windows
-ARM64 au-delà d'un contrôle syntaxique. L'état exact est dans
+mêmes empreintes de résultats. Non vérifié : macOS (jamais construit), Windows ARM64 au-delà d'un
+contrôle syntaxique. L'état exact est dans
 [docs/Validation.md](docs/Validation.md).
 
 Licence MIT — Copyright (c) 2026 MrMybal CyberAlien.

@@ -6,6 +6,21 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## 0.2.0 — engine tools and fused arithmetic
+
+Requires CySokl 0.2. Additions only: no result of a 0.1.0 function changed, and the result digests
+of 0.1.0 are unchanged. The minor version moves because the exported kernel functions gained an
+argument, which breaks binary compatibility: code built against 0.1.0 must be recompiled. The
+shared library becomes `libcyskalyr.so.0.2`.
+
+- **Jalon 7** — `conventions/Screen.h` (`Viewport`, pixels to and from normalised device
+  coordinates, `worldToScreen`, `screenToWorld`, `screenRay`) and `toWorld(Ray, origin)`;
+  `linear/Decomposition.h` (`decompose`, `tryDecompose`); `geom/Sweeps.h` (moving sphere or capsule
+  against plane, sphere, capsule, box and triangle; moving box against box), with
+  `closestPoints(segment, triangle | box)`, `overlaps(capsule | sphere, triangle)`,
+  `overlaps(capsule, box)` and `intersect(ray, capsule)`; `KernelArithmetic::Fused`, an optional
+  last argument of the batch kernels that multiply, and `fusedKernelsAvailable()`.
+
 ## 0.1.0 — first version
 
 Requires CySokl 0.2.
@@ -29,12 +44,3 @@ Requires CySokl 0.2.
   shuffle, weighted choice); `extra/`: `Color` / `Color8` / `Hsv`, `Half` and `HalfVec2/3/4`,
   easing functions and Bezier / Hermite / Catmull-Rom splines.
 - **Jalon 6** — measurement program, examples, Android build script, documentation.
-- **Jalon 7** — `conventions/Screen.h` (`Viewport`, pixels to and from normalised device
-  coordinates, `worldToScreen`, `screenToWorld`, `screenRay`) and `toWorld(Ray, origin)`;
-  `linear/Decomposition.h` (`decompose`, `tryDecompose`); `geom/Sweeps.h` (moving sphere or capsule
-  against plane, sphere, capsule, box and triangle; moving box against box), with
-  `closestPoints(segment, triangle | box)`, `overlaps(capsule | sphere, triangle)`,
-  `overlaps(capsule, box)` and `intersect(ray, capsule)`; `KernelArithmetic::Fused`, an optional
-  last argument of the batch kernels that multiply, and `fusedKernelsAvailable()`.
-  The exported kernel functions gained that argument: code built against the headers of an
-  earlier 0.1.0 tree must be recompiled. No result of an existing function changed.

@@ -637,68 +637,111 @@ void cullSpheresAndCones(const float* planes, const float* centerX, const float*
     }
 }
 
-/// Smallest and largest value of an array, NaN values skipped: minF(v, m) and maxF(v, m) return
-/// `m` when `v` is NaN. The lanes are combined, then the last elements one by one: the order does
-/// not matter, because the only values that compare equal with different bits are the two zeros,
-/// and the caller turns a zero bound into +0.
-CYSKALYR_KERNEL_INLINE void rangeOf(const float* values, std::size_t count, float infinity, float& lowest,
-                                    float& highest) noexcept {
-    WideF low = splatF(infinity);
-    WideF high = splatF(-infinity);
-    std::size_t i = 0;
-    for (; i + kLanes <= count; i += kLanes) {
-        const WideF v = loadF(values + i);
-        low = minF(v, low);
-        high = maxF(v, high);
-    }
-    float lows[kLanes];
-    float highs[kLanes];
-    storeF(lows, low);
-    storeF(highs, high);
-    lowest = lows[0];
-    highest = highs[0];
-    for (std::size_t k = 1; k < kLanes; ++k) {
-        lowest = lowest > lows[k] ? lows[k] : lowest;
-        highest = highs[k] > highest ? highs[k] : highest;
-    }
-    for (; i < count; ++i) {
-        const float v = values[i];
-        lowest = lowest > v ? v : lowest;
-        highest = v > highest ? v : highest;
-    }
-    // x + 0 is x, but for -0 + 0, which is +0.
-    lowest = lowest + 0.0f;
-    highest = highest + 0.0f;
+// minF(v, m) and maxF(v, m) return `m` when `v` is NaN: NaN values are skipped, and the running
+// minima and maxima never hold one. The order in which the values are combined then does not
+// matter (the only values that compare equal with different bits are the two zeros, and a zero
+// bound is turned into +0 by positiveZero). Two things follow: the lanes are folded by reduceMinF / reduceMaxF,
+// and the last, partial vector of an array is replaced by its last FULL vector, which reads some
+// elements a second time. Arrays shorter than a vector are walked element by element.
+/// `v`, a zero of either sign becoming +0. Deliberately not "v + 0.0f": MSVC 19.40 drops that
+/// addition when it merges the stores of a box into a packed one (it takes the sum with a vector
+/// of zeros for the vector itself), and the sign of a zero bound then depended on the caller.
+CYSKALYR_KERNEL_INLINE float positiveZero(float v) noexcept {
+    return v == 0.0f ? 0.0f : v;
 }
 
-void boundsOfPoints(const float* x, const float* y, const float* z, std::size_t count, float* out) noexcept {
-    // out[5] holds +infinity on entry: this file has no floating-point constant of its own.
-    const float infinity = out[5];
-    rangeOf(x, count, infinity, out[0], out[3]);
-    rangeOf(y, count, infinity, out[1], out[4]);
-    rangeOf(z, count, infinity, out[2], out[5]);
+struct WideBounds {
+    WideF lowX;
+    WideF lowY;
+    WideF lowZ;
+    WideF highX;
+    WideF highY;
+    WideF highZ;
+};
+
+CYSKALYR_KERNEL_INLINE void growBounds(WideBounds& box, const float* x, const float* y, const float* z) noexcept {
+    const WideF vx = loadF(x);
+    const WideF vy = loadF(y);
+    const WideF vz = loadF(z);
+    box.lowX = minF(vx, box.lowX);
+    box.lowY = minF(vy, box.lowY);
+    box.lowZ = minF(vz, box.lowZ);
+    box.highX = maxF(vx, box.highX);
+    box.highY = maxF(vy, box.highY);
+    box.highZ = maxF(vz, box.highZ);
+}
+
+/// out = lower x, y, z then upper x, y, z of `count` points.
+CYSKALYR_KERNEL_INLINE void boxOfPoints(const float* x, const float* y, const float* z, std::size_t count,
+                                        float infinity, float* out) noexcept {
+    float lowX = infinity;
+    float lowY = infinity;
+    float lowZ = infinity;
+    float highX = -infinity;
+    float highY = -infinity;
+    float highZ = -infinity;
+    std::size_t i = 0;
+    if (count >= kLanes) {
+        WideBounds box = {splatF(lowX), splatF(lowY), splatF(lowZ), splatF(highX), splatF(highY), splatF(highZ)};
+        for (; i + kLanes <= count; i += kLanes) {
+            growBounds(box, x + i, y + i, z + i);
+        }
+        if (i < count) {
+            const std::size_t last = count - kLanes;
+            growBounds(box, x + last, y + last, z + last);
+            i = count;
+        }
+        lowX = reduceMinF(box.lowX);
+        lowY = reduceMinF(box.lowY);
+        lowZ = reduceMinF(box.lowZ);
+        highX = reduceMaxF(box.highX);
+        highY = reduceMaxF(box.highY);
+        highZ = reduceMaxF(box.highZ);
+    }
+    for (; i < count; ++i) {
+        lowX = lowX > x[i] ? x[i] : lowX;
+        lowY = lowY > y[i] ? y[i] : lowY;
+        lowZ = lowZ > z[i] ? z[i] : lowZ;
+        highX = x[i] > highX ? x[i] : highX;
+        highY = y[i] > highY ? y[i] : highY;
+        highZ = z[i] > highZ ? z[i] : highZ;
+    }
+    out[0] = positiveZero(lowX);
+    out[1] = positiveZero(lowY);
+    out[2] = positiveZero(lowZ);
+    out[3] = positiveZero(highX);
+    out[4] = positiveZero(highY);
+    out[5] = positiveZero(highZ);
+}
+
+CYSKALYR_KERNEL_INLINE WideF squaredDistances(const float* x, const float* y, const float* z, WideF cx, WideF cy,
+                                              WideF cz) noexcept {
+    const WideF dx = subF(loadF(x), cx);
+    const WideF dy = subF(loadF(y), cy);
+    const WideF dz = subF(loadF(z), cz);
+    return addF(addF(mulF(dx, dx), mulF(dy, dy)), mulF(dz, dz));
 }
 
 /// Always a multiplication then an addition, in the fused units too: the radius of a refitted
 /// bound is stored, and must be the same on every machine.
-float maxDistanceSquared(const float* x, const float* y, const float* z, std::size_t count,
-                         const float* center) noexcept {
-    const WideF cx = splatF(center[0]);
-    const WideF cy = splatF(center[1]);
-    const WideF cz = splatF(center[2]);
-    WideF farthest = splatF(0.0f);
+CYSKALYR_KERNEL_INLINE float farthestSquared(const float* x, const float* y, const float* z, std::size_t count,
+                                             const float* center) noexcept {
+    float result = 0.0f;
     std::size_t i = 0;
-    for (; i + kLanes <= count; i += kLanes) {
-        const WideF dx = subF(loadF(x + i), cx);
-        const WideF dy = subF(loadF(y + i), cy);
-        const WideF dz = subF(loadF(z + i), cz);
-        farthest = maxF(addF(addF(mulF(dx, dx), mulF(dy, dy)), mulF(dz, dz)), farthest);
-    }
-    float lanes[kLanes];
-    storeF(lanes, farthest);
-    float result = lanes[0];
-    for (std::size_t k = 1; k < kLanes; ++k) {
-        result = lanes[k] > result ? lanes[k] : result;
+    if (count >= kLanes) {
+        const WideF cx = splatF(center[0]);
+        const WideF cy = splatF(center[1]);
+        const WideF cz = splatF(center[2]);
+        WideF farthest = splatF(0.0f);
+        for (; i + kLanes <= count; i += kLanes) {
+            farthest = maxF(squaredDistances(x + i, y + i, z + i, cx, cy, cz), farthest);
+        }
+        if (i < count) {
+            const std::size_t last = count - kLanes;
+            farthest = maxF(squaredDistances(x + last, y + last, z + last, cx, cy, cz), farthest);
+            i = count;
+        }
+        result = reduceMaxF(farthest);
     }
     for (; i < count; ++i) {
         const float dx = x[i] - center[0];
@@ -708,6 +751,33 @@ float maxDistanceSquared(const float* x, const float* y, const float* z, std::si
         result = squared > result ? squared : result;
     }
     return result;
+}
+
+void boundsOfPoints(const float* x, const float* y, const float* z, std::size_t count, float* out) noexcept {
+    // out[5] holds +infinity on entry: this file has no floating-point constant of its own.
+    const float infinity = out[5];
+    boxOfPoints(x, y, z, count, infinity, out);
+}
+
+float maxDistanceSquared(const float* x, const float* y, const float* z, std::size_t count,
+                         const float* center) noexcept {
+    return farthestSquared(x, y, z, count, center);
+}
+
+/// Many small clouds in one call (the clusters of a mesh): the two functions above for each range,
+/// the distances being taken from the centre of the box, (lower + upper) * 0.5 as Aabb::center().
+void boundsOfPointRanges(const float* x, const float* y, const float* z, const std::uint32_t* offsets,
+                         const std::uint32_t* counts, std::size_t rangeCount, const float* infinity, float* outBoxes,
+                         float* outRadiusSquared) noexcept {
+    const float unbounded = *infinity;
+    for (std::size_t range = 0; range < rangeCount; ++range) {
+        const std::size_t first = offsets[range];
+        const std::size_t count = counts[range];
+        float* box = outBoxes + 6 * range;
+        boxOfPoints(x + first, y + first, z + first, count, unbounded, box);
+        const float center[3] = {(box[0] + box[3]) * 0.5f, (box[1] + box[4]) * 0.5f, (box[2] + box[5]) * 0.5f};
+        outRadiusSquared[range] = farthestSquared(x + first, y + first, z + first, count, center);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -736,7 +806,7 @@ constexpr KernelTable kTable = {
     &transformPointsToClip,    &multiplyMat4,     &multiplyMat3x4,     &worldToCameraRelative,
     &worldToCameraRelativeSoa, &cullAabbs,        &cullSpheres,        &intersectAabbs,
     &overlapAabbs,             &cullSpheresAndCones, &boundsOfPoints,  &maxDistanceSquared,
-    &translatePointsSoa,
+    &translatePointsSoa,       &boundsOfPointRanges,
 };
 
 } // namespace

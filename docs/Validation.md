@@ -40,11 +40,11 @@ install + consumer step.
 | `cyskalyr_geometry_regression` | 3 | shapes at compile time (layouts, empty box as the neutral element, plane winding, exact ray casts); `Aabb` / `Sphere` operations against brute force on random points, `Sphere::fromPoints` always containing its points (radius measured against the optimum); closest points (plane, segment, ray, triangle, pair of segments) against sampled candidates and independent constructions; **oriented boxes: the 15 separating axes against an independent reference** (an edge of one box meets the other, evaluated on slightly grown and shrunk boxes: 20 000 random pairs); ray casts against plane / sphere / box / oriented box / triangle checked by re-evaluating the hit point, degenerate rays (parallel to a face, origin inside, grazing); frustum planes extracted from reversed-depth projections (finite and infinite far plane, both `ClipSpaceY`), against the clip-space definition on random points |
 | `cyskalyr_lwc_regression` | 3 | world f64 to camera f32: error of at most 0.5 ulp of the relative vector at 1e12 cm and beyond, against up to 984 m when the subtraction is done in f32; camera-relative matrices and transforms; **bounds rounded outward** (the f32 box / sphere contains the f64 one, checked exactly); floating origin: exact shifts with power-of-two cells, rebasing without drift, resolution helpers |
 | `cyskalyr_engine_tools_regression` | 7 | pixels, `worldToScreen`, `screenToWorld` and `screenRay` on the three projections and both clip-space Y directions (round trips, orientation, ray origin on the near plane, back to f64 world space); `decompose` / `tryDecompose` (rebuilt matrix, mirrors, zero scales, shear, non-finite input); `closestPoints(segment, triangle | box)` against a minimisation; the ten sphere and capsule sweeps and the box sweep against root finding on the gap between the shapes, in f64 and f32 (hit / miss, time, contact point, normal); `intersect(ray, capsule)`; closed-form cases at compile time; a cross-platform digest |
-| `cyskalyr_physics_tools_regression` | 8 | `raySlabs` and `intersect(RaySlabs, Aabb, maxDistance)` in f64 and f32 against a slab test written with divisions, evaluated on a grown and a shrunk box (120 000 rays, a third of them parallel to one or two pairs of faces); 24 exact cases (rays lying in a face, along an edge, through corners, zeros of both signs, flat and empty boxes, `maxDistance` reached exactly or one ulp short) whose **run-time result equals the compile-time result bit for bit**; `swingTwist` on rotations built from a known swing and a known twist, which must come back; `integrateRotation` against the rotation built with the C library, sixteen small steps against one, body-space velocity, non-finite and vanishing velocities; `orthonormalBasis` orthonormal and oriented on 200 000 normals, the seam `z == 0` and the poles included; a cross-platform digest |
+| `cyskalyr_physics_tools_regression` | 8 | `raySlabs` and `intersect(RaySlabs, Aabb, maxDistance)` in f64 and f32 against a slab test written with divisions, evaluated on a grown and a shrunk box (120 000 rays, a third of them parallel to one or two pairs of faces); 24 exact cases (rays lying in a face, along an edge, through corners, zeros of both signs, flat and empty boxes, `maxDistance` reached exactly or one ulp short) whose **run-time result equals the compile-time result bit for bit**; `swingTwist` on rotations built from a known swing and a known twist, which must come back; `integrateRotation` against the rotation built with the C library, sixteen small steps against one, body-space velocity, non-finite and vanishing velocities; `orthonormalBasis` orthonormal and oriented on 200 000 normals, the seam `z == 0` and the poles included; a cross-platform digest; (Jalon 12) `stableOrthonormalBasis` orthonormal and continuous away from its seam, `normalizeOr` with a tolerance, angular velocities across the six frames, and a second cross-platform digest |
 | `cyskalyr_migration_tools_regression` | 10 | box helpers against the same quantities written from centres and half extents, and a grid of cells in which every point has exactly one owner; `overlaps(triangle, box)` against the distance between the two (closest-point functions of Jalon 7), 40 000 pairs with the grazing ones set aside, degenerate triangles; `intersect(segment, box | triangle)` and `raySlabs(segment)` against the ray queries; `rotationVector` / `fromRotationVector` round trips and their agreement with `integrateRotation`; dual quaternions against the rotation and translation they were built from, products, blends that preserve lengths; sectors that tile the world up to 7e13 cm; every code of the normalised formats, octahedral vectors within 6.4e-5 rad in 32 bits; `CounterRng` independent of the order of the draws, Halton stratification; `kOpenXrFrame`; a cross-platform digest |
 | `cyskalyr_random_and_extras_regression` | 5 | random distributions: ranges, then mean, variance and higher moments within five standard errors on 400 000 samples (uniform, normal, exponential), directions uniform over the circle, the sphere (ten equal-area bands, eight octants), the hemisphere, the cone (uniform in solid angle) and the cosine-weighted hemisphere, rotations uniform over the 3-sphere, points uniform in boxes, balls, triangles and segments, the 24 orders of a four-element shuffle equally often, weighted choice; digests of 2 000 rounds of every distribution for `Pcg32` and `Xoshiro256`; compile time equals run time. `Half`: all 65 536 values exact and round-tripping, float to half against an independent reference on every 1021st of the 2^32 floats and around every tie (all 2^32 with `CYSKALYR_TEST_EXHAUSTIVE=1`). Colours: sRGB curves against their definition in f64, monotonic, inverse of each other, **all 256 byte values round-trip**, HSV, premultiplication. Easing: the 30 functions exact at 0 and 1, relations between In / Out / InOut, monotonic families, continuity, f32 against f64. Splines: Bezier against De Casteljau, derivatives against finite differences, Hermite and Catmull-Rom end conditions |
 | `cyskalyr_example_*` (3) | 6 | the programs of `examples/` return 0 only if their own checks pass (kernel against one-element function on 10 000 boxes, conventions, a cross-platform digest) |
-| `cyskalyr_kernel_parity_regression` | 4 | every batch kernel on **every tier the machine can run**, forced in turn with `cysokl::setMaxCpuBackend`, against the one-element functions: 0 ulp, for every length from 0 to 67 plus 127 to 4099, five offsets, in place or not, on data with zeros of both signs, denormals, huge values, infinities and NaN; culling with points placed on the frustum planes; canaries after every output and exact-size inputs; digests of the expected results; dispatch follows CySokl; four threads running kernels while the tier is switched **Jalon 7:** the same kernels with `KernelArithmetic::Fused` against their fused formulas written with `std::fma` (0 ulp on the tiers that have a fused multiply-add, the exact results on the others), a digest, and a bound on the distance to the exact results **Jalon 8:** `intersectAabbs` and `overlapAabbs` against `intersect(RaySlabs, Aabb)` and `overlaps(Aabb, Aabb)`, 0 ulp, for every length, through the public functions (inline up to 64 boxes) **and** through the kernel of every tier; rays parallel to faces they start on, arbitrary and special values, empty boxes, boxes touching the query box; canaries after the entry distances and the masks **Jalon 9:** `cullSpheresAndCones` against `overlaps(frustum, sphere) && !facesAway(...)` in exact mode and against the same formula written with `std::fma` in fused mode, with clusters placed exactly on the edge of their cone; `boundsOfPoints` and `maxDistanceSquared` against a loop, with NaN, infinities and zeros of both signs in the data **Jalon 10:** `translatePoints` against the addition, in place or not |
+| `cyskalyr_kernel_parity_regression` | 4 | every batch kernel on **every tier the machine can run**, forced in turn with `cysokl::setMaxCpuBackend`, against the one-element functions: 0 ulp, for every length from 0 to 67 plus 127 to 4099, five offsets, in place or not, on data with zeros of both signs, denormals, huge values, infinities and NaN; culling with points placed on the frustum planes; canaries after every output and exact-size inputs; digests of the expected results; dispatch follows CySokl; four threads running kernels while the tier is switched **Jalon 7:** the same kernels with `KernelArithmetic::Fused` against their fused formulas written with `std::fma` (0 ulp on the tiers that have a fused multiply-add, the exact results on the others), a digest, and a bound on the distance to the exact results **Jalon 8:** `intersectAabbs` and `overlapAabbs` against `intersect(RaySlabs, Aabb)` and `overlaps(Aabb, Aabb)`, 0 ulp, for every length, through the public functions (inline up to 64 boxes) **and** through the kernel of every tier; rays parallel to faces they start on, arbitrary and special values, empty boxes, boxes touching the query box; canaries after the entry distances and the masks **Jalon 9:** `cullSpheresAndCones` against `overlaps(frustum, sphere) && !facesAway(...)` in exact mode and against the same formula written with `std::fma` in fused mode, with clusters placed exactly on the edge of their cone; `boundsOfPoints` and `maxDistanceSquared` against a loop, with NaN, infinities and zeros of both signs in the data **Jalon 10:** `translatePoints` against the addition, in place or not; (Jalon 12) `boundsOfPointRanges` against a reference written without the library and against the two single-cloud functions |
 | `cyskalyr_kernel_symbols` | 4 | object files of `src/kernels/`: each exports only its table accessor; no fused multiply-add instruction; 256-bit registers only in the AVX2 / AVX-512 units, 512-bit only in the AVX-512 unit **Jalon 7:** fused multiply-add instructions required in the three fused units (`Kernels*Fma.cpp`), still forbidden in the exact ones |
 | `cyskalyr_no_exceptions_smoke` | 0 to 7 | the public API compiled with `-fno-exceptions -fno-rtti` / `/EHs-c- /GR-` |
 | `cyskalyr_header_hygiene` | 0 | no OS header in `include/cyskalyr/`; intrinsics only under `include/cyskalyr/simd/` |
@@ -975,6 +975,80 @@ One call, in ns, exact then fast (Zen 4 Windows / Zen 4 Linux / Quest 3), f32 un
   farther from the exact ones than 3 representable values; arguments beyond the ranges above
   (huge angles, where C libraries differ most in quality); the fast functions inside the
   libraries that will use them.
+
+## Jalon 12 — 2026-11-30 (version 0.6.0)
+
+What the ten libraries still asked for after checking 0.5.0 against their own code:
+`boundsOfPointRanges` (Cyprism), `normalizeOr` with a tolerance for quaternions (CyKine), angular
+velocities across frames (CyPylor, CyNebyr), `stableOrthonormalBasis` and the f64 aliases of the
+ray results (Cyphys), a `CounterRng` named by three values (CyNebyr). One result changes: the
+numbers of `CounterRng`. The digests of every earlier test are unchanged, including those of
+`boundsOfPoints` and `maxDistanceSquared`, whose kernels were rewritten.
+
+`python scripts/validate.py --wsl`, then `python scripts/build_android.py --run-tests --measure`:
+**every step passes** (17 configurations on Windows and Linux with 19 tests each, install and
+consumer reporting CySkalyr 0.6.0, 18 of 18 programs on the Android ARM64 device).
+
+| What | Reference | Result |
+|---|---|---|
+| `boundsOfPointRanges` | minima, maxima and the farthest point written without the library; then `boundsOfPoints` and `maxDistanceSquared(.., box.center())` range by range | 1 798 ranges of 0 to 256 points (249 empty), special values included, on every tier and five placements: no difference, nothing written outside the outputs; digest `0x3E1301B383F0D061` |
+| `stableOrthonormalBasis` | unit lengths, right angles, `cross(tangent, bitangent) == normal` in f64 | worst error 5.2e-16 (f64), 2.5e-7 (f32), on the seam included; exact on the axes at compile time |
+| the same, continuity | the basis of a neighbouring normal | a step of 1e-4 moves the basis by at most 1.9e-4 away from the seam; across the horizontal (a vertical wall) 2.4e-7, where `orthonormalBasis` jumps by 2 |
+| `normalizeOr(q, fallback, minLength)` | the rule written on its own, 100 000 quaternions around the tolerance | no difference; not-finite inputs and tolerances give the fallback |
+| `angularVelocityToFrame` / `FromFrame` | the axis of `rotationToFrame` / `rotationFromFrame`; `cross(spin, arm)` computed in each frame; the rotation made in one second | exact for the first two (60 000 draws, six frames); rotations agree within 6.7e-16 |
+| `CounterRng` | `pcgHash(seed, key, subkey, n)` | every draw, in any order, from any starting draw |
+| all of them | cross-platform digest | `0x1CA54103AB8879FC` on the six toolchains and on ARM64 |
+
+### Speed
+
+Refit of 4 096 points in clusters, ns per cluster (box and squared radius), reference machine
+(x86-64, MSVC, AVX-512 tier):
+
+| Points per cluster | plain loop | `boundsOfPoints` + `maxDistanceSquared` | `boundsOfPointRanges` |
+|---|---|---|---|
+| 16 | 36.8 | 23.1 | 9.3 |
+| 64 | 150.9 | 29.3 | 17.1 |
+| 128 | 300.6 | 38.4 | 25.8 |
+| 256 | 599.5 | 55.4 | 43.9 |
+
+The same on the Android ARM64 device (NEON):
+
+| Points per cluster | plain loop | two calls | `boundsOfPointRanges` |
+|---|---|---|---|
+| 16 | 89.7 | 47.4 | 32.5 |
+| 64 | 347.1 | 113.6 | 94.6 |
+| 128 | 681.7 | 197.9 | 178.1 |
+| 256 | 1336.7 | 364.7 | 344.4 |
+
+Cyprism measured 44.1 ns per cluster with the two calls and 18.6 ns with its own kernels; one call
+for all the clusters removes the difference. `boundsOfPoints` alone went from 0.28 to 0.17 ns per
+point on SSE2 and from 0.14 to 0.08 on AVX2 (one pass over the three coordinates, lanes folded in
+halves).
+
+### Findings worth knowing
+
+- **MSVC removes `x + 0.0f` when it packs stores.** Four of the six bounds written by the new
+  kernel kept a negative zero, although the same inlined lines gave +0 in `boundsOfPoints`: the
+  compiler merged four scalar stores into one vector store and dropped the additions of zero on
+  the way. The parity test caught it on its first run (a box whose lower bound is a zero of the
+  wrong sign). Zeros are now normalised by `v == 0.0f ? 0.0f : v`. Details in
+  [SimdAndDeterminism.md](SimdAndDeterminism.md).
+- **A digest may not depend on the amount of work.** The first version of the new parity test
+  scaled its number of rounds with the reduced-work divisor of the Debug and sanitizer
+  configurations, and its digest with it: those configurations failed on the digest alone. The
+  number of rounds is now fixed.
+- `orthonormalBasis` really flips on walls (a change of 2 in the tangent between two normals 2e-9
+  apart): the request from Cyphys was founded.
+
+### What is verified, and what is not
+
+- Verified: everything above on MSVC, clang-cl, GCC, Clang (Linux) and NDK Clang, on the scalar,
+  SSE2, SSE4.2, AVX2, AVX-512 and NEON tiers, under ASan, UBSan and TSan, static and shared, and
+  through the installed package.
+- Not verified: the new functions inside the libraries that asked for them (Cyprism's refit with
+  its real meshes and its own timing harness; Cyphys's friction with `stableOrthonormalBasis`);
+  `CounterRng` against CyNebyr's shaders (same formula, shaders not run here); the refit timing
+  on Linux (not measured again) and on Intel processors; macOS; Windows ARM64 beyond syntax.
 
 ## Exhaustive f32 sweep — 2026-11-29
 

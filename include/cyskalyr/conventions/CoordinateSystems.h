@@ -115,6 +115,16 @@ template <Real T>
 [[nodiscard]] constexpr TVec3<T> directionToFrame(const FrameConvention& frame, const TVec3<T>& d) noexcept {
     return detail::axesToFrame(frame, d);
 }
+/// An angular velocity (radians per second about its direction, each frame with its own rule for
+/// the sense of rotation), and any rotation vector: axes remapped, then negated when the frame has
+/// the other handedness, exactly as the axis of rotationToFrame; no unit to convert. Exact. A
+/// linear velocity is a direction times a length: pointToFrame without an origin, that is
+/// directionToFrame(v) / centimetersPerUnit.
+template <Real T>
+[[nodiscard]] constexpr TVec3<T> angularVelocityToFrame(const FrameConvention& frame, const TVec3<T>& w) noexcept {
+    const TVec3<T> axis = detail::axesToFrame(frame, w);
+    return frame.handedness() > 0 ? axis : -axis;
+}
 /// A scale factor per axis: components permuted, signs and unit unchanged. Exact.
 template <Real T>
 [[nodiscard]] constexpr TVec3<T> scaleToFrame(const FrameConvention& frame, const TVec3<T>& s) noexcept {
@@ -156,6 +166,13 @@ template <Real T>
 template <Real T>
 [[nodiscard]] constexpr TVec3<T> directionFromFrame(const FrameConvention& frame, const TVec3<T>& d) noexcept {
     return detail::axesFromFrame(frame, d);
+}
+/// The inverse of angularVelocityToFrame: what a tracker, a headset or a physics capture reports
+/// in its own frame, as an angular velocity of Cyngine. Exact.
+template <Real T>
+[[nodiscard]] constexpr TVec3<T> angularVelocityFromFrame(const FrameConvention& frame, const TVec3<T>& w) noexcept {
+    const TVec3<T> axis = detail::axesFromFrame(frame, w);
+    return frame.handedness() > 0 ? axis : -axis;
 }
 template <Real T>
 [[nodiscard]] constexpr TVec3<T> scaleFromFrame(const FrameConvention& frame, const TVec3<T>& s) noexcept {

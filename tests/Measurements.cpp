@@ -933,6 +933,57 @@ void measureClusterTools() {
             sink(farthest);
         },
         [&] { sink(maxDistanceSquared(points, kCount, eye)); });
+
+    // The refit of many small clusters: a box and a radius per cluster. One call for all of them
+    // against two calls per cluster, which pay the dispatch every time.
+    std::printf("\n  refit of %zu points in clusters, ns per cluster\n", kCount);
+    std::printf("  %-22s %12s %16s %22s\n", "points per cluster", "plain loop", "2 calls each", "boundsOfPointRanges");
+    for (const usize perCluster : {usize{16}, usize{64}, usize{128}, usize{256}}) {
+        const usize clusters = kCount / perCluster;
+        std::vector<u32> offsets(clusters);
+        std::vector<u32> counts(clusters);
+        for (usize c = 0; c < clusters; ++c) {
+            offsets[c] = static_cast<u32>(c * perCluster);
+            counts[c] = static_cast<u32>(perCluster);
+        }
+        std::vector<Aabb> boxes(clusters);
+        std::vector<f32> radii(clusters);
+        const double loop = nsPerOp(
+            [&] {
+                for (usize c = 0; c < clusters; ++c) {
+                    Aabb box;
+                    for (usize i = offsets[c]; i < offsets[c] + perCluster; ++i) {
+                        box.expand(Vec3{cx[i], cy[i], cz[i]});
+                    }
+                    const Vec3 center = box.center();
+                    f32 farthest = 0.0f;
+                    for (usize i = offsets[c]; i < offsets[c] + perCluster; ++i) {
+                        farthest = (max)(distanceSquared(Vec3{cx[i], cy[i], cz[i]}, center), farthest);
+                    }
+                    boxes[c] = box;
+                    radii[c] = farthest;
+                }
+                sink(radii[clusters - 1]);
+            },
+            static_cast<double>(clusters));
+        const double twoCalls = nsPerOp(
+            [&] {
+                for (usize c = 0; c < clusters; ++c) {
+                    const ConstVec3Soa range{cx.data() + offsets[c], cy.data() + offsets[c], cz.data() + offsets[c]};
+                    boxes[c] = boundsOfPoints(range, perCluster);
+                    radii[c] = maxDistanceSquared(range, perCluster, boxes[c].center());
+                }
+                sink(radii[clusters - 1]);
+            },
+            static_cast<double>(clusters));
+        const double oneCall = nsPerOp(
+            [&] {
+                boundsOfPointRanges(points, offsets.data(), counts.data(), clusters, boxes.data(), radii.data());
+                sink(radii[clusters - 1]);
+            },
+            static_cast<double>(clusters));
+        std::printf("  %-22zu %12.1f %16.1f %14.1f (x%.1f)\n", perCluster, loop, twoCalls, oneCall, twoCalls / oneCall);
+    }
 }
 
 int run(int argc, char** argv) {

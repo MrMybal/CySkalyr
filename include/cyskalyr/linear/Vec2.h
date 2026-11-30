@@ -143,6 +143,21 @@ template <Real T> [[nodiscard]] constexpr TVec2<T> normalizeOr(const TVec2<T>& v
     }
     return v / sqrt(squared);
 }
+/// normalize(v), or `fallback` when the length of `v` is not greater than `minLength` (or is not
+/// finite): the form for code that has a tolerance of its own. The comparison is on the length
+/// itself, v / length as normalize.
+template <Real T>
+[[nodiscard]] constexpr TVec2<T> normalizeOr(const TVec2<T>& v, const TVec2<T>& fallback, T minLength) noexcept {
+    const T squared = lengthSquared(v);
+    if (!isFinite(squared)) {
+        return fallback;
+    }
+    const T l = sqrt(squared);
+    if (!(l > minLength)) {
+        return fallback;
+    }
+    return v / l;
+}
 /// True when |v|^2 is within `tolerance` of 1.
 template <Real T>
 [[nodiscard]] constexpr bool isNormalized(const TVec2<T>& v, T tolerance = Constants<T>::unitTolerance) noexcept {

@@ -361,6 +361,18 @@ f32 maxDistanceSquared(const ConstVec3Soa& points, usize count, const Vec3& cent
     return active().maxDistanceSquared(points.x, points.y, points.z, count, fixed);
 }
 
+void boundsOfPointRanges(const ConstVec3Soa& points, const u32* offsets, const u32* counts, usize rangeCount,
+                         Aabb* outBoxes, f32* outRadiusSquared) noexcept {
+    CY_ASSERT_MSG(rangeCount == 0 || (offsets != nullptr && counts != nullptr && outBoxes != nullptr &&
+                                      outRadiusSquared != nullptr),
+                  "boundsOfPointRanges: null array");
+    // A box is six f32: lower x, y, z then upper x, y, z, as the kernel writes them.
+    static_assert(sizeof(Aabb) == 6 * sizeof(f32) && alignof(Aabb) == alignof(f32));
+    const f32 infinity = Constants<f32>::infinity;
+    active().boundsOfPointRanges(points.x, points.y, points.z, offsets, counts, rangeCount, &infinity,
+                                 reinterpret_cast<f32*>(outBoxes), outRadiusSquared);
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Bounding-volume queries
 // ---------------------------------------------------------------------------------------------------

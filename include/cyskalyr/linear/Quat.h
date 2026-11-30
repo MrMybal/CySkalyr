@@ -182,6 +182,22 @@ template <Real T>
     const T l = sqrt(squared);
     return {q.x / l, q.y / l, q.z / l, q.w / l};
 }
+/// normalize(q), or `fallback` when the length of `q` is not greater than `minLength` (or is not
+/// finite): the form for code that has a tolerance of its own, such as the blend of several
+/// rotations whose weights may cancel. The fallback is explicit here: with three arguments there
+/// is no default to guess.
+template <Real T>
+[[nodiscard]] constexpr TQuat<T> normalizeOr(const TQuat<T>& q, const TQuat<T>& fallback, T minLength) noexcept {
+    const T squared = lengthSquared(q);
+    if (!isFinite(squared)) {
+        return fallback;
+    }
+    const T l = sqrt(squared);
+    if (!(l > minLength)) {
+        return fallback;
+    }
+    return {q.x / l, q.y / l, q.z / l, q.w / l};
+}
 /// True when |q|^2 is within `tolerance` of 1.
 template <Real T>
 [[nodiscard]] constexpr bool isNormalized(const TQuat<T>& q, T tolerance = Constants<T>::unitTolerance) noexcept {

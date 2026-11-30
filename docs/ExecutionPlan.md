@@ -701,6 +701,42 @@ sur PC et 15 fois sur ARM64 ; ce coût doit être un choix, pas une contrainte (
   représentables de l'exacte sur 60 000 arguments, mêmes valeurs spéciales, égalité dans les
   expressions constantes).
 
+### Jalon 12 — Ce que les dix rapports de vérification ont encore demandé ✅
+Les dix bibliothèques ont confronté la version 0.5.0 à leur propre code (2026-11-30) et se sont
+toutes déclarées prêtes à migrer. Restaient un point gênant et quelques manques mineurs, tous
+ajoutés ici avant le début des migrations (version 0.6.0).
+* [x] **Cyprism** — `boundsOfPointRanges` : boîte et rayon au carré de nombreux petits nuages de
+  points en un seul appel. Le refit d'un groupe de 64 à 256 points par `boundsOfPoints` puis
+  `maxDistanceSquared` payait deux appels de noyau (44 ns contre 19 ns avec les noyaux de
+  Cyprism). Mêmes bits que les deux fonctions, plage par plage. `boundsOfPoints` lit désormais
+  les trois coordonnées en une passe, replie les voies par moitiés et remplace la fin d'un
+  tableau par son dernier vecteur complet.
+* [x] **CyKine** — `normalizeOr(q, repli, longueurMinimale)` pour `Quat` (et `Vec2`, `Vec4`).
+* [x] **CyPylor, CyNebyr** — `angularVelocityToFrame` / `angularVelocityFromFrame` : vitesses
+  angulaires et vecteurs de rotation d'un repère à l'autre (axe inversé si la chiralité change).
+* [x] **Cyphys** — `stableOrthonormalBasis` : base tangente dont la discontinuité est sur les
+  cercles `|n.x| = 1/√3`, loin des sols, plafonds et murs alignés (celle de `orthonormalBasis`
+  est sur `n.z = 0`, c'est-à-dire sur tous les murs verticaux d'un monde Z-haut). Alias
+  `DRayHit`, `DRayInterval`, `DTriangleHit`.
+* [x] **CyNebyr** — `CounterRng` à quatre champs `{seed, key, subkey, counter}` : le tirage `n`
+  vaut `pcgHash(seed, key, subkey, n)`, comme dans ses shaders. **Changement de résultat** par
+  rapport à 0.5.0 (le seul).
+* [x] **CyNodyr, CyPylor** — avertissement MSVC C4324 dans les structures qui contiennent un
+  `Quat` : documenté (ordre des membres, ou `/wd4324` sur la cible), avec les autres pièges de
+  migration relevés par les dix rapports (`docs/ConsumerHandoff.md`, « Pitfalls when a library
+  replaces its own maths »).
+* **Trouvé en route** : MSVC 19.40 supprime `x + 0.0f` quand il regroupe plusieurs écritures en
+  une écriture vectorielle ; quatre des six bornes d'une boîte gardaient un zéro négatif dans le
+  nouveau noyau. Les zéros sont désormais normalisés par une comparaison. Détecté par le test de
+  parité avant toute publication ; aucun autre endroit de la bibliothèque n'utilisait l'addition.
+* **Hors périmètre de CySkalyr** (décisions qui restent à prendre ailleurs) : plages de codes
+  d'erreur à attribuer dans CySokl ; propriétaire des schémas CyKive des types de CySkalyr ;
+  préfixe Android de CySokl encore en 0.1.0 ; noyaux d'animation à concevoir avec CyKine.
+* **Validation** : `KernelParityRegression.cpp` (plages contre une référence écrite sans la
+  bibliothèque et contre les deux fonctions à un nuage, sur chaque niveau d'instructions),
+  `PhysicsToolsRegression.cpp` (base stable, normalisation avec tolérance, vitesses angulaires,
+  empreinte), `MigrationToolsRegression.cpp` (`CounterRng`).
+
 ---
 
 ## 7. Consignes opérationnelles
@@ -723,10 +759,13 @@ sur PC et 15 fois sur ARM64 ; ce coût doit être un choix, pas une contrainte (
    arguments d'un appel (et des opérandes de `+`) n'est pas fixé par le C++ : MSVC et GCC vont de
    droite à gauche, Clang de gauche à droite. Deux tirages dans une même expression donnent donc
    des entrées différentes selon le compilateur (trouvé sur Android, jalon 6).
+10. **Un zéro se normalise par une comparaison (`v == 0 ? 0 : v`), jamais par `v + 0`** dans le
+    code compilé par MSVC avec plusieurs écritures voisines : son vectoriseur supprime l'addition
+    (trouvé au jalon 12).
 
 ---
 
-## 8. État d'exécution (2026-11-30) — plan terminé, jalons 8 à 11 compris
+## 8. État d'exécution (2026-11-30) — plan terminé, jalons 8 à 12 compris
 
 | Étape | État |
 |---|---|
@@ -746,6 +785,7 @@ sur PC et 15 fois sur ARM64 ; ce coût doit être un choix, pas une contrainte (
 | Jalon 8 — hiérarchies de boîtes et articulations (Cyphys) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 9 — groupes de triangles (Cyprism) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 10 — manques relevés par les dix audits de migration | ✅ terminé le 2026-11-30 (blocs A et B, sauf les noyaux d'animation) : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 |
+| Jalon 12 — demandes des dix rapports de vérification | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; refit par plages : 17 ns par groupe de 64 points contre 29 ns avec deux appels |
 | Jalon 11 — fonctions élémentaires rapides au choix | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; écart mesuré avec les fonctions exactes : 2 (f32) et 2 (f64) valeurs représentables sous MSVC, 2 et 3 sous glibc, 2 (f32) et 2 (f64) sur l'appareil |
 
 **Vérifié à la fin du jalon 7** : tout ce qui l'était à la fin du jalon 6, rejoué sur le nouvel
@@ -784,6 +824,15 @@ secteurs, le codage octaédrique (6,4e-5 rad en 32 bits) et l'aléatoire sans é
 références indépendantes ; le noyau de translation sur chaque palier ; les mêmes empreintes sur
 les six chaînes de compilation et sur ARM64.
 
+**Vérifié à la fin du jalon 12 (version 0.6.0)** : tout ce qui précède, rejoué sur le nouvel
+arbre (empreintes antérieures inchangées, noyaux de bornes réécrits compris), et :
+`boundsOfPointRanges` identique au bit près à `boundsOfPoints` puis `maxDistanceSquared` plage par
+plage, sur chaque palier ; `stableOrthonormalBasis` orthonormée (5e-16 en f64) et continue hors de
+sa couture, là où `orthonormalBasis` saute de 2 sur un mur vertical ; la normalisation avec
+tolérance ; les vitesses angulaires entre repères, exactes et cohérentes avec les rotations ;
+`CounterRng` égal à `pcgHash(seed, key, subkey, n)` ; les mêmes empreintes sur les six chaînes de
+compilation et sur ARM64.
+
 **Non vérifié** : macOS (aucune machine, jamais construit) ; libc++ sous Linux (Clang y a été
 exécuté avec la bibliothèque standard de GCC ; libc++ n'a tourné que sur Android) ; Clang sous
 Linux avec TSan ou en bibliothèque partagée ; Windows ARM64 autrement que par contrôle syntaxique ;
@@ -802,15 +851,16 @@ tableaux (les deux requêtes sur boîtes le contournent jusqu'à 64 boîtes) ; `
 et les logarithmes f64 40 à 55 ns, plus que la bibliothèque C sous Linux et sur ARM64 ; les noyaux
 d'animation demandés par CyKine ne sont pas faits (jalon 10, bloc B).
 
-**Version** : 0.5.0 depuis le 2026-11-30 (jalon 11). 0.4.0 : jalon 10. 0.3.0 : jalons 8 et 9. Ces
+**Version** : 0.6.0 depuis le 2026-11-30 (jalon 12) : des ajouts, et un seul résultat modifié,
+celui de `CounterRng`. 0.5.0 : jalon 11. 0.4.0 : jalon 10. 0.3.0 : jalons 8 et 9. Ces
 trois versions n'ajoutent que des fonctions, aucun résultat existant ne change. 0.2.0 : le jalon 7 avait ajouté
 un argument aux fonctions de noyaux exportées, d'où la rupture de compatibilité binaire avec 0.1.0
 (commit `cbc5906`).
 
 **Commits** : les jalons 0 à 6 sont dans le commit `cbc5906` (branche `main`), le jalon 7 dans le
 commit `ef660dc`, le passage en 0.2.0 et Clang sous Linux dans le commit `0b1c23a`, les jalons 8
-à 10 (version 0.4.0) dans le commit `05bf008`, le jalon 11 (version 0.5.0) dans le commit qui le
-suit. Le tout a été fusionné dans `main` le 2026-11-30 : `main` est en 0.5.0. Les commits se font
+à 10 (version 0.4.0) dans le commit `05bf008`, le jalon 11 (version 0.5.0) dans le commit
+`dde36bf`, le jalon 12 (version 0.6.0) dans le commit qui le suit. Le tout a été fusionné dans `main` le 2026-11-30 : `main` est en 0.5.0. Les commits se font
 sur demande explicite. Les agents des autres bibliothèques lisent les préfixes installés
 (`build/install*`) : une version qui n'est pas commitée est pour eux une version qui bouge.
 CySokl n'a pas été modifié (`git status` propre).

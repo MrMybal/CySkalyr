@@ -209,6 +209,19 @@ int run() {
     expect(cloud.lower == Vec3(-10.0f, 0.0f, 0.0f) && cloud.upper == Vec3(10.0f, 0.0f, 0.0f), "bounds of points");
     expect(maxDistanceSquared(ConstVec3Soa{clusterX, clusterYZ, clusterYZ}, 3, Vec3(4.0f, 0.0f, 0.0f)) == 196.0f,
            "largest squared distance");
+    const u32 rangeOffsets[2] = {0, 2};
+    const u32 rangeCounts[2] = {3, 1};
+    Aabb rangeBoxes[2];
+    f32 rangeRadii[2] = {};
+    boundsOfPointRanges(ConstVec3Soa{clusterX, clusterYZ, clusterYZ}, rangeOffsets, rangeCounts, 2, rangeBoxes,
+                        rangeRadii);
+    expect(rangeBoxes[0] == cloud && rangeRadii[0] == 100.0f && rangeBoxes[1].lower == rangeBoxes[1].upper &&
+               rangeRadii[1] == 0.0f,
+           "bounds of ranges of points");
+    expect(normalizeOr(Quat(0.0f, 0.0f, 0.0f, opaque(1.0e-4f)), Quat::identity(), 1.0e-3f) == Quat::identity() &&
+               angularVelocityFromFrame(kOpenXrFrame, Vec3(0.0f, opaque(-2.0f), 0.0f)) == Vec3(0.0f, 0.0f, 2.0f) &&
+               stableOrthonormalBasis(Vec3(0.0f, 0.0f, opaque(1.0f))).tangent == Vec3(0.0f, 1.0f, 0.0f),
+           "tolerant normalisation, angular velocity across frames, stable basis");
 
     // What the migrations asked for: elementary functions, boxes, segments, sectors, packing.
     expect(exp2(opaque(10.0f)) == 1024.0f && log2(opaque(8.0)) == 3.0 && log10(opaque(1000.0f)) == 3.0f &&

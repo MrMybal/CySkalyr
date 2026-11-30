@@ -142,6 +142,16 @@ CYSKALYR_KERNEL_INLINE WideF sqrtF(WideF a) noexcept {
     return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(a)));
 #endif
 }
+/// The largest / the smallest lane. The lanes must not hold a NaN (those kept by maxF(v, m) and
+/// minF(v, m) never do); when the result is a zero, its sign is not specified: the lanes are
+/// folded in the order that suits each instruction set, and only the two zeros compare equal
+/// with different bits.
+CYSKALYR_KERNEL_INLINE float reduceMaxF(WideF a) noexcept {
+    return a;
+}
+CYSKALYR_KERNEL_INLINE float reduceMinF(WideF a) noexcept {
+    return a;
+}
 inline constexpr std::size_t kLanesA = kLanes;
 using WideA = WideF;
 CYSKALYR_KERNEL_INLINE WideA splatA(float v) noexcept {
@@ -336,6 +346,20 @@ CYSKALYR_KERNEL_INLINE void storePartialF(float* p, std::size_t n, WideF v) noex
 CYSKALYR_KERNEL_INLINE WideF sqrtF(WideF a) noexcept {
     return _mm512_sqrt_ps(a);
 }
+CYSKALYR_KERNEL_INLINE float reduceMaxF(WideF a) noexcept {
+    const __m256 upper = _mm256_castpd_ps(_mm512_extractf64x4_pd(_mm512_castps_pd(a), 1));
+    const __m256 eight = _mm256_max_ps(_mm512_castps512_ps256(a), upper);
+    const __m128 four = _mm_max_ps(_mm256_castps256_ps128(eight), _mm256_extractf128_ps(eight, 1));
+    const __m128 two = _mm_max_ps(four, _mm_movehl_ps(four, four));
+    return _mm_cvtss_f32(_mm_max_ss(two, _mm_shuffle_ps(two, two, 0x55)));
+}
+CYSKALYR_KERNEL_INLINE float reduceMinF(WideF a) noexcept {
+    const __m256 upper = _mm256_castpd_ps(_mm512_extractf64x4_pd(_mm512_castps_pd(a), 1));
+    const __m256 eight = _mm256_min_ps(_mm512_castps512_ps256(a), upper);
+    const __m128 four = _mm_min_ps(_mm256_castps256_ps128(eight), _mm256_extractf128_ps(eight, 1));
+    const __m128 two = _mm_min_ps(four, _mm_movehl_ps(four, four));
+    return _mm_cvtss_f32(_mm_min_ss(two, _mm_shuffle_ps(two, two, 0x55)));
+}
 #elif CYSKALYR_KERNEL_ISA_AVX2
 CYSKALYR_KERNEL_INLINE MaskF cmpGtF(WideF a, WideF b) noexcept {
     return _mm256_cmp_ps(a, b, _CMP_GT_OQ);
@@ -376,6 +400,16 @@ CYSKALYR_KERNEL_INLINE void storePartialF(float* p, std::size_t n, WideF v) noex
 }
 CYSKALYR_KERNEL_INLINE WideF sqrtF(WideF a) noexcept {
     return _mm256_sqrt_ps(a);
+}
+CYSKALYR_KERNEL_INLINE float reduceMaxF(WideF a) noexcept {
+    const __m128 four = _mm_max_ps(_mm256_castps256_ps128(a), _mm256_extractf128_ps(a, 1));
+    const __m128 two = _mm_max_ps(four, _mm_movehl_ps(four, four));
+    return _mm_cvtss_f32(_mm_max_ss(two, _mm_shuffle_ps(two, two, 0x55)));
+}
+CYSKALYR_KERNEL_INLINE float reduceMinF(WideF a) noexcept {
+    const __m128 four = _mm_min_ps(_mm256_castps256_ps128(a), _mm256_extractf128_ps(a, 1));
+    const __m128 two = _mm_min_ps(four, _mm_movehl_ps(four, four));
+    return _mm_cvtss_f32(_mm_min_ss(two, _mm_shuffle_ps(two, two, 0x55)));
 }
 #else
 CYSKALYR_KERNEL_INLINE MaskF cmpGtF(WideF a, WideF b) noexcept {
@@ -421,6 +455,14 @@ CYSKALYR_KERNEL_INLINE void storePartialF(float* p, std::size_t n, WideF v) noex
 }
 CYSKALYR_KERNEL_INLINE WideF sqrtF(WideF a) noexcept {
     return _mm_sqrt_ps(a);
+}
+CYSKALYR_KERNEL_INLINE float reduceMaxF(WideF a) noexcept {
+    const __m128 two = _mm_max_ps(a, _mm_movehl_ps(a, a));
+    return _mm_cvtss_f32(_mm_max_ss(two, _mm_shuffle_ps(two, two, 0x55)));
+}
+CYSKALYR_KERNEL_INLINE float reduceMinF(WideF a) noexcept {
+    const __m128 two = _mm_min_ps(a, _mm_movehl_ps(a, a));
+    return _mm_cvtss_f32(_mm_min_ss(two, _mm_shuffle_ps(two, two, 0x55)));
 }
 #endif
 
@@ -655,6 +697,14 @@ CYSKALYR_KERNEL_INLINE void storePartialF(float* p, std::size_t n, WideF v) noex
 }
 CYSKALYR_KERNEL_INLINE WideF sqrtF(WideF a) noexcept {
     return vsqrtq_f32(a);
+}
+// Without a NaN in the lanes, vmaxvq_f32 / vminvq_f32 differ from the comparisons only by the
+// sign of a zero result, which reduceMaxF / reduceMinF leave unspecified.
+CYSKALYR_KERNEL_INLINE float reduceMaxF(WideF a) noexcept {
+    return vmaxvq_f32(a);
+}
+CYSKALYR_KERNEL_INLINE float reduceMinF(WideF a) noexcept {
+    return vminvq_f32(a);
 }
 inline constexpr std::size_t kLanesA = kLanes;
 using WideA = WideF;

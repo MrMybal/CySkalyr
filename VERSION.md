@@ -6,6 +6,32 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## 0.6.0 — what the ten readiness reports asked for
+
+Requires CySokl 0.2. The ten Cyngine libraries checked 0.5.0 against their own code before
+migrating; this version adds what they still missed. **One result changes**: the numbers drawn
+from `CounterRng` (see below). Every other result of 0.5.0 is unchanged, and the result digests
+are the same.
+
+- **Jalon 12**
+  - `boundsOfPointRanges`: the box and the squared radius of many small clouds of points in one
+    call (the refit of the clusters of a mesh). The same bits as `boundsOfPoints` followed by
+    `maxDistanceSquared` for each range, without their two dispatched calls per range.
+    `boundsOfPoints` itself reads the three coordinates in one pass (about 1.6 times faster).
+  - `normalizeOr(v, fallback, minLength)` for `Quat`, `Vec2` and `Vec4` (`Vec3` had it).
+  - `angularVelocityToFrame` / `angularVelocityFromFrame`: angular velocities and rotation
+    vectors across coordinate systems (the axis is reversed when the handedness changes).
+  - `stableOrthonormalBasis`: a tangent basis that does not flip on vertical walls, floors or
+    ceilings (`orthonormalBasis` jumps across `normal.z == 0`).
+  - `DRayHit`, `DRayInterval`, `DTriangleHit`: the f64 aliases of the ray results.
+  - **Changed**: `CounterRng` has a fourth field, `subkey`, and draw `n` is now
+    `pcgHash(seed, key, subkey, n)` (it was `pcgHash(seed, key, n, 0)`): the stream can be named
+    by three values (emitter, particle, tick) and agrees with a shader that hashes the same four
+    numbers. `CounterRng{seed, key}` still compiles and gives other numbers than in 0.5.0.
+  - Fixed before release: the lower bounds of the boxes written by the new kernel kept a negative
+    zero under MSVC, which drops `x + 0.0f` when it packs several stores together. Zero bounds
+    are now normalised by a comparison (see docs/SimdAndDeterminism.md).
+
 ## 0.5.0 — fast elementary functions, as a choice
 
 Requires CySokl 0.2. Additions only (headers): no result of a 0.4.0 function changed.

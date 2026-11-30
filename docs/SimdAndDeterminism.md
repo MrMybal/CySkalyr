@@ -220,6 +220,7 @@ Each kernel returns, element by element, the bits of the one-element function it
 | `cullSpheresAndCones` | `overlaps(frustum, sphere) && !facesAway(cone, sphere, viewpoint)` | the planes of `cullSpheres`, then with `d = centre - viewpoint`: hidden when `(d.x*a.x + d.y*a.y) + d.z*a.z >= cutoff * sqrt((d.x*d.x + d.y*d.y) + d.z*d.z) + radius` |
 | `boundsOfPoints` | the box grown coordinate by coordinate | minima and maxima that skip NaN values; a zero bound is returned as +0 |
 | `maxDistanceSquared` | the largest `(dx*dx + dy*dy) + dz*dz` | a maximum that skips NaN values; always exact, in the fused units too |
+| `boundsOfPointRanges` | `boundsOfPoints` then `maxDistanceSquared` from the centre of the box, range by range | the two rows above; the centre is `(lower + upper) * 0.5` |
 | `translatePoints` | `in + offset` | one addition per coordinate |
 
 Arrays may have any length and any alignment. The tail of an array (fewer elements than one
@@ -251,9 +252,26 @@ the arrays. In-place use is supported where the element types match.
 **Minima and maxima over an array.** `boundsOfPoints` and `maxDistanceSquared` reduce an array to
 a few numbers, and every tier combines the elements in a different order. That is harmless for a
 minimum or a maximum, with one exception: +0 and -0 compare equal, so the order would decide which
-of the two comes out. A zero bound is therefore always returned as +0 (`x + 0`), and the squared
+of the two comes out. A zero bound is therefore always returned as +0, and the squared
 distances are never -0. A NaN is skipped rather than propagated (`min(v, m)` keeps `m` when `v`
 is NaN), because a propagated NaN would also depend on where it sits in the array.
+
+Because the order does not matter, the lanes are folded in halves (`reduceMinF` / `reduceMaxF`
+in `src/kernels/Wide.h`) rather than stored and compared one by one, and the last, partial vector
+of an array is replaced by its last full vector, which reads a few elements twice: a minimum does
+not mind. Arrays shorter than one vector are walked element by element.
+
+**A zero is normalised by a comparison, not by `x + 0.0f`.** The addition is the textbook way
+(`-0 + 0` is `+0`, every other `x + 0` is `x`), and MSVC 19.40 removes it in one situation: when
+it packs several scalar stores into one vector store, it treats the addition of a vector of zeros
+as the identity. The six bounds of a box were written that way, and in the kernel of
+`boundsOfPointRanges` four of them kept a negative zero while the same lines inlined into
+`boundsOfPoints` did not. The kernels now write `v == 0.0f ? 0.0f : v`. Found by the parity test
+of Jalon 12 before any release; no other place of the library relied on the addition.
+
+**Many small arrays.** A call through the dispatch costs as much as the bounds of about a hundred
+points. `boundsOfPointRanges` takes all the ranges of a mesh in one call and loops inside the
+kernel; its results are, bit for bit, those of the two single-cloud functions.
 
 **Square roots in a kernel.** `cullSpheresAndCones` takes one square root per element: `sqrtps`
 and its NEON and scalar equivalents are correctly rounded, like the additions and the

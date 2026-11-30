@@ -15,11 +15,14 @@
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #include "TestSupport.h"
 
+#include "cyskalyr/conventions/CoordinateSystems.h"
 #include "cyskalyr/geom/Aabb.h"
 #include "cyskalyr/geom/Intersections.h"
 #include "cyskalyr/geom/Ray.h"
 #include "cyskalyr/linear/Quat.h"
 #include "cyskalyr/linear/Vec3.h"
+#include "cyskalyr/linear/Vec4.h"
+#include "cyskalyr/random/Sequences.h"
 
 #include <array>
 #include <cmath>
@@ -497,6 +500,175 @@ CYSKALYR_TEST(OrthonormalBasisIsOrthonormal) {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// A basis that keeps still on the usual normals
+// ---------------------------------------------------------------------------------------------------
+static_assert(stableOrthonormalBasis(Vec3::unitZ()).tangent == Vec3{0.0f, 1.0f, 0.0f});
+static_assert(stableOrthonormalBasis(Vec3::unitZ()).bitangent == Vec3{-1.0f, 0.0f, 0.0f});
+static_assert(stableOrthonormalBasis(Vec3::unitX()).tangent == Vec3{0.0f, -1.0f, 0.0f});
+static_assert(stableOrthonormalBasis(Vec3::unitX()).bitangent == Vec3{0.0f, 0.0f, -1.0f});
+static_assert(stableOrthonormalBasis(DVec3::unitY()).tangent == DVec3{0.0, 0.0, -1.0});
+static_assert(stableOrthonormalBasis(DVec3::unitY()).bitangent == DVec3{-1.0, 0.0, 0.0});
+
+template <Real T> f64 stableBasisError(const TVec3<T>& normal) {
+    const TOrthonormalBasis<T> basis = stableOrthonormalBasis(normal);
+    const DVec3 n(normal);
+    const DVec3 t(basis.tangent);
+    const DVec3 b(basis.bitangent);
+    f64 error = std::fabs(length(t) - 1.0);
+    error = std::fmax(error, std::fabs(length(b) - 1.0));
+    error = std::fmax(error, std::fabs(dot(t, b)));
+    error = std::fmax(error, std::fabs(dot(t, n)));
+    error = std::fmax(error, std::fabs(dot(b, n)));
+    error = std::fmax(error, length(cross(t, b) - n)); // oriented like X, Y, Z
+    return error;
+}
+
+/// How far the two vectors of a basis move between two normals.
+template <typename Basis> f64 basisChange(const Basis& a, const Basis& b) {
+    return std::fmax(length(a.tangent - b.tangent), length(a.bitangent - b.bitangent));
+}
+
+CYSKALYR_TEST(StableBasisIsOrthonormalAndKeepsStill) {
+    cysokl::Pcg32 rng(0x57AB1Eull);
+    const f64 seam = 0.57735026918962576451;
+    f64 worst = 0.0;
+    f64 worstSingle = 0.0;
+    f64 worstStep = 0.0;       // away from the seam, for neighbours 1e-4 apart
+    f64 worstWallStable = 0.0; // a wall whose normal crosses the horizontal
+    f64 worstWallPlain = 0.0;
+    int nearSeam = 0;
+    for (int round = 0; round < 200000 / kWorkDivisor; ++round) {
+        DVec3 normal = randomUnit(rng);
+        const u32 kind = rng.nextBounded(8);
+        if (kind == 0) { // on the seam of the construction, to the last bit
+            const f64 side = rng.nextBool() ? 1.0 : -1.0;
+            const f64 angle = randomRange(rng, -3.14159, 3.14159);
+            const f64 rest = std::sqrt(1.0 - seam * seam);
+            normal = normalize(DVec3{side * seam, rest * std::cos(angle), rest * std::sin(angle)});
+        }
+        worst = std::fmax(worst, stableBasisError(normal));
+        worstSingle = std::fmax(worstSingle, stableBasisError(normalize(Vec3(normal))));
+
+        // Continuity: a neighbour of the normal has a neighbouring basis, unless the seam lies
+        // between the two.
+        const DVec3 nudge = randomVec3(rng, 1.0e-4);
+        const DVec3 neighbour = normalize(normal + nudge);
+        if (std::fabs(std::fabs(normal.x) - seam) > 1.0e-3) {
+            worstStep =
+                std::fmax(worstStep, basisChange(stableOrthonormalBasis(normal), stableOrthonormalBasis(neighbour)));
+        } else {
+            ++nearSeam;
+        }
+
+        // A vertical wall: the same heading, the normal a hair above then a hair below the
+        // horizontal. orthonormalBasis flips there; this one does not.
+        const f64 heading = randomRange(rng, -3.14159, 3.14159);
+        const f64 tilt = randomRange(rng, 1.0e-9, 1.0e-7);
+        const DVec3 above = normalize(DVec3{std::cos(heading), std::sin(heading), tilt});
+        const DVec3 below = normalize(DVec3{std::cos(heading), std::sin(heading), -tilt});
+        if (std::fabs(std::fabs(above.x) - seam) > 1.0e-3) {
+            worstWallStable =
+                std::fmax(worstWallStable, basisChange(stableOrthonormalBasis(above), stableOrthonormalBasis(below)));
+        }
+        worstWallPlain = std::fmax(worstWallPlain, basisChange(orthonormalBasis(above), orthonormalBasis(below)));
+    }
+    std::printf("       stable basis: worst error f64 %.3g, f32 %.3g; change for a step of 1e-4: %.3g; across the "
+                "horizontal: %.3g (orthonormalBasis: %.3g)\n",
+                worst, worstSingle, worstStep, worstWallStable, worstWallPlain);
+    CHECK(4.0e-15 >= worst);
+    CHECK(1.0e-6 >= worstSingle);
+    CHECK(1.0e-3 >= worstStep);        // a few times the step, never a jump
+    CHECK(1.0e-6 >= worstWallStable);  // walls do not flip
+    CHECK(worstWallPlain > 1.0);       // the reason this function exists
+    CHECK(nearSeam * 4 > 200000 / kWorkDivisor / 8 / 2); // the seam itself was exercised
+}
+
+// ---------------------------------------------------------------------------------------------------
+// normalizeOr with a tolerance
+// ---------------------------------------------------------------------------------------------------
+static_assert(normalizeOr(Quat{0.0f, 0.0f, 0.0f, 2.0f}, Quat{1.0f, 0.0f, 0.0f, 0.0f}, 1.0f) == Quat::identity());
+static_assert(normalizeOr(Quat{0.0f, 0.0f, 0.0f, 0.5f}, Quat{1.0f, 0.0f, 0.0f, 0.0f}, 1.0f) == Quat{1.0f, 0.0f, 0.0f, 0.0f});
+static_assert(normalizeOr(Quat{0.0f, 3.0f, 0.0f, 4.0f}, Quat::identity(), 5.0f) == Quat::identity()); // not greater
+static_assert(normalizeOr(Quat{0.0f, 3.0f, 0.0f, 4.0f}, Quat::identity(), 4.5f) == Quat{0.0f, 0.6f, 0.0f, 0.8f});
+static_assert(normalizeOr(DQuat{}, DQuat{0.0, 1.0, 0.0, 0.0}, 0.0) == DQuat::identity());
+static_assert(normalizeOr(Vec2{3.0f, 4.0f}, Vec2{1.0f, 0.0f}, 4.5f) == Vec2{0.6f, 0.8f});
+static_assert(normalizeOr(Vec2{3.0f, 4.0f}, Vec2{1.0f, 0.0f}, 5.0f) == Vec2{1.0f, 0.0f});
+static_assert(normalizeOr(Vec4{0.0f, 0.0f, 0.0f, 1.0e-4f}, Vec4{1.0f, 0.0f, 0.0f, 0.0f}, 1.0e-3f) == Vec4{1.0f, 0.0f, 0.0f, 0.0f});
+static_assert(normalizeOr(DVec4{0.0, 0.0, 2.0, 0.0}, DVec4{1.0, 0.0, 0.0, 0.0}, 1.0e-3) == DVec4{0.0, 0.0, 1.0, 0.0});
+
+CYSKALYR_TEST(TolerantNormalisationFallsBackBelowTheTolerance) {
+    cysokl::Pcg32 rng(0x0A7ull);
+    const Quat fallback{0.0f, 1.0f, 0.0f, 0.0f};
+    int wrong = 0;
+    int fellBack = 0;
+    for (int round = 0; round < 100000 / kWorkDivisor; ++round) {
+        const f64 scale = randomLogUniform(rng, -12, 4);
+        const DQuat direction = randomRotation(rng);
+        const Quat q{static_cast<f32>(direction.x * scale), static_cast<f32>(direction.y * scale),
+                     static_cast<f32>(direction.z * scale), static_cast<f32>(direction.w * scale)};
+        const f32 minLength = static_cast<f32>(randomLogUniform(rng, -12, 4));
+        const Quat result = normalizeOr(opaqueQuat(q), fallback, minLength);
+        // The rule, written on its own: the length as normalize computes it, compared once.
+        const f32 l = std::sqrt(((q.x * q.x + q.y * q.y) + q.z * q.z) + q.w * q.w);
+        if (l > minLength) {
+            wrong += result == normalizeOr(q) && isNormalized(result) ? 0 : 1; // the same division
+        } else {
+            wrong += result == fallback ? 0 : 1;
+            ++fellBack;
+        }
+    }
+    CHECK_EQ(wrong, 0);
+    CHECK(fellBack * 8 > 100000 / kWorkDivisor && 100000 / kWorkDivisor > fellBack * 8 / 7);
+    // Not finite: the fallback, whatever the tolerance.
+    const f32 inf = Constants<f32>::infinity;
+    CHECK(normalizeOr(opaqueQuat(Quat{inf, 0.0f, 0.0f, 0.0f}), fallback, 0.0f) == fallback);
+    CHECK(normalizeOr(opaqueQuat(Quat{Constants<f32>::nan, 0.0f, 0.0f, 1.0f}), fallback, 0.0f) == fallback);
+    CHECK(normalizeOr(opaqueQuat(Quat{1.0e30f, 1.0e30f, 0.0f, 0.0f}), fallback, 0.0f) == fallback); // overflow
+    CHECK(normalizeOr(opaqueQuat(Quat{0.0f, 0.0f, 0.0f, 1.0f}), fallback, inf) == fallback);
+    CHECK(normalizeOr(opaqueQuat(Quat{0.0f, 0.0f, 0.0f, 1.0f}), fallback, Constants<f32>::nan) == fallback);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Angular velocities across frames
+// ---------------------------------------------------------------------------------------------------
+static_assert(angularVelocityToFrame(kCyngineFrame, Vec3{1.0f, 2.0f, 3.0f}) == Vec3{1.0f, 2.0f, 3.0f});
+static_assert(angularVelocityFromFrame(kUnrealFrame, Vec3{1.0f, 2.0f, 3.0f}) == Vec3{1.0f, 2.0f, 3.0f});
+// A spin about the vertical: +Z of Cyngine is +Y of Unity (same handedness) and of OpenXR, where
+// the axis is reversed because the frame is mirrored.
+static_assert(angularVelocityToFrame(kUnityFrame, Vec3{0.0f, 0.0f, 2.0f}) == Vec3{0.0f, 2.0f, 0.0f});
+static_assert(angularVelocityToFrame(kOpenXrFrame, Vec3{0.0f, 0.0f, 2.0f}) == Vec3{0.0f, -2.0f, 0.0f});
+static_assert(angularVelocityFromFrame(kOpenXrFrame, Vec3{0.0f, -2.0f, 0.0f}) == Vec3{0.0f, 0.0f, 2.0f});
+
+CYSKALYR_TEST(AngularVelocitiesFollowTheRotations) {
+    cysokl::Pcg32 rng(0xA26ull);
+    const FrameConvention frames[] = {kCyngineFrame, kUnrealFrame, kUnityFrame, kGltfFrame, kBlenderFrame, kOpenXrFrame};
+    int wrong = 0;
+    f64 worst = 0.0;
+    for (int round = 0; round < 60000 / kWorkDivisor; ++round) {
+        const FrameConvention& frame = frames[rng.nextBounded(6)];
+        const DVec3 spin = randomVec3(rng, 6.0);
+        const DVec3 arm = randomVec3(rng, 300.0);
+        const DVec3 inFrame = angularVelocityToFrame(frame, spin);
+        // Exactly the axis of the rotation conversions, and exactly invertible.
+        wrong += inFrame == rotationToFrame(frame, DQuat{spin, 0.0}).xyz() ? 0 : 1;
+        wrong += angularVelocityFromFrame(frame, inFrame) == spin ? 0 : 1;
+        wrong += angularVelocityFromFrame(frame, spin) == rotationFromFrame(frame, DQuat{spin, 0.0}).xyz() ? 0 : 1;
+        // Kinematics survive the change of frame: the velocity of a point carried by the spin,
+        // cross(spin, arm), is the same vector whichever frame computes it.
+        const DVec3 velocity = cross(spin, arm);
+        wrong += cross(inFrame, directionToFrame(frame, arm)) == directionToFrame(frame, velocity) ? 0 : 1;
+        // And so do the rotations: the turn made in one second.
+        const DQuat turn = fromRotationVector(spin);
+        const DQuat turnInFrame = fromRotationVector(inFrame);
+        const DQuat converted = rotationToFrame(frame, turn);
+        worst = std::fmax(worst, std::fabs(std::fabs(dot(converted, turnInFrame)) - 1.0));
+    }
+    CHECK_EQ(wrong, 0);
+    std::printf("       angular velocities: rotations agree within %.3g\n", worst);
+    CHECK(1.0e-14 >= worst);
+}
+
+// ---------------------------------------------------------------------------------------------------
 // The same results everywhere
 // ---------------------------------------------------------------------------------------------------
 void addQuat(Digest& digest, const Quat& q) {
@@ -548,6 +720,38 @@ CYSKALYR_TEST(ResultsAreTheSameEverywhere) {
                 static_cast<unsigned long long>(digest.value()));
     CHECK(hits > 400 && 3600 > hits);
     CHECK_EQ(digest.value(), u64{0xB76AE17B2B95E39Cull}); // identical on every platform
+}
+
+CYSKALYR_TEST(LaterAdditionsAreTheSameEverywhere) {
+    cysokl::Pcg32 rng(0x12D16E57ull);
+    Digest digest;
+    int fellBack = 0;
+    for (int round = 0; round < 4000; ++round) {
+        const Vec3 normal = normalize(Vec3(randomUnit(rng)));
+        const OrthonormalBasis basis = stableOrthonormalBasis(normal);
+        addVec(digest, basis.tangent);
+        addVec(digest, basis.bitangent);
+
+        const f64 scale = randomLogUniform(rng, -20, 2); // the tolerance is near 2^-10
+        const DQuat direction = randomRotation(rng);
+        const Quat q{static_cast<f32>(direction.x * scale), static_cast<f32>(direction.y * scale),
+                     static_cast<f32>(direction.z * scale), static_cast<f32>(direction.w * scale)};
+        const Quat unit = normalizeOr(q, Quat::identity(), 1.0e-3f);
+        fellBack += unit == Quat::identity() ? 1 : 0;
+        addQuat(digest, unit);
+
+        const Vec3 spin(randomVec3(rng, 6.0));
+        addVec(digest, angularVelocityToFrame(kOpenXrFrame, spin));
+        addVec(digest, angularVelocityFromFrame(kGltfFrame, spin));
+
+        CounterRng draws{rng.nextU32(), static_cast<u32>(round), 3u};
+        digest.add(u64{draws.nextU32()});
+        digest.add(draws.nextU64());
+    }
+    std::printf("       later additions: %d fallbacks of 4000, digest 0x%016llX\n", fellBack,
+                static_cast<unsigned long long>(digest.value()));
+    CHECK(fellBack > 400 && 3600 > fellBack);
+    CHECK_EQ(digest.value(), u64{0x1CA54103AB8879FCull}); // identical on every platform
 }
 
 } // namespace

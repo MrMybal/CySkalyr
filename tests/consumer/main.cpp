@@ -102,6 +102,20 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "cluster tools mismatch\n");
         return 1;
     }
+    // The same for two clusters in one call, a quaternion with a tolerance, a spin seen by a headset.
+    const cyskalyr::u32 rangeOffsets[2] = {0, 1};
+    const cyskalyr::u32 rangeCounts[2] = {3, 2};
+    Aabb rangeBoxes[2];
+    f32 rangeRadii[2] = {};
+    boundsOfPointRanges(ConstVec3Soa{cloudX, cloudYZ, cloudYZ}, rangeOffsets, rangeCounts, 2, rangeBoxes, rangeRadii);
+    const f32 cloudRadius = maxDistanceSquared(ConstVec3Soa{cloudX, cloudYZ, cloudYZ}, 3, cloud.center());
+    if (!(rangeBoxes[0] == cloud) || rangeRadii[0] != cloudRadius || !(rangeBoxes[1].lower == Vec3{-2.0f, -1.0f, -1.0f}) || !(rangeBoxes[1].upper == Vec3{1.0f, 3.0f, 3.0f}) ||
+        !(normalizeOr(Quat{0.0f, 0.0f, 0.0f, 1.0e-4f}, Quat::identity(), 1.0e-3f) == Quat::identity()) ||
+        !(angularVelocityToFrame(cyskalyr::kOpenXrFrame, Vec3{0.0f, 0.0f, 2.0f}) == Vec3{0.0f, -2.0f, 0.0f}) ||
+        !(stableOrthonormalBasis(Vec3::up()).tangent == Vec3{0.0f, 1.0f, 0.0f})) {
+        std::fprintf(stderr, "range and frame tools mismatch\n");
+        return 1;
+    }
     // Migration tools: a sector, a packed normal, a base-2 exponential.
     const SectorCoord sector = sectorOf(DVec3{-1.0, 65536.0, 0.0});
     if (!(sector == SectorCoord{-1, 1, 0}) || !(unpackOctSnorm16(packOctSnorm16(Vec3::up())) == Vec3::up()) ||

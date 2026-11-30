@@ -2,7 +2,7 @@
 // Random numbers without a state, and low-discrepancy sequences.
 //
 //   const u32 bits = pcgHash(emitterSeed, particleId, tick, stream);   // the same on CPU and GPU
-//   CounterRng rng{emitterSeed, particleId};                           // a stream per particle
+//   CounterRng rng{emitterSeed, particleId, tick};                     // a stream per particle and tick
 //   const Vec3 direction = onUnitSphere(rng);                          // any distribution
 //   const Vec2 jitter = halton2D(frameIndex);                          // sub-pixel offsets
 //
@@ -48,16 +48,20 @@ namespace cyskalyr {
     return static_cast<f32>(bits >> 8u) * 0x1.0p-24f;
 }
 
-/// A random stream named by (seed, key), without any shared state: draw number n is
-/// pcgHash(seed, key, n, 0), whoever asks and in whatever order the streams are used. It satisfies
-/// RandomGenerator: every distribution of random/Distributions.h accepts it.
+/// A random stream named by (seed, key, subkey), without any shared state: draw number n is
+/// pcgHash(seed, key, subkey, n), whoever asks and in whatever order the streams are used. The
+/// three names are the first three arguments of pcgHash and the draw is the fourth: a shader, or
+/// code that calls pcgHash(emitterSeed, particleId, tick, n) by hand, reads the same numbers as
+/// CounterRng{emitterSeed, particleId, tick}. `counter` may be set to start, or to resume, at any
+/// draw. It satisfies RandomGenerator: every distribution of random/Distributions.h accepts it.
 struct CounterRng {
     u32 seed = 0;
     u32 key = 0;
+    u32 subkey = 0;
     u32 counter = 0;
 
     [[nodiscard]] constexpr u32 nextU32() noexcept {
-        const u32 value = pcgHash(seed, key, counter, 0u);
+        const u32 value = pcgHash(seed, key, subkey, counter);
         ++counter;
         return value;
     }

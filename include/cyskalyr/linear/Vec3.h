@@ -287,6 +287,26 @@ template <Real T> [[nodiscard]] constexpr TOrthonormalBasis<T> orthonormalBasis(
     return {{T(1) + (s * (unitNormal.x * unitNormal.x)) * a, s * b, -s * unitNormal.x},
             {b, s + (unitNormal.y * unitNormal.y) * a, -unitNormal.y}};
 }
+/// The same contract (unit vectors, cross(tangent, bitangent) == unitNormal up to rounding), with
+/// the discontinuity moved away from the normals a world is made of. orthonormalBasis jumps across
+/// unitNormal.z == 0, which in a Z-up world is every vertical wall: a contact whose normal wobbles
+/// around the horizontal would see its tangents flip from one step to the next. This one jumps
+/// only across |unitNormal.x| == 1 / sqrt(3), a pair of circles that passes through none of the
+/// axes: floors, ceilings and the walls that face X or Y are all at least 35 degrees from it. No
+/// continuous basis exists on the whole sphere; where a normal may cross the circles, keep what
+/// must persist (a friction impulse) as a vector and project it again, rather than as two
+/// coordinates in this basis. A square root and a division, both correctly rounded: the same bits
+/// everywhere, as orthonormalBasis.
+template <Real T>
+[[nodiscard]] constexpr TOrthonormalBasis<T> stableOrthonormalBasis(const TVec3<T>& unitNormal) noexcept {
+    // One component of a unit vector is at least 1 / sqrt(3): either branch divides by a length of
+    // at least 0.577 (first) or 0.816 (second).
+    const TVec3<T> raw = abs(unitNormal.x) >= T(0.57735026918962576451)
+                             ? TVec3<T>{unitNormal.y, -unitNormal.x, T(0)}
+                             : TVec3<T>{T(0), unitNormal.z, -unitNormal.y};
+    const TVec3<T> tangent = raw / sqrt(lengthSquared(raw));
+    return {tangent, cross(unitNormal, tangent)};
+}
 /// Reflection of `incident` on the plane of unit normal `normal`: i - 2 dot(i, n) n.
 template <Real T> [[nodiscard]] constexpr TVec3<T> reflect(const TVec3<T>& incident, const TVec3<T>& normal) noexcept {
     return incident - normal * (T(2) * dot(incident, normal));

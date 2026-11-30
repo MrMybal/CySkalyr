@@ -63,6 +63,9 @@ template <Real T> struct TTriangleHit {
 using RayHit = TRayHit<f32>;
 using RayInterval = TRayInterval<f32>;
 using TriangleHit = TTriangleHit<f32>;
+using DRayHit = TRayHit<f64>;
+using DRayInterval = TRayInterval<f64>;
+using DTriangleHit = TTriangleHit<f64>;
 
 /// Which side of a plane a shape is on.
 enum class PlaneSide : u8 {

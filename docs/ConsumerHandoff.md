@@ -1,6 +1,6 @@
 # Consumer handoff — Cyngine Core
 
-Contract offered by **CySkalyr 0.5.0** to the layer built on top of it. Everything listed here is
+Contract offered by **CySkalyr 0.6.0** to the layer built on top of it. Everything listed here is
 implemented, tested (see [Validation.md](Validation.md)) and installed by
 `cmake --install <build> --prefix <prefix>`.
 
@@ -9,7 +9,7 @@ implemented, tested (see [Validation.md](Validation.md)) and installed by
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySkalyr 0.5 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
+find_package(CySkalyr 0.6 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
 target_link_libraries(CyngineCore PUBLIC CySkalyr::CySkalyr)
 ```
 
@@ -29,7 +29,7 @@ Installed tree:
 ```text
 <prefix>/include/cyskalyr/...                      public headers
 <prefix>/lib/cyskalyr.lib | libcyskalyr.a          (cyskalyrd.lib / libcyskalyrd.a in Debug)
-<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.5  shared build only
+<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.6  shared build only
 <prefix>/lib/cmake/CySkalyr/CySkalyrConfig.cmake   + CySkalyrConfigVersion.cmake, CySkalyrTargets*.cmake
 <prefix>/share/doc/CySkalyr/LICENSE, README.md
 ```
@@ -273,6 +273,7 @@ const ConstConeSoa cones{axisX, axisY, axisZ, cutoff};
 cullSpheresAndCones(frustum, bounds, cones, cameraPosition, visibleBits, count); // frustum + back faces
 const Aabb box = boundsOfPoints(ConstVec3Soa{x, y, z}, count);                    // refit
 const f32 radius = cyskalyr::sqrt(maxDistanceSquared(ConstVec3Soa{x, y, z}, count, box.center()));
+boundsOfPointRanges(ConstVec3Soa{x, y, z}, offsets, counts, clusterCount, boxes, radiiSquared); // every cluster
 const f32 scale = cyskalyr::cbrt(volumeRatio);                                    // deterministic cube root
 ```
 
@@ -285,6 +286,11 @@ const f32 scale = cyskalyr::cbrt(volumeRatio);                                  
   always exact.
 - A NaN coordinate is skipped by `boundsOfPoints` (coordinate by coordinate) and makes
   `maxDistanceSquared` skip the point; a zero bound is +0.
+- **Refit many clusters with `boundsOfPointRanges`**, not with a `boundsOfPoints` /
+  `maxDistanceSquared` pair per cluster. Range `r` is `counts[r]` points from index `offsets[r]`;
+  `boxes[r]` and `radiiSquared[r]` hold the same bits as the pair (the radius is taken from
+  `boxes[r].center()`), and the dispatch is paid once instead of twice per cluster: 17 ns against
+  29 ns per cluster of 64 points, 9 ns against 23 ns for 16 points, on the reference machine.
 - `cbrt` is correctly rounded, accepts negative numbers and is the same at compile time:
   `pow(x, 1.0f / 3.0f)` is neither (one third is not a float, and a negative base gives NaN).
 
@@ -349,6 +355,63 @@ translatePoints(positions, originShift(oldOrigin, newOrigin), positions, count);
 - `halton` returns the correctly rounded value, not the sum a loop in f32 accumulates: the last
   bit may differ from a hand-written version.
 
+### What the readiness reports added (0.6)
+
+```cpp
+const Quat blended = normalizeOr(weightedSum, Quat::identity(), 1.0e-6f);          // a tolerance of your own
+const Vec3 spin = angularVelocityFromFrame(kOpenXrFrame, trackerAngularVelocity);  // rad/s
+const OrthonormalBasis tangents = stableOrthonormalBasis(contactNormal);           // keeps still on walls
+CounterRng rng{emitterSeed, particleId, tick};                                     // draw n == pcgHash(seed, id, tick, n)
+const DRayInterval span = intersect(raySlabs(DRay(origin, direction)), worldBox);  // f64 aliases
+```
+
+- `normalizeOr(q, fallback, minLength)` exists for `Quat`, `Vec2`, `Vec3` and `Vec4`. With three
+  arguments the fallback of a quaternion is explicit (the two-argument form defaults to the
+  identity).
+- An angular velocity is an axis times a rate: `angularVelocityToFrame` / `FromFrame` remap the
+  axes and reverse the vector when the frame has the other handedness, exactly as the axis of
+  `rotationToFrame`; there is no unit to convert. A **linear** velocity is a length per unit of
+  time and converts like a position (`pointFromFrame`, which has no origin to add).
+- `orthonormalBasis` is discontinuous across `normal.z == 0`: in a Z-up world, on every vertical
+  wall. `stableOrthonormalBasis` has the same contract and moves the discontinuity to the two
+  circles `|normal.x| == 1 / sqrt(3)`, away from floors, ceilings and the walls that face X or Y.
+  No basis is continuous on the whole sphere: what must persist from one step to the next (a
+  friction impulse) is safest stored as a vector and projected again.
+- `CounterRng` now has `{seed, key, subkey, counter}`; draw `n` is `pcgHash(seed, key, subkey, n)`.
+  **Its numbers are not those of 0.5.0.**
+
+### Pitfalls when a library replaces its own maths
+
+Found by the ten libraries that compared their code with CySkalyr before migrating. None is a
+defect; each is a place where a home-made helper was more lenient, or simply different.
+
+| Where | What CySkalyr does | What to do |
+|---|---|---|
+| `Quat::fromAxisAngle(axis, angle)` | requires a unit axis (asserted in debug builds) | normalise first (`normalizeOr(axis, fallback)`); a rotation given as axis times angle goes to `fromRotationVector` |
+| `normalize(v)` | asserts on a zero or NaN vector; divides by zero in release | `normalizeOr` wherever zero can happen |
+| `normalizeOr(v, fallback)` | falls back only when the squared length is below the smallest normal number (about 1e-38), infinite or NaN | pass your tolerance: `normalizeOr(v, fallback, 1.0e-6f)` |
+| `Aabb{}` | the empty box is `lower = +infinity`, `upper = -infinity` (the neutral element of `expand` and `merge`), not a box of size zero at the origin | test `isEmpty()` before `center()`, `extents()` or `size()`: they are NaN or negative on an empty box |
+| `clamp(NaN, low, high)` | returns `low`; `min(a, b)` and `max(a, b)` return `b` when either is NaN | check what the old helper returned if NaN can reach it |
+| `wrapAngle(angle)` | wraps into `(-pi, pi]`: `wrapAngle(-pi)` is `+pi` | compare angles through `deltaAngle`, not with `==` |
+| `orthonormalBasis(n)` | jumps across `n.z == 0` | `stableOrthonormalBasis` for contact tangents |
+| `cullSpheresAndCones`, `boundsOfPoints` | read separate arrays (`ConstSphereSoa`, `ConstVec3Soa`) | store the hot data as structure of arrays; an array of structures must be copied first |
+| `sectorOf(position)` | default sector size 65 536 cm (655.36 m), lower faces included | pass the same size everywhere; a power of two keeps every conversion exact |
+| `Quat`, `Vec4` (f32) | aligned on 16 bytes | see below |
+
+**Alignment and MSVC warning C4324.** `Quat` and `Vec4` are aligned on 16 bytes so that the
+128-bit layer can load them directly. A structure of yours that holds one after smaller members is
+padded, and MSVC reports it ("structure was padded due to alignment specifier") at `/W4`: with
+`/WX` the build stops. The padding is harmless. Either order the members from the most aligned to
+the least (`Quat`, `Vec4`, `Transform` first; `Vec3`, scalars and flags after), which also makes
+the structure smaller, or disable the warning for the target that defines such structures:
+`target_compile_options(MyLib PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/wd4324>)`. Do not disable it in a
+public header with `#pragma warning(disable)` without `push` / `pop`.
+
+**Units.** One unit is one centimetre, for every library, and every derived quantity follows:
+gravity is 981 cm/s^2; a moment of inertia in kg.cm^2 is 10^4 times its value in kg.m^2; a density
+is in kg/cm^3 (water: 10^-3); a force is in kg.cm/s^2 (1 N = 100). Convert once, at the boundary
+with tools and file formats that use metres (`pointFromFrame`), never inside a simulation.
+
 ### Errors
 
 `cysokl::Result<T>` with `MathError` codes, range 0x8100-0x81FF (`core/Errors.h`):
@@ -388,7 +451,7 @@ anything that must replay.
   `MAJOR.MINOR`.
 - `linkedVersion() == kCySkalyrVersion` checks headers against the linked library;
   `builtAgainstCySoklVersion()` tells which CySokl the library was built with.
-- Frozen within 0.5: the conventions of section 2, the layouts and sizes of the public types,
+- Frozen within 0.6: the conventions of section 2, the layouts and sizes of the public types,
   the `MathError` values, the stable type names, and **the bits of every result** (a change of
   result is a breaking change and bumps the minor version).
 

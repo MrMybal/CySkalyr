@@ -1079,6 +1079,153 @@ CYSKALYR_TEST(ClusterQueriesMatchTheOneElementFunctions) {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// Bounds of many ranges in one call
+// ---------------------------------------------------------------------------------------------------
+CYSKALYR_TEST(BoundsOfRangesAreTheBoundsOfEachRange) {
+    cysokl::Pcg32 rng(0x4A26E5ull);
+    Digest digest;
+    usize rangesTotal = 0;
+    usize emptyTotal = 0;
+    for (int round = 0; round < 24; ++round) { // not scaled by kWorkDivisor: the digest covers every round
+        const usize pointCount = 1 + rng.nextBounded(3000);
+        const bool tame = rng.nextBounded(4) != 0; // mostly the vertices of a mesh
+        std::vector<Vec3> points(pointCount);
+        for (Vec3& point : points) {
+            point = tame ? randomPoint(rng, 500.0) : randomVec3(rng);
+        }
+        const usize rangeCount = 1 + rng.nextBounded(160);
+        std::vector<u32> firsts(rangeCount);
+        std::vector<u32> lengths(rangeCount);
+        std::vector<Aabb> boxesExpected(rangeCount);
+        std::vector<f32> radiiExpected(rangeCount);
+        for (usize r = 0; r < rangeCount; ++r) {
+            // Every length around one and two vectors of every width, the 64 to 256 points of a
+            // cluster, and a few empty ranges.
+            const u32 kind = rng.nextBounded(8);
+            u32 length = rng.nextBounded(70);
+            if (kind == 0) {
+                length = 0;
+            } else if (kind < 4) {
+                length = 64 + rng.nextBounded(193);
+            }
+            length = length > pointCount ? static_cast<u32>(pointCount) : length;
+            firsts[r] = rng.nextBounded(static_cast<u32>(pointCount) - length + 1);
+            lengths[r] = length;
+
+            // Written without the library: minima and maxima that skip NaN, zeros as +0, then the
+            // farthest point from the middle of the box.
+            f32 low[3] = {Constants<f32>::infinity, Constants<f32>::infinity, Constants<f32>::infinity};
+            f32 high[3] = {-Constants<f32>::infinity, -Constants<f32>::infinity, -Constants<f32>::infinity};
+            for (u32 i = 0; i < length; ++i) {
+                const Vec3& p = points[firsts[r] + i];
+                const f32 value[3] = {p.x, p.y, p.z};
+                for (usize axis = 0; axis < 3; ++axis) {
+                    if (!isNaN(value[axis])) {
+                        low[axis] = low[axis] > value[axis] ? value[axis] : low[axis];
+                        high[axis] = value[axis] > high[axis] ? value[axis] : high[axis];
+                    }
+                }
+            }
+            f32 middle[3];
+            for (usize axis = 0; axis < 3; ++axis) {
+                low[axis] = low[axis] == 0.0f ? 0.0f : low[axis];
+                high[axis] = high[axis] == 0.0f ? 0.0f : high[axis];
+                middle[axis] = (low[axis] + high[axis]) * 0.5f;
+                digest.add(low[axis]);
+                digest.add(high[axis]);
+            }
+            f32 farthest = 0.0f;
+            for (u32 i = 0; i < length; ++i) {
+                const Vec3& p = points[firsts[r] + i];
+                const f32 dx = p.x - middle[0];
+                const f32 dy = p.y - middle[1];
+                const f32 dz = p.z - middle[2];
+                const f32 squared = (dx * dx + dy * dy) + dz * dz;
+                farthest = squared > farthest ? squared : farthest;
+            }
+            digest.add(farthest);
+            boxesExpected[r] = Aabb{Vec3{low[0], low[1], low[2]}, Vec3{high[0], high[1], high[2]}};
+            radiiExpected[r] = farthest;
+            emptyTotal += boxesExpected[r].isEmpty() ? usize{1} : usize{0};
+        }
+        rangesTotal += rangeCount;
+
+        forEachTier([&](CpuBackend) {
+            for (const usize offsetInBlock : kOffsets) {
+                Block<f32> x(pointCount, offsetInBlock, false);
+                Block<f32> y(pointCount, offsetInBlock + 1, false);
+                Block<f32> z(pointCount, offsetInBlock + 2, false);
+                for (usize i = 0; i < pointCount; ++i) {
+                    x[i] = points[i].x;
+                    y[i] = points[i].y;
+                    z[i] = points[i].z;
+                }
+                Block<u32> offsets(rangeCount, offsetInBlock, false);
+                Block<u32> counts(rangeCount, offsetInBlock + 1, false);
+                for (usize r = 0; r < rangeCount; ++r) {
+                    offsets[r] = firsts[r];
+                    counts[r] = lengths[r];
+                }
+                Block<Aabb> boxes(rangeCount, offsetInBlock, true);
+                Block<f32> radii(rangeCount, offsetInBlock + 3, true);
+                const ConstVec3Soa soa{x.data(), y.data(), z.data()};
+                boundsOfPointRanges(soa, offsets.data(), counts.data(), rangeCount, boxes.data(), radii.data());
+
+                usize wrong = 0;
+                usize unlikeTheSingleCalls = 0;
+                for (usize r = 0; r < rangeCount; ++r) {
+                    const bool exact = same(boxes[r].lower, boxesExpected[r].lower) &&
+                                       same(boxes[r].upper, boxesExpected[r].upper) &&
+                                       sameBits(radii[r], radiiExpected[r]);
+                    wrong += exact ? usize{0} : usize{1};
+                    // The contract of the header: the two one-cloud functions, range by range.
+                    const ConstVec3Soa range{x.data() + firsts[r], y.data() + firsts[r], z.data() + firsts[r]};
+                    const Aabb single = boundsOfPoints(range, lengths[r]);
+                    const f32 radius = maxDistanceSquared(range, lengths[r], single.center());
+                    const bool alike = same(boxes[r].lower, single.lower) && same(boxes[r].upper, single.upper) &&
+                                       sameBits(radii[r], radius);
+                    unlikeTheSingleCalls += alike ? usize{0} : usize{1};
+                }
+                CHECK_EQ(wrong, usize{0});
+                CHECK_EQ(unlikeTheSingleCalls, usize{0});
+                CHECK(boxes.intact() && radii.intact());
+            }
+        });
+    }
+    std::printf("       ranges: %llu ranges, %llu of them empty; digest 0x%016llX\n",
+                static_cast<unsigned long long>(rangesTotal), static_cast<unsigned long long>(emptyTotal),
+                static_cast<unsigned long long>(digest.value()));
+    CHECK(emptyTotal * 3 > rangesTotal / 8 && rangesTotal > emptyTotal * 3);
+    CHECK_EQ(digest.value(), u64{0x3E1301B383F0D061ull}); // identical on every platform
+
+    forEachTier([&](CpuBackend) {
+        // No range: nothing is read, nothing is written.
+        boundsOfPointRanges(ConstVec3Soa{}, nullptr, nullptr, 0, nullptr, nullptr);
+        // An empty range, a range whose x is NaN everywhere, one point, and the zeros.
+        const f32 nan = Constants<f32>::nan;
+        const f32 xs[5] = {nan, nan, 4.0f, -0.0f, 0.0f};
+        const f32 ys[5] = {2.0f, -6.0f, 1.0f, 0.0f, -0.0f};
+        const f32 zs[5] = {1.0f, 3.0f, -2.0f, -0.0f, -0.0f};
+        const u32 offsets[4] = {1, 0, 2, 3};
+        const u32 counts[4] = {0, 2, 1, 2};
+        Aabb boxes[4];
+        f32 radii[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
+        boundsOfPointRanges(ConstVec3Soa{xs, ys, zs}, offsets, counts, 4, boxes, radii);
+        CHECK(boxes[0] == Aabb{});
+        CHECK_BITS(radii[0], 0.0f);
+        CHECK(boxes[1].lower.x == Constants<f32>::infinity && boxes[1].upper.x == -Constants<f32>::infinity);
+        CHECK(boxes[1].lower.y == -6.0f && boxes[1].upper.y == 2.0f && boxes[1].lower.z == 1.0f);
+        CHECK_BITS(radii[1], 0.0f); // the centre of an empty box is NaN: no point has a distance
+        CHECK((boxes[2] == Aabb{Vec3{4.0f, 1.0f, -2.0f}, Vec3{4.0f, 1.0f, -2.0f}}));
+        CHECK_BITS(radii[2], 0.0f);
+        CHECK_BITS(boxes[3].lower.x, 0.0f);
+        CHECK_BITS(boxes[3].upper.y, 0.0f);
+        CHECK_BITS(boxes[3].lower.z, 0.0f);
+        CHECK_BITS(boxes[3].upper.z, 0.0f);
+    });
+}
+
+// ---------------------------------------------------------------------------------------------------
 // Translation of separate arrays
 // ---------------------------------------------------------------------------------------------------
 CYSKALYR_TEST(TranslationMatchesTheAddition) {

@@ -233,6 +233,16 @@ CYSKALYR_API usize cullSpheresAndCones(const Frustum& frustum, const ConstSphere
 /// is skipped. 0 when `count` is 0.
 [[nodiscard]] CYSKALYR_API f32 maxDistanceSquared(const ConstVec3Soa& points, usize count,
                                                   const Vec3& center) noexcept;
+/// The two functions above for many small clouds in ONE call: the clusters of a mesh, the leaves
+/// of a hierarchy. Range r is the `counts[r]` points that start at index `offsets[r]` of `points`
+/// (ranges may overlap, or be empty), and
+///     outBoxes[r]         == boundsOfPoints(range r)
+///     outRadiusSquared[r] == maxDistanceSquared(range r, outBoxes[r].center())
+/// bit for bit: the box, and the squared radius of the sphere about the centre of the box. An
+/// empty range gives the empty box and 0. Use it whenever the clouds are small: a call to a
+/// kernel costs about as much as the bounds of a hundred points, and here it is paid once.
+CYSKALYR_API void boundsOfPointRanges(const ConstVec3Soa& points, const u32* offsets, const u32* counts,
+                                      usize rangeCount, Aabb* outBoxes, f32* outRadiusSquared) noexcept;
 
 // ---------------------------------------------------------------------------------------------------
 // Bounding-volume queries: one ray, or one box, against many boxes

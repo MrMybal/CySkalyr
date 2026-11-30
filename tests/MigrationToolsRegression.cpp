@@ -559,15 +559,15 @@ CYSKALYR_TEST(PackingRoundTrips) {
 // Counter-based random numbers, Halton
 // ---------------------------------------------------------------------------------------------------
 CYSKALYR_TEST(CounterRandomDoesNotDependOnTheOrder) {
-    // Draw n of a stream is a function of (seed, key, n): two streams read in any order agree
-    // with the same streams read alone.
+    // Draw n of a stream is a function of (seed, key, subkey, n): two streams read in any order
+    // agree with the same streams read alone.
     CounterRng first{7u, 100u};
     CounterRng second{7u, 101u};
     std::vector<u32> firstAlone(64);
     std::vector<u32> secondAlone(64);
     for (u32 n = 0; n < 64; ++n) {
-        firstAlone[n] = pcgHash(7u, 100u, n, 0u);
-        secondAlone[n] = pcgHash(7u, 101u, n, 0u);
+        firstAlone[n] = pcgHash(7u, 100u, 0u, n);
+        secondAlone[n] = pcgHash(7u, 101u, 0u, n);
     }
     int wrong = 0;
     for (u32 n = 0; n < 64; ++n) {
@@ -577,6 +577,25 @@ CYSKALYR_TEST(CounterRandomDoesNotDependOnTheOrder) {
     }
     CHECK_EQ(wrong, 0);
     CHECK(firstAlone != secondAlone);
+
+    // The three names are the first three arguments of the hash and the draw is the fourth: what
+    // a shader computes for (emitter, particle, tick, draw). A stream may start at any draw.
+    CounterRng perTick{7u, 100u, 9u};
+    CounterRng resumed{7u, 100u, 9u, 40u};
+    int unlikeTheHash = 0;
+    for (u32 n = 0; n < 64; ++n) {
+        const u32 draw = perTick.nextU32();
+        unlikeTheHash += draw == pcgHash(7u, 100u, 9u, n) ? 0 : 1;
+        if (n >= 40) {
+            unlikeTheHash += resumed.nextU32() == draw ? 0 : 1;
+        }
+    }
+    CHECK_EQ(unlikeTheHash, 0);
+    CHECK(perTick.counter == 64u && resumed.counter == 64u);
+    CounterRng wide{1u, 2u, 3u};
+    const u64 high = pcgHash(1u, 2u, 3u, 0u);
+    const u64 low = pcgHash(1u, 2u, 3u, 1u);
+    CHECK_EQ(wide.nextU64(), (high << 32) | low);
 
     // The stream feeds every distribution: uniform numbers, and directions on the sphere.
     CounterRng rng{0xC0FFEEu, 3u};

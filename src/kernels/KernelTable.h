@@ -83,6 +83,12 @@ struct KernelTable {
     /// out = in + offset, array by array (`offset` has three values). Each output may be its input.
     void (*translatePointsSoa)(const float* x, const float* y, const float* z, const float* offset, float* outX,
                                float* outY, float* outZ, std::size_t count) noexcept;
+    /// For every range r, the points [offsets[r], offsets[r] + counts[r]): outBoxes[6 r ..] as
+    /// boundsOfPoints, then outRadiusSquared[r] as maxDistanceSquared from the centre of that box,
+    /// (lower + upper) * 0.5 on each coordinate. `infinity` points to +infinity.
+    void (*boundsOfPointRanges)(const float* x, const float* y, const float* z, const std::uint32_t* offsets,
+                                const std::uint32_t* counts, std::size_t rangeCount, const float* infinity,
+                                float* outBoxes, float* outRadiusSquared) noexcept;
 };
 
 // One accessor per translation unit of src/kernels/. Only those of the target architecture exist.

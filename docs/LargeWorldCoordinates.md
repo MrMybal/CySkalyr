@@ -111,9 +111,15 @@ centre of where the same rotation puts it in f64.
   positions are subtracted in f64, so the result has the same bits wherever the pair is in the
   world (tested 10 million km out).
 - `transformed(body, localBox)` gives world bounds in f64 that contain every transformed point of
-  the box, on the f32 path and on the f64 one. They are computed in f64 and grown by 2e-6 of the
-  distance from the local origin to the farthest corner, four times what the points were measured
-  to need, plus four spacings of the f64 positions at that place.
+  the box, on the f32 path and on the f64 one. The box is turned in f32, placed in f64 and grown
+  by 2e-6 of its reach (the sum of its largest coordinates on the three axes), ten times what
+  the points were measured to need, plus a few spacings of the f64 positions at that place.
+- **A pose as a frame.** When poses are expressed in a pose and may be far from its centre (the
+  bodies of a moving grid), `frame * local` and `relativeToFrame(world, frame)` keep their
+  translations in f64. The frame is `grid.widened()`: the rotation brought back to unit length
+  in f64. With the f32 rotation as it is, whose length is 1 only to a rounding or two, lengths are
+  scaled by a few 1e-7 each way: measured 10 000 km from the centre of the frame, a position comes
+  back 9 m away, against 0.0001 cm through `widened()`.
 - A frame on which things stand far from its centre (a platform, a planet) needs an f64 rotation:
   `DRigidTransform`. `body.widened()` and `WorldRigidTransform(dRigid)` go from one to the other;
   the rotation is brought back to unit length on the way.

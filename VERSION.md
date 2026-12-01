@@ -6,6 +6,47 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## 0.10.0 — world poses at their former cost, poses in a frame
+
+Requires CySokl 0.2. What Cyphys measured when it put the rigid poses of 0.9.0 in its hot paths.
+**Two results change**, both of functions introduced in 0.9.0: `transformed(WorldRigidTransform,
+Aabb)` and `transformPoint(WorldRigidTransform, DVec3)`. Every other result of 0.9.0 is the same,
+and so are the result digests. A consumer that asks for `find_package(CySkalyr 0.6)` to `0.9`
+accepts 0.10.0.
+
+- **Jalon 16**
+  - `transformed(WorldRigidTransform, Aabb)` turns the box in f32 and places it in f64, as the
+    code it replaced in Cyphys did, then grows it: 17 ns against 31 on x86-64, and 31 against 51
+    to 59 on ARM64 (14 and 18 to 20 for the hand-written form, which does not contain every
+    point).
+    In 0.9.0 it brought the rotation back to unit length in f64 and worked in f64 throughout, at
+    the cost of a square root and four divisions per body.
+    The bounds still contain every transformed point, on the f32 path and on the f64 one; the
+    growth is 2e-6 of the reach of the box, the reach being now the sum of its largest
+    coordinates on the three axes.
+  - `transformPoint(WorldRigidTransform, DVec3)` multiplies in f64 by the matrix of the f32
+    rotation (built in f32, widened), as the code it replaced in Cyphys did: 5.6 ns against 7.5
+    with MSVC, 3.7 with GCC. For a point of the body. For a point far from the centre,
+    `transformPoint(pose.widened(), p)`.
+  - **A pose as a frame**: `frame * local` and `relativeToFrame(world, frame)`, where the pose
+    expressed in the frame keeps an f64 translation (a body in a moving grid, a bone under a root
+    far from it). The frame is a `DRigidTransform` prepared once (`pose.widened()`), or a
+    `WorldRigidTransform` prepared at each call. `relativeTo` gives an f32 pose and does not fit
+    a pose that is far from the centre of the frame.
+  - `widened()` is unchanged and still brings the rotation back to unit length in f64: this is
+    what makes a frame an isometry. Going into a frame and back, 10 000 km from its centre, is
+    off by 0.0001 cm through `widened()` and by 9 m through the f32 rotation as it is.
+  - `normalizedOr(pose, fallback)` and `normalizedOr(pose, fallback, minLength)` for the three
+    types: a rotation that has no direction (zero, NaN) gets the fallback instead of an assertion.
+  - `Vec2` and `Vec3`: `+=`, `-=`, `*=` and `/=` are written component by component instead of
+    `*this = *this + other`. Same operations, same values. With MSVC, a short loop on an
+    accumulator stored the temporary and read it back at each turn: 7.0 ns against 6.05 for the
+    sum of three points, which Cyphys saw as 6 % on its sweeps (`GjkConvex::center`).
+  - The bounds of a transformed box (`transformed(matrix or transform, Aabb)`) are always
+    inlined: called out of line, the box came back through memory and a caller that widened it
+    waited for it on ARM64 (36 ns against 27).
+  - `cyskalyr_measurements --only <section>` runs one section; a new section, `poses`.
+
 ## 0.9.0 — rigid transforms
 
 Requires CySokl 0.2. What Cyphys found missing when it moved its public interface onto the shared

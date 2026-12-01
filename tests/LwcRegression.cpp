@@ -102,6 +102,14 @@ static_assert(lerp(WorldRigidTransform{}, WorldRigidTransform::fromTranslation({
               DVec3{5.0, 0.0, 0.0});
 static_assert(isFinite(kBody) && !isNaN(kBody) &&
               normalized(WorldRigidTransform{DVec3::zero(), Quat{0.0f, 0.0f, 0.0f, 2.0f}}) == WorldRigidTransform{});
+// A pose as a frame: the poses expressed in it keep an f64 translation.
+constexpr WorldRigidTransform kInBody = WorldRigidTransform::fromTranslation({1.0, 2.0, 3.0});
+static_assert((kBody.widened() * kInBody).translation == kBodyPoint && kBody * kInBody == kBody.widened() * kInBody);
+static_assert(relativeToFrame(kBody * kInBody, kBody) == kInBody &&
+              relativeToFrame(kBody * kInBody, kBody.widened()) == kInBody);
+static_assert(normalizedOr(WorldRigidTransform{kBodyPoint, Quat{0.0f, 0.0f, 0.0f, 0.0f}}) ==
+                  WorldRigidTransform::fromTranslation(kBodyPoint) &&
+              normalizedOr(kBody) == kBody);
 
 // ===================================================================================================
 // Precision
@@ -250,6 +258,7 @@ CYSKALYR_TEST(ConservativeBounds) {
 CYSKALYR_TEST(WorldRigidTransforms) {
     cysokl::Pcg32 rng(0xB0D1E5ull);
     f64 worstRotation = 0.0; // the f32 path against the f64 one, as a fraction of the length of the local point
+    f64 worstWide = 0.0;     // the f64 point through the matrix of the f32 rotation, against the rotation of unit length
     for (int i = 0; i < 50000; ++i) {
         const DVec3 position = randomWorldPosition(rng);
         const WorldRigidTransform body{position, normalize(Quat(randomRotation(rng)))};
@@ -264,11 +273,15 @@ CYSKALYR_TEST(WorldRigidTransforms) {
         const DVec3 exact = transformPoint(wide, DVec3(local));
         const DVec3 world = transformPoint(body, local);
         CHECK(length(world - exact) <= 1.0e-6 * reach + worldStep);
-        CHECK(transformPoint(body, DVec3(local)) == exact);
+        // A local point given in f64: the matrix of the f32 rotation, widened, applied in f64.
+        const DVec3 wideWorld = transformPoint(body, DVec3(local));
+        CHECK(wideWorld == DMat3(Mat3::fromQuat(body.rotation)) * DVec3(local) + body.translation);
+        CHECK(length(wideWorld - exact) <= 6.0e-7 * reach + worldStep);
         const WorldRigidTransform atOrigin{DVec3::zero(), body.rotation};
         if (reach > 0.0) {
-            worstRotation =
-                (max)(worstRotation, length(transformPoint(atOrigin, local) - transformPoint(atOrigin.widened(), DVec3(local))) / reach);
+            const DVec3 unit = transformPoint(atOrigin.widened(), DVec3(local));
+            worstRotation = (max)(worstRotation, length(transformPoint(atOrigin, local) - unit) / reach);
+            worstWide = (max)(worstWide, length(transformPoint(atOrigin, DVec3(local)) - unit) / reach);
         }
         // And back.
         const Vec3 back = inverseTransformPoint(body, world);
@@ -302,9 +315,10 @@ CYSKALYR_TEST(WorldRigidTransforms) {
         CHECK(roundTrip.translation == fromEntity.translation &&
               sameRotation(roundTrip.rotation, fromEntity.rotation, 1.0e-6f));
     }
-    std::printf("       world pose: a point rotated in f32 is off by at most %.2e of its distance to the centre\n",
-                worstRotation);
-    CHECK(worstRotation <= 1.0e-6);
+    std::printf("       world pose: a point rotated in f32 is off by at most %.2e of its distance to the centre; "
+                "given in f64, by %.2e\n",
+                worstRotation, worstWide);
+    CHECK(worstRotation <= 1.0e-6 && worstWide <= 6.0e-7);
 
     // Where the pair is in the world does not matter: the same bits 10 million km away.
     const auto latticePoint = [&rng]() {
@@ -327,7 +341,7 @@ CYSKALYR_TEST(WorldRigidTransforms) {
     }
 
     // World bounds contain every transformed point of the box, on both paths.
-    f64 worstExcess = 0.0; // how far points leave the box computed in f64 without growth, as a fraction of the reach
+    f64 worstExcess = 0.0; // how far points leave the box turned in f32 and not grown, as a fraction of its reach
     for (int i = 0; i < 20000; ++i) {
         const DVec3 position = (i % 4 == 0) ? DVec3::zero() : randomWorldPosition(rng);
         const WorldRigidTransform body{position, normalize(Quat(randomRotation(rng)))};
@@ -336,14 +350,19 @@ CYSKALYR_TEST(WorldRigidTransforms) {
         const Vec3 boxExtents = Vec3(abs(randomVec3(rng, size)));
         const Aabb box = Aabb::fromCenterExtents(boxCenter, boxExtents);
         const DAabb bounds = transformed(body, box);
-        const DAabb tight = transformed(body.widened(), DAabb(box));
-        const f64 reach = length((max)(abs(DVec3(box.lower)), abs(DVec3(box.upper))));
-        const f64 growth = 2.0e-6 * reach + 4.0 * ulp(maxComponent(abs(position)) + reach);
-        CHECK(contains(bounds, tight));
+        // The box turned in f32 and placed in f64, without the growth.
+        const Aabb turned = transformed(RigidTransform{Vec3::zero(), body.rotation}, box);
+        const DAabb plain{position + DVec3(turned.lower), position + DVec3(turned.upper)};
+        const DVec3 farthest = (max)(abs(DVec3(box.lower)), abs(DVec3(box.upper)));
+        const f64 reach = farthest.x + farthest.y + farthest.z;
+        const f64 growth = 2.0e-6 * reach + 0x1.0p-50 * (maxComponent(abs(position)) + reach);
+        CHECK(contains(bounds, plain));
         // No more than the documented growth on any side (the subtraction itself is rounded there).
         const f64 rounding = 2.0 * ulp(maxComponent(abs(position)) + reach);
-        CHECK(maxComponent(tight.lower - bounds.lower) <= 1.0001 * growth + rounding &&
-              maxComponent(bounds.upper - tight.upper) <= 1.0001 * growth + rounding);
+        CHECK(maxComponent(plain.lower - bounds.lower) <= 1.0001 * growth + rounding &&
+              maxComponent(bounds.upper - plain.upper) <= 1.0001 * growth + rounding);
+        // The box computed entirely in f64, with the rotation of unit length, is inside as well.
+        CHECK(contains(bounds, transformed(body.widened(), DAabb(box))));
         bool inside = true;
         for (int k = 0; k < 16; ++k) {
             Vec3 p{(k & 1) != 0 ? box.upper.x : box.lower.x, (k & 2) != 0 ? box.upper.y : box.lower.y,
@@ -356,15 +375,59 @@ CYSKALYR_TEST(WorldRigidTransforms) {
             const DVec3 throughF64 = transformPoint(body, DVec3(p));
             inside = inside && contains(bounds, throughF32) && contains(bounds, throughF64);
             if (i % 4 == 0 && reach > 0.0) {
-                worstExcess = (max)(worstExcess, sqrt(distanceSquared(tight, throughF32)) / reach);
+                worstExcess = (max)(worstExcess, sqrt(distanceSquared(plain, throughF32)) / reach);
+                worstExcess = (max)(worstExcess, sqrt(distanceSquared(plain, throughF64)) / reach);
             }
         }
         CHECK(inside);
     }
-    std::printf("       world bounds: points rotated in f32 leave the box computed in f64 by at most %.2e of its "
-                "reach; the box is grown by 2.0e-06\n",
+    std::printf("       world bounds: points leave the box turned in f32 by at most %.2e of its reach; the box is "
+                "grown by 2.0e-06\n",
                 worstExcess);
     CHECK(worstExcess <= 1.0e-6);
+
+    // A pose as a frame: the poses expressed in it have f64 translations, up to 10 000 km from its centre.
+    f64 worstUnit = 0.0; // into the frame and back, through widened(): cm
+    f64 worstRaw = 0.0;  // the same through the f32 rotation as it is
+    for (int i = 0; i < 20000; ++i) {
+        const DVec3 framePosition = randomWorldPosition(rng);
+        const WorldRigidTransform grid{framePosition, normalize(Quat(randomRotation(rng)))};
+        const DVec3 localPosition = randomVec3(rng, 1.0e9);
+        const WorldRigidTransform local{localPosition, normalize(Quat(randomRotation(rng)))};
+        const DRigidTransform frame = grid.widened();
+        const WorldRigidTransform world = frame * local;
+        // The translation is the point of the frame, in f64; the rotation is the product, rounded once.
+        CHECK(world.translation == transformPoint(frame, local.translation) &&
+              world.rotation == Quat(frame.rotation * DQuat(local.rotation)) &&
+              sameRotation(world.rotation, grid.rotation * local.rotation, 1.0e-6f));
+        // Preparing the frame once gives the bits of the form that prepares it at each call.
+        CHECK(grid * local == world && relativeToFrame(world, grid) == relativeToFrame(world, frame));
+        // Into the frame and back.
+        const WorldRigidTransform back = relativeToFrame(world, frame);
+        worstUnit = (max)(worstUnit, length(back.translation - local.translation));
+        CHECK(sameRotation(back.rotation, local.rotation, 1.0e-6f));
+        const DRigidTransform raw{grid.translation, DQuat(grid.rotation)};
+        worstRaw = (max)(worstRaw, length(relativeToFrame(raw * local, raw).translation - local.translation));
+        // Near the centre of the frame, the frame form and the f32 form agree.
+        const RigidTransform shape{Vec3(randomVec3(rng, 200.0)), local.rotation};
+        const WorldRigidTransform throughFrame = frame * WorldRigidTransform{DVec3(shape.translation), shape.rotation};
+        const WorldRigidTransform throughBody = grid * shape;
+        CHECK(length(throughFrame.translation - throughBody.translation) <=
+                  1.0e-6 * static_cast<f64>(length(shape.translation)) + 3.0 * worldResolution(1.0e12) &&
+              sameRotation(throughFrame.rotation, throughBody.rotation, 1.0e-6f));
+    }
+    std::printf("       a pose in a frame, 10 000 km from its centre, there and back: off by %.2g cm through widened(); "
+                "%.3g cm through the f32 rotation as it is\n",
+                worstUnit, worstRaw);
+    CHECK(worstUnit <= 1.0e-3 && worstRaw > 1000.0 * worstUnit);
+
+    // Poses that come from data: a rotation without a direction gets the fallback.
+    const WorldRigidTransform broken{DVec3{1.0, 2.0, 3.0}, Quat{0.0f, 0.0f, 0.0f, 0.0f}};
+    CHECK(normalizedOr(broken) == WorldRigidTransform::fromTranslation({1.0, 2.0, 3.0}) &&
+          normalizedOr(broken, Quat{0.0f, 0.0f, 1.0f, 0.0f}).rotation == Quat(0.0f, 0.0f, 1.0f, 0.0f));
+    const WorldRigidTransform faint{DVec3::zero(), Quat{0.0f, 0.0f, 0.0f, 1.0e-4f}};
+    CHECK(normalizedOr(faint).rotation == Quat::identity() &&
+          normalizedOr(faint, Quat{0.0f, 0.0f, 1.0f, 0.0f}, 1.0e-3f).rotation == Quat(0.0f, 0.0f, 1.0f, 0.0f));
 
     // The pose to draw between two simulation steps.
     const WorldRigidTransform before{DVec3{1.0e12, 0.0, 0.0}, Quat::identity()};

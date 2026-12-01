@@ -137,6 +137,9 @@ int main(int argc, char** argv) {
     if (!((body * shape).translation == DVec3{4.0e12 - 10.0, 0.0, 250.0}) || !(relativeTo(body * shape, body) == shape) ||
         !(toCameraRelative(body, DVec3{4.0e12, 0.0, 0.0}).translation == Vec3{0.0f, 0.0f, 250.0f}) ||
         !(inverse(shape) * shape == RigidTransform::identity()) ||
+        !(relativeToFrame(body * WorldRigidTransform::fromTranslation(DVec3{5.0e8, 0.0, 0.0}), body.widened()) ==
+          WorldRigidTransform::fromTranslation(DVec3{5.0e8, 0.0, 0.0})) ||
+        !(normalizedOr(RigidTransform{Vec3::zero(), Quat{0.0f, 0.0f, 0.0f, 0.0f}}) == RigidTransform::identity()) ||
         !contains(transformed(body, Aabb{Vec3{-1.0f, -1.0f, -1.0f}, Vec3{1.0f, 1.0f, 1.0f}}), body.translation)) {
         std::fprintf(stderr, "rigid transforms mismatch\n");
         return 1;

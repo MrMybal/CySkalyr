@@ -1,6 +1,6 @@
 # Consumer handoff — Cyngine Core
 
-Contract offered by **CySkalyr 0.9.0** to the layer built on top of it. Everything listed here is
+Contract offered by **CySkalyr 0.10.0** to the layer built on top of it. Everything listed here is
 implemented, tested (see [Validation.md](Validation.md)) and installed by
 `cmake --install <build> --prefix <prefix>`.
 
@@ -9,7 +9,7 @@ implemented, tested (see [Validation.md](Validation.md)) and installed by
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySkalyr 0.9 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
+find_package(CySkalyr 0.10 CONFIG REQUIRED)    # finds CySokl 0.2 itself (find_dependency)
 target_link_libraries(CyngineCore PUBLIC CySkalyr::CySkalyr)
 ```
 
@@ -42,7 +42,7 @@ Installed tree:
 ```text
 <prefix>/include/cyskalyr/...                      public headers
 <prefix>/lib/cyskalyr.lib | libcyskalyr.a          (cyskalyrd.lib / libcyskalyrd.a in Debug)
-<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.9  shared build only
+<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.10 shared build only
 <prefix>/lib/cmake/CySkalyr/CySkalyrConfig.cmake   + CySkalyrConfigVersion.cmake, CySkalyrTargets*.cmake
 <prefix>/share/doc/CySkalyr/LICENSE, README.md
 ```
@@ -443,7 +443,7 @@ const i64 cell = floorToI64(world.x / cellSize);                     // not stat
 - The shared library on Linux now carries a run path to the CySokl it was linked with: a program
   that calls CySkalyr only starts without `LD_LIBRARY_PATH`. Remove any workaround.
 
-### Rigid poses (0.9)
+### Rigid poses (0.9, 0.10)
 
 ```cpp
 WorldRigidTransform body{worldPosition, rotation};                  // f64 position, f32 rotation, 48 bytes
@@ -453,6 +453,10 @@ const RigidTransform jointFrame = relativeTo(childBody, body);     // the child 
 const RigidTransform inIsland = toCameraRelative(body, islandOrigin); // f32, for a solver
 const DAabb bounds = transformed(body, shapeLocalBounds);          // contains every transformed point
 const WorldRigidTransform drawn = lerp(previous, current, alpha);  // between two simulation steps
+
+const DRigidTransform frame = grid.widened();                      // a pose as a frame, prepared once
+const WorldRigidTransform bodyInWorld = frame * bodyInGrid;        // both translations in f64
+const WorldRigidTransform bodyInGridAgain = relativeToFrame(bodyInWorld, frame);
 ```
 
 Which type:
@@ -477,13 +481,34 @@ Which type:
   a pose in the world. Use `relativeTo` and `inverseTransformPoint`.
 - `inverseTransformPoint(WorldRigidTransform, DVec3)` returns an f32 local point. For an f64
   result, hoist `const DRigidTransform wide = body.widened();` and use the f64 functions.
+- **A pose used as a frame goes through `widened()`.** When the poses expressed in a pose have f64
+  translations (the bodies of a grid, the bones under a root), use `frame * local` and
+  `relativeToFrame(world, frame)`, not `relativeTo`, whose result is f32. `widened()` brings the
+  rotation back to unit length in f64, which makes the frame an isometry: 10 000 km from its
+  centre, there and back is off by 0.0001 cm, against 9 m with the f32 rotation as it is. It costs
+  a square root: prepare the frame once per loop (12 ns per pose against 16).
+- `transformPoint(WorldRigidTransform, DVec3)` is for a point of the body given in f64: it uses
+  the matrix of the f32 rotation and costs what the f32 form costs. Far from the centre, that is
+  a frame: `transformPoint(pose.widened(), p)`.
+- Several f64 points under one rotation: build `DMat3::fromQuat(q)` once. With GCC, rotating one
+  f64 point by a widened f32 quaternion costs 11.6 ns, and multiplying it by the matrix 3.7.
+- **Many points under one pose**: build the matrix once and use it for the single point and for
+  the batch alike, `const Mat3x4 m = pose.toMat3x4();` then `transformPoint(m, p)` and
+  `transformPoints(m, ...)`. The two give the same bits by contract, at 0.3 ns per point. The
+  quaternion form (`transformPoint(pose, p)`) gives other bits than the matrix, and has no batch
+  kernel: do not mix the two on the same data.
+- `normalizedOr(pose, fallback)` for poses that come from data: `normalized` asserts on a rotation
+  that has no direction.
 - Between the transform of an entity and the pose of its body, one function each way, never a
   hand-written copy: `WorldRigidTransform(rigidPart(entityTransform))` drops the scale and rounds
   the rotation; `body.widened().toTransform()` goes back with a scale of one.
 - In f32 every function of `RigidTransform` gives the bits of the same function on a `Transform`
   whose scale is one: replacing one by the other changes no result.
-- `transformed(WorldRigidTransform, Aabb)` is grown by 2e-6 of the reach of the box (2 micrometres
-  for a box that reaches one metre) so that it contains the points however they were computed.
+- `transformed(WorldRigidTransform, Aabb)` is grown by 2e-6 of the reach of the box (the sum of
+  its largest coordinates on the three axes: 6 micrometres for a box that reaches one metre on
+  each) so that it contains the points however they were computed. 17 ns per body on x86-64 and
+  31 to 35 on ARM64, against 14 and 18 to 20 for the box turned in f32 and placed in f64 without the growth,
+  which does not contain them all.
   `transformed(RigidTransform, Aabb)` is the plain f32 box, as tight as the arithmetic allows.
 
 ### Pitfalls when a library replaces its own maths
@@ -564,7 +589,7 @@ anything that must replay.
   `MAJOR.MINOR`.
 - `linkedVersion() == kCySkalyrVersion` checks headers against the linked library;
   `builtAgainstCySoklVersion()` tells which CySokl the library was built with.
-- Frozen within 0.9: the conventions of section 2, the layouts and sizes of the public types,
+- Frozen within 0.10: the conventions of section 2, the layouts and sizes of the public types,
   the `MathError` values, the stable type names, and **the bits of every result** (a change of
   result is a breaking change and bumps the minor version).
 

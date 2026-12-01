@@ -361,6 +361,15 @@ static_assert(DRigidTransform(kTurnAndMove).translation == DVec3{10.0, 0.0, 0.0}
               RigidTransform(DRigidTransform(kTurnAndMove)) == kTurnAndMove);
 static_assert(normalized(RigidTransform{Vec3::zero(), Quat{0.0f, 0.0f, 0.0f, 2.0f}}) == RigidTransform::identity() &&
               isFinite(kTurnAndMove) && !isNaN(kTurnAndMove) && nearlyEqual(kTurnAndMove, kTurnAndMove));
+// A rotation without a direction (data) gets the fallback; a valid one is normalised.
+static_assert(normalizedOr(RigidTransform{Vec3{1.0f, 2.0f, 3.0f}, Quat{0.0f, 0.0f, 0.0f, 0.0f}}) ==
+                  RigidTransform::fromTranslation({1.0f, 2.0f, 3.0f}) &&
+              normalizedOr(RigidTransform{Vec3::zero(), Quat{0.0f, 0.0f, 0.0f, 0.0f}}, kHalfTurnZ).rotation == kHalfTurnZ &&
+              normalizedOr(RigidTransform{Vec3::zero(), Quat{0.0f, 0.0f, 0.0f, 2.0f}}) == RigidTransform::identity());
+static_assert(normalizedOr(RigidTransform{Vec3::zero(), Quat{0.0f, 0.0f, 0.0f, 1.0e-4f}}, kHalfTurnZ, 1.0e-3f).rotation ==
+                  kHalfTurnZ &&
+              normalizedOr(DRigidTransform{DVec3::zero(), DQuat{0.0, 0.0, 0.0, 0.0}}) == DRigidTransform::identity() &&
+              normalizedOr(kTurnAndMove) == kTurnAndMove);
 // Shapes moved by a rigid transform.
 static_assert(transformed(kTurnAndMove, Aabb{Vec3{1.0f, 2.0f, 3.0f}, Vec3{2.0f, 4.0f, 6.0f}}) ==
               Aabb{Vec3{8.0f, -4.0f, 3.0f}, Vec3{9.0f, -2.0f, 6.0f}});

@@ -147,6 +147,20 @@ template <Real T>
 template <Real T> [[nodiscard]] constexpr TRigidTransform<T> normalized(const TRigidTransform<T>& t) noexcept {
     return {t.translation, normalize(t.rotation)};
 }
+/// normalized(t), with `fallback` as the rotation when the rotation of `t` has no direction (zero,
+/// subnormal, infinite or NaN): for poses that come from data.
+template <Real T>
+[[nodiscard]] constexpr TRigidTransform<T> normalizedOr(const TRigidTransform<T>& t,
+                                                        const TQuat<T>& fallback = TQuat<T>::identity()) noexcept {
+    return {t.translation, normalizeOr(t.rotation, fallback)};
+}
+/// The same with a tolerance: `fallback` when the length of the rotation is not greater than
+/// `minLength`.
+template <Real T>
+[[nodiscard]] constexpr TRigidTransform<T> normalizedOr(const TRigidTransform<T>& t, const TQuat<T>& fallback,
+                                                        T minLength) noexcept {
+    return {t.translation, normalizeOr(t.rotation, fallback, minLength)};
+}
 
 /// The translation and rotation of a transform, its scale dropped: what a rigid body keeps of the
 /// placement of an entity. The points of the two only agree where the scale was one.

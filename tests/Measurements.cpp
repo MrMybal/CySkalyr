@@ -435,6 +435,37 @@ void measureInlineTypes() {
                                                                     }
                                                                 },
                                                                 n));
+    // The centre of a small shape, as a collision routine sums it: a short loop on an accumulator.
+    volatile usize cornerCountSource = 3;
+    const usize cornerCount = cornerCountSource;
+    const double triangles = static_cast<double>(kCount / 3);
+    const double compound = nsPerOp(
+        [&] {
+            for (usize i = 0; i + 3 <= kCount; i += 3) {
+                Vec3 c = Vec3::zero();
+                for (usize k = 0; k < cornerCount; ++k) {
+                    c += points[i + k];
+                }
+                sink(c * (1.0f / 3.0f));
+            }
+        },
+        triangles);
+    const double byComponents = nsPerOp(
+        [&] {
+            for (usize i = 0; i + 3 <= kCount; i += 3) {
+                f32 x = 0.0f;
+                f32 y = 0.0f;
+                f32 z = 0.0f;
+                for (usize k = 0; k < cornerCount; ++k) {
+                    x += points[i + k].x;
+                    y += points[i + k].y;
+                    z += points[i + k].z;
+                }
+                sink(Vec3{x, y, z} * (1.0f / 3.0f));
+            }
+        },
+        triangles);
+    std::printf("  sum of 3 points with +=     %7.2f ns (%.2f ns with three scalars)\n", compound, byComponents);
 
     header("Random distributions and conversions");
     cysokl::Pcg32 stream(3);
@@ -934,6 +965,77 @@ void measureIntegerRounding() {
         fill(sectors, [&](usize i) { return sectorOf(positions[i]); }));
 }
 
+void measureRigidPoses() {
+    header("World poses of rigid bodies: the hand-written form, or the frame prepared at each call -> the library "
+           "(ns per body)");
+    constexpr usize kCount = 4096;
+    cysokl::Pcg32 rng(59);
+    std::vector<WorldRigidTransform> bodies(kCount);
+    std::vector<Aabb> boxes(kCount);
+    std::vector<DVec3> localPoints(kCount);
+    std::vector<DAabb> bounds(kCount);
+    std::vector<DVec3> points(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        const f64 px = static_cast<f64>(rng.rangeFloat(-4.0e9f, 4.0e9f));
+        const f64 py = static_cast<f64>(rng.rangeFloat(-4.0e9f, 4.0e9f));
+        const f64 pz = static_cast<f64>(rng.rangeFloat(-2.0e5f, 2.0e5f));
+        const f32 qx = rng.rangeFloat(-1.0f, 1.0f);
+        const f32 qy = rng.rangeFloat(-1.0f, 1.0f);
+        const f32 qz = rng.rangeFloat(-1.0f, 1.0f);
+        bodies[i] = WorldRigidTransform{DVec3{px, py, pz}, normalizeOr(Quat{qx, qy, qz, 0.75f})};
+        const f32 cx = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 cy = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 cz = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 ex = rng.rangeFloat(5.0f, 100.0f);
+        const f32 ey = rng.rangeFloat(5.0f, 100.0f);
+        const f32 ez = rng.rangeFloat(5.0f, 100.0f);
+        boxes[i] = Aabb::fromCenterExtents(Vec3{cx, cy, cz}, Vec3{ex, ey, ez});
+        localPoints[i] = DVec3{static_cast<f64>(cx), static_cast<f64>(cy), static_cast<f64>(cz)};
+    }
+    const double n = static_cast<double>(kCount);
+    const auto row = [&](const char* name, const auto& before, const auto& after) {
+        const double beforeNs = nsPerOp(before, n);
+        const double afterNs = nsPerOp(after, n);
+        std::printf("  %-44s %6.2f ns -> %6.2f ns (x%.2f)\n", name, beforeNs, afterNs, beforeNs / afterNs);
+    };
+    const auto fill = [&](auto& out, const auto& one) {
+        return [&out, one] {
+            for (usize i = 0; i < kCount; ++i) {
+                out[i] = one(i);
+            }
+            sink(out[kCount - 1]);
+        };
+    };
+    // What a broad phase asks for every awake body at every step.
+    row("world bounds of a local box",
+        fill(bounds,
+             [&](usize i) { // rotated in f32, placed in f64: the boxes are not grown, and do not contain every point
+                 const Aabb turned = transformed(RigidTransform{Vec3::zero(), bodies[i].rotation}, boxes[i]);
+                 return DAabb{toWorld(turned.lower, bodies[i].translation), toWorld(turned.upper, bodies[i].translation)};
+             }),
+        fill(bounds, [&](usize i) { return transformed(bodies[i], boxes[i]); }));
+    row("a local point given in f64, in the world",
+        fill(points,
+             [&](usize i) { // the f32 rotation widened, and the rotation by a quaternion in f64
+                 return rotate(DQuat(bodies[i].rotation), localPoints[i]) + bodies[i].translation;
+             }),
+        fill(points, [&](usize i) { return transformPoint(bodies[i], localPoints[i]); }));
+    // A grid that carries its bodies: their poses have f64 translations in it.
+    std::vector<WorldRigidTransform> inGrid(kCount);
+    std::vector<WorldRigidTransform> inWorld(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        inGrid[i] = WorldRigidTransform{bodies[i].translation * 0.001, bodies[kCount - 1 - i].rotation};
+    }
+    const WorldRigidTransform grid = bodies[0];
+    const DRigidTransform frame = grid.widened();
+    row("a pose in a frame (frame * local)",
+        fill(inWorld, [&](usize i) { return grid * inGrid[i]; }), // the frame prepared at each call
+        fill(inWorld, [&](usize i) { return frame * inGrid[i]; }));
+    row("a world pose seen from a frame",
+        fill(inWorld, [&](usize i) { return relativeToFrame(inGrid[i], grid); }),
+        fill(inWorld, [&](usize i) { return relativeToFrame(inGrid[i], frame); }));
+}
+
 void measureClusterTools() {
     constexpr usize kCount = 4096;
     cysokl::Pcg32 rng(47);
@@ -1151,9 +1253,12 @@ void measureRecordCulling() {
 }
 
 int run(int argc, char** argv) {
+    const char* only = nullptr; // --only <section>: one section, to compare two builds without the wait
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--quick") == 0) {
             gQuick = true;
+        } else if (std::strcmp(argv[i], "--only") == 0 && i + 1 < argc) {
+            only = argv[++i];
         }
     }
     const cysokl::CpuInfo& cpu = cysokl::cpuInfo();
@@ -1165,16 +1270,33 @@ int run(int argc, char** argv) {
         }
     }
     std::printf("\n");
-    measureKernels();
-    measureFusedArithmetic();
-    measureLayoutSensitivity();
-    measureElementaryFunctions();
-    measureInlineTypes();
-    measureEngineTools();
-    measurePhysicsTools();
-    measureClusterTools();
-    measureIntegerRounding();
-    measureRecordCulling();
+    struct Section {
+        const char* name;
+        void (*run)();
+    };
+    const Section sections[] = {
+        {"kernels", &measureKernels},        {"fused", &measureFusedArithmetic},
+        {"layout", &measureLayoutSensitivity}, {"elementary", &measureElementaryFunctions},
+        {"inline", &measureInlineTypes},     {"engine", &measureEngineTools},
+        {"physics", &measurePhysicsTools},   {"clusters", &measureClusterTools},
+        {"rounding", &measureIntegerRounding}, {"records", &measureRecordCulling},
+        {"poses", &measureRigidPoses},
+    };
+    bool ran = false;
+    for (const Section& section : sections) {
+        if (only == nullptr || std::strcmp(only, section.name) == 0) {
+            section.run();
+            ran = true;
+        }
+    }
+    if (!ran) {
+        std::printf("unknown section '%s'; sections:", only);
+        for (const Section& section : sections) {
+            std::printf(" %s", section.name);
+        }
+        std::printf("\n");
+        return 2;
+    }
     std::printf("\n");
     return 0;
 }

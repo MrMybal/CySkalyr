@@ -206,8 +206,11 @@ namespace detail {
 
 /// Bounds of a box under the linear map with columns c0, c1, c2 and the translation t (Arvo):
 /// the transformed centre, and extents through the absolute value of the matrix.
+/// Always inlined: called out of line, the box comes back through memory, written float by float
+/// and read back two floats at a time by a caller that widens it to f64. On ARM64 that read waits
+/// for the writes (measured on such a caller: 36 ns out of line, 27 inlined).
 template <Real T>
-[[nodiscard]] constexpr TAabb<T> transformAabb(const TVec3<T>& c0, const TVec3<T>& c1, const TVec3<T>& c2,
+[[nodiscard]] CY_FORCEINLINE constexpr TAabb<T> transformAabb(const TVec3<T>& c0, const TVec3<T>& c1, const TVec3<T>& c2,
                                                const TVec3<T>& t, const TAabb<T>& box) noexcept {
     if (box.isEmpty()) {
         return box;

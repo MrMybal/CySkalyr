@@ -65,12 +65,38 @@ template <VecComponent T> struct TVec2 {
     /// Exact component-wise equality (NaN != NaN, +0 == -0).
     friend constexpr bool operator==(const TVec2& a, const TVec2& b) noexcept { return a.x == b.x && a.y == b.y; }
 
-    constexpr TVec2& operator+=(const TVec2& other) noexcept { return *this = *this + other; }
-    constexpr TVec2& operator-=(const TVec2& other) noexcept { return *this = *this - other; }
-    constexpr TVec2& operator*=(const TVec2& other) noexcept { return *this = *this * other; }
-    constexpr TVec2& operator/=(const TVec2& other) noexcept { return *this = *this / other; }
-    constexpr TVec2& operator*=(T scalar) noexcept { return *this = *this * scalar; }
-    constexpr TVec2& operator/=(T scalar) noexcept { return *this = *this / scalar; }
+    // Written by components, not as `*this = *this + other`: the values are the same, and MSVC
+    // keeps an accumulator in registers in a short loop (it stored and reloaded the temporary).
+    constexpr TVec2& operator+=(const TVec2& other) noexcept {
+        x = static_cast<T>(x + other.x);
+        y = static_cast<T>(y + other.y);
+        return *this;
+    }
+    constexpr TVec2& operator-=(const TVec2& other) noexcept {
+        x = static_cast<T>(x - other.x);
+        y = static_cast<T>(y - other.y);
+        return *this;
+    }
+    constexpr TVec2& operator*=(const TVec2& other) noexcept {
+        x = static_cast<T>(x * other.x);
+        y = static_cast<T>(y * other.y);
+        return *this;
+    }
+    constexpr TVec2& operator/=(const TVec2& other) noexcept {
+        x = static_cast<T>(x / other.x);
+        y = static_cast<T>(y / other.y);
+        return *this;
+    }
+    constexpr TVec2& operator*=(T scalar) noexcept {
+        x = static_cast<T>(x * scalar);
+        y = static_cast<T>(y * scalar);
+        return *this;
+    }
+    constexpr TVec2& operator/=(T scalar) noexcept {
+        x = static_cast<T>(x / scalar);
+        y = static_cast<T>(y / scalar);
+        return *this;
+    }
 };
 
 static_assert(sizeof(Vec2) == 8 && alignof(Vec2) == 4 && sizeof(DVec2) == 16 && alignof(DVec2) == 8);

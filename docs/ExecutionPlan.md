@@ -844,6 +844,54 @@ pur : aucun résultat existant ne change.
   10 millions de km ; mêmes bits où que soit la paire dans le monde ; 320 000 points contenus
   dans leurs bornes).
 
+### Jalon 16 — Poses de monde au coût d'avant, poses dans un repère ✅
+Ce que Cyphys a mesuré en mettant les poses rigides de la 0.9.0 dans ses chemins chauds
+(2026-12-01, version 0.10.0). Deux résultats changent, tous deux de fonctions nées en 0.9.0.
+* [x] **Cyphys** — `transformed(WorldRigidTransform, Aabb)` coûtait 32 ns contre 16 pour son
+  ancien chemin, pour chaque corps éveillé à chaque pas. La 0.9.0 ramenait la rotation à la
+  longueur un en f64 et calculait tout en f64 : une racine carrée et quatre divisions par corps.
+  La boîte est maintenant tournée en f32, placée en f64, puis agrandie. Elle contient toujours
+  chaque point transformé.
+* [x] **Cyphys** — `transformPoint(WorldRigidTransform, DVec3)` coûtait 10,6 ns contre 4,1, pour
+  la même raison. Le point est maintenant multiplié en f64 par la matrice de la rotation f32,
+  construite en f32 puis élargie : c'est la forme que Cyphys avait écrite. La forme par
+  quaternion élargi, essayée d'abord, coûte 11,6 ns sous GCC contre 3,7 pour la matrice.
+* [x] **Cyphys** — composition et pose relative à translation f64 : `repère * pose` et
+  `relativeToFrame(monde, repère)`. Sa grille locale et sa pose de liaison étaient écrites à la
+  main ; `relativeTo` rend une pose f32, qui ne convient pas loin du centre du repère.
+* [x] **Cyphys** — `normalizedOr` pour les trois types : `normalized` s'arrête sur une assertion
+  quand la rotation n'a pas de direction, ce qui arrive avec des données d'utilisateur.
+* [x] **Cyphys** — `Vec3::operator+=` écrit `*this = *this + other` : sous MSVC, une boucle
+  courte sur un accumulateur écrivait puis relisait le résultat intermédiaire en mémoire à chaque
+  tour. Son profil l'a montré dans `GjkConvex::center` (+6 % sur ses balayages). Mesuré ici :
+  7,0 ns contre 6,05 pour la somme de trois points. Les opérateurs composés de `Vec2` et `Vec3`
+  sont écrits composante par composante : mêmes opérations, mêmes valeurs.
+* [x] Mesures de vitesse des poses (`cyskalyr_measurements --only poses`) : il n'y en avait
+  aucune en 0.9.0, et c'est Cyphys qui a trouvé les deux lenteurs.
+* [x] Les bornes d'une boîte transformée sont toujours mises en ligne (`transformAabb`) : appelée
+  hors ligne, la boîte revenait par la mémoire et un appelant qui l'élargissait en f64
+  l'attendait sur ARM64 (36 ns contre 27).
+* **Choix revu** : `widened()` continue de ramener la rotation à la longueur un en f64. J'avais
+  annoncé le contraire, à tort : c'est ce qui fait d'un repère une isométrie. À 10 000 km du
+  centre d'un repère, un aller-retour retombe à 0,0001 cm par `widened()`, et à 9 m avec la
+  rotation f32 telle quelle. Les deux fonctions lentes ne passent simplement plus par elle.
+* **Non retenu** : un noyau par lots sur la formule du quaternion (demande 3). Le noyau par
+  matrice existe, à 0,3 ns par point ; la consigne est de construire la matrice une fois et de
+  l'utiliser pour le point isolé comme pour le lot, qui donnent alors les mêmes bits.
+* **Non retenu** : l'alignement de `Quat` sur 16 octets (demande 6), qui vaut pour toute la
+  bibliothèque. Aucun profil n'établit qu'il coûte.
+* **Non fait** : une version par lots des bornes de monde. La version simple est revenue à
+  17 ns sur x86-64 ; à mesurer dans Cyphys avant d'aller plus loin.
+* **Non expliqué** : sur le Quest 3, l'agrandissement de la boîte coûte 13 ns (31 à 35 contre 18
+  à 20 pour la forme sans garantie), contre 3 ns sous MSVC et 5 ns sous GCC. Écartés par la
+  mesure : la valeur absolue, le
+  retour par la mémoire, l'appel hors ligne, le nombre d'opérations en f64. La fonction reste
+  1,7 fois plus rapide que celle de la 0.9.0 sur cet appareil (51 à 59 ns).
+* **Validation** : `LwcRegression.cpp` (les bornes contiennent 640 000 résultats et la boîte
+  calculée entièrement en f64 ; le repère préparé une fois donne les bits du repère préparé à
+  chaque appel ; aller-retour à 10 000 km ; `normalizedOr`), `RotationAndMatrixRegression.cpp`
+  (`normalizedOr`), `Measurements.cpp` (section `poses`).
+
 ---
 
 ## 7. Consignes opérationnelles
@@ -882,7 +930,7 @@ pur : aucun résultat existant ne change.
 
 ---
 
-## 8. État d'exécution (2026-12-01) — plan terminé, jalons 8 à 15 compris
+## 8. État d'exécution (2026-12-01) — plan terminé, jalons 8 à 16 compris
 
 | Étape | État |
 |---|---|
@@ -902,6 +950,7 @@ pur : aucun résultat existant ne change.
 | Jalon 8 — hiérarchies de boîtes et articulations (Cyphys) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 9 — groupes de triangles (Cyprism) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 10 — manques relevés par les dix audits de migration | ✅ terminé le 2026-11-30 (blocs A et B, sauf les noyaux d'animation) : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 |
+| Jalon 16 — poses de monde au coût d'avant, poses dans un repère | ✅ terminé le 2026-12-01 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 19 programmes sur 19 en statique, 18 sur 18 en partagé ; mêmes empreintes que la 0.9.0 ; bornes de monde 16,9 ns contre 30,6 (x86-64) et 31 à 35 contre 51 à 59 (Quest 3) ; somme de trois points avec `+=` sous MSVC : 6,05 ns contre 7,0 |
 | Jalon 15 — poses rigides (Cyphys) | ✅ terminé le 2026-12-01 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 en statique et en partagé ; mêmes empreintes que la 0.8.0 ; `relativeTo` à 10 km de l'origine : 3,4e-5 cm d'erreur contre 0,41 cm par l'inverse |
 | Préfixe Android partagé (`build/install-android-arm64-v8a-shared`), sans changement de source ni de version | ✅ publié le 2026-12-01 : 18 programmes sur 18 sur le Quest 3 en partagé et en statique, mêmes empreintes dans les deux ; le projet consommateur est désormais construit contre le paquet Android installé et lancé sur l'appareil. ⚠️ Le préfixe Android partagé de CySokl est encore en 0.1.0 : un consommateur du paquet partagé a besoin de ce préfixe en 0.2.0 (non modifié ici, CySokl ne se touche pas) |
 | Jalon 14 — bornes entrelacées, bornes plus rapides sur ARM64 | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; culling de 65 536 groupes en enregistrements : 0,8 à 1,0 ns contre 4,2 à 5,7 après copie (AVX-512) ; refit de 64 points sur le Quest 3 : 81 à 95 ns contre 109 |
@@ -979,6 +1028,16 @@ chacun par les deux chemins ; les trois chiffres mesurés identiques sur MSVC, c
 Quest 3. **Non vérifié pour ce jalon** : les types dans Cyphys et CyVekyr eux-mêmes (aucune des
 deux n'a encore été construite contre la 0.9.0) ; un schéma CyKive de ces types (il n'existe
 pas).
+
+**Vérifié à la fin du jalon 16 (version 0.10.0)** : tout ce qui précède, rejoué sur le nouvel
+arbre (toutes les empreintes inchangées), et : les bornes de monde tournées en f32 qui
+contiennent toujours 640 000 résultats et la boîte calculée entièrement en f64 ; le point f64
+identique au bit près à la matrice de la rotation f32 ; les poses dans un repère, aller-retour à
+10 000 km de son centre (0,0001 cm) ; le repère préparé une fois identique au repère préparé à
+chaque appel ; `normalizedOr` ; les quatre chiffres affichés par les tests identiques sur MSVC,
+clang-cl, GCC, Clang et le Quest 3. **Non vérifié pour ce jalon** : Cyphys construit contre la
+0.10.0 ; la vitesse sous clang-cl et sous Clang Linux ; `rotate(DQuat, DVec3)` sous GCC en
+dehors de ce seul usage ; la cause des 13 ns de l'agrandissement sur le Quest 3.
 
 **Non vérifié** : macOS (aucune machine, jamais construit) ; libc++ sous Linux (Clang y a été
 exécuté avec la bibliothèque standard de GCC ; libc++ n'a tourné que sur Android) ; Clang sous

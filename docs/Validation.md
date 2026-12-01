@@ -61,7 +61,7 @@ install + consumer step.
 | `cyskalyr_rotation_and_matrix_regression` | 2 | conventions at compile time (sense of rotation, `a * b` applies `b` first, column vectors, Rotator signs and order, exact cardinal angles, layouts); **f32 run-time results (SIMD) equal the compile-time results** for 21 operations on 48 generated cases, and equal the documented scalar formulas on 100 000 random inputs; quaternion algebra against matrices, every branch of matrix -> quaternion, axis-angle and shortest-arc, slerp / nlerp (constant speed, shortest path), Rotator against its definition and against Unreal's closed form, gimbal lock, `sinCosDegrees`, matrix inverses (general, affine, rigid) and singular-matrix reporting, Transform composition against matrices, f64 world transforms 10 million km from the origin; (Jalon 15) rigid transforms: the bits of a `Transform` of scale one in f32, the matrices in f64, `relativeTo` far from the origin |
 | `cyskalyr_conventions_regression` | 2 | `lookBasis` / `lookRotation` / `lookAt` / `viewMatrix` (view space is the camera frame), reversed-depth perspective with and without far plane (depth 1 on the near plane, `near / distance` beyond, field-of-view edges on the screen edges, `ClipSpaceY`), orthographic, depth precision at 10 km; frames glTF / Unity / Blender: axis mapping, handedness, units, and "converting commutes with rotating / transforming" |
 | `cyskalyr_geometry_regression` | 3 | shapes at compile time (layouts, empty box as the neutral element, plane winding, exact ray casts); `Aabb` / `Sphere` operations against brute force on random points, `Sphere::fromPoints` always containing its points (radius measured against the optimum); closest points (plane, segment, ray, triangle, pair of segments) against sampled candidates and independent constructions; **oriented boxes: the 15 separating axes against an independent reference** (an edge of one box meets the other, evaluated on slightly grown and shrunk boxes: 20 000 random pairs); ray casts against plane / sphere / box / oriented box / triangle checked by re-evaluating the hit point, degenerate rays (parallel to a face, origin inside, grazing); frustum planes extracted from reversed-depth projections (finite and infinite far plane, both `ClipSpaceY`), against the clip-space definition on random points |
-| `cyskalyr_lwc_regression` | 3 | world f64 to camera f32: error of at most 0.5 ulp of the relative vector at 1e12 cm and beyond, against up to 984 m when the subtraction is done in f32; camera-relative matrices and transforms; **bounds rounded outward** (the f32 box / sphere contains the f64 one, checked exactly); floating origin: exact shifts with power-of-two cells, rebasing without drift, resolution helpers; (Jalon 15) world poses of rigid bodies: the f32 path against the f64 one, the same bits wherever the pair is in the world, world bounds that contain every transformed point |
+| `cyskalyr_lwc_regression` | 3 | world f64 to camera f32: error of at most 0.5 ulp of the relative vector at 1e12 cm and beyond, against up to 984 m when the subtraction is done in f32; camera-relative matrices and transforms; **bounds rounded outward** (the f32 box / sphere contains the f64 one, checked exactly); floating origin: exact shifts with power-of-two cells, rebasing without drift, resolution helpers; (Jalon 15) world poses of rigid bodies: the f32 path against the f64 one, the same bits wherever the pair is in the world, world bounds that contain every transformed point; (Jalon 16) world bounds turned in f32 that still contain every point, poses in a frame with f64 translations there and back 10 000 km from its centre, `normalizedOr` |
 | `cyskalyr_engine_tools_regression` | 7 | pixels, `worldToScreen`, `screenToWorld` and `screenRay` on the three projections and both clip-space Y directions (round trips, orientation, ray origin on the near plane, back to f64 world space); `decompose` / `tryDecompose` (rebuilt matrix, mirrors, zero scales, shear, non-finite input); `closestPoints(segment, triangle | box)` against a minimisation; the ten sphere and capsule sweeps and the box sweep against root finding on the gap between the shapes, in f64 and f32 (hit / miss, time, contact point, normal); `intersect(ray, capsule)`; closed-form cases at compile time; a cross-platform digest |
 | `cyskalyr_physics_tools_regression` | 8 | `raySlabs` and `intersect(RaySlabs, Aabb, maxDistance)` in f64 and f32 against a slab test written with divisions, evaluated on a grown and a shrunk box (120 000 rays, a third of them parallel to one or two pairs of faces); 24 exact cases (rays lying in a face, along an edge, through corners, zeros of both signs, flat and empty boxes, `maxDistance` reached exactly or one ulp short) whose **run-time result equals the compile-time result bit for bit**; `swingTwist` on rotations built from a known swing and a known twist, which must come back; `integrateRotation` against the rotation built with the C library, sixteen small steps against one, body-space velocity, non-finite and vanishing velocities; `orthonormalBasis` orthonormal and oriented on 200 000 normals, the seam `z == 0` and the poles included; a cross-platform digest; (Jalon 12) `stableOrthonormalBasis` orthonormal and continuous away from its seam, `normalizeOr` with a tolerance, angular velocities across the six frames, and a second cross-platform digest |
 | `cyskalyr_migration_tools_regression` | 10 | box helpers against the same quantities written from centres and half extents, and a grid of cells in which every point has exactly one owner; `overlaps(triangle, box)` against the distance between the two (closest-point functions of Jalon 7), 40 000 pairs with the grazing ones set aside, degenerate triangles; `intersect(segment, box | triangle)` and `raySlabs(segment)` against the ray queries; `rotationVector` / `fromRotationVector` round trips and their agreement with `integrateRotation`; dual quaternions against the rotation and translation they were built from, products, blends that preserve lengths; sectors that tile the world up to 7e13 cm; every code of the normalised formats, octahedral vectors within 6.4e-5 rad in 32 bits; `CounterRng` independent of the order of the draws, Halton stratification; `kOpenXrFrame`; a cross-platform digest; (Jalon 13) `sectorOf` against its definition written with the C library, sizes that are not powers of two included |
@@ -1310,6 +1310,89 @@ the Android ARM64 device in both flavours).
   CyVekyr's moving frames on `DRigidTransform`; a schema of these types in CyKive (none exists);
   the speed of these functions (they are the inline functions of `Transform` without the scale:
   no measurement was added); Windows ARM64 beyond syntax; macOS.
+
+## Jalon 16 — 2026-12-01 (version 0.10.0)
+
+What Cyphys measured when it put the rigid poses of 0.9.0 in its hot paths: the world bounds of a
+body cost twice its former code, the f64 point two and a half times, its frames with f64
+translations were still written by hand, and its profile of a 6 % loss on sweeps pointed at
+`Vec3::operator+=`. **Two results change**, both of functions introduced in 0.9.0
+(`transformed(WorldRigidTransform, Aabb)`, `transformPoint(WorldRigidTransform, DVec3)`); the
+digests pinned in the tests are the same, and the 18 digests printed on the Android device are
+those of 0.9.0.
+
+`python scripts/validate.py --wsl --no-publish`, then `python scripts/build_android.py --run-tests
+--measure --no-publish` with and without `--shared`: **every step passes** (17 configurations on
+Windows and Linux with 19 tests each, install and consumer reporting CySkalyr 0.10.0, 19 of 19
+programs on the Android ARM64 device in the static flavour and 18 of 18 in the shared one).
+
+| What | Reference | Result |
+|---|---|---|
+| `transformed(WorldRigidTransform, Aabb)` | every corner and eight inner points of 20 000 boxes (1 cm to 160 m), on the f32 path and on the f64 path | all 640 000 results inside; the box computed entirely in f64 with the rotation of unit length is inside as well; never more than the documented growth |
+| the same, without the growth | the box turned in f32 and placed in f64 | points leave it by 1.9e-7 of its reach at most: the growth (2e-6) is ten times that |
+| `transformPoint(WorldRigidTransform, DVec3)` | the matrix of the f32 rotation, widened, applied in f64 | the same bits; within 4.5e-7 of the distance to the centre of what the rotation of unit length gives |
+| `frame * local`, `relativeToFrame` | the point of the frame in f64, the product of the rotations in f64 rounded once | the same bits; the frame prepared once gives the bits of the frame prepared at each call |
+| into a frame and back, 10 000 km from its centre | the pose | off by 0.0001 cm through `widened()`; by 915 cm through the f32 rotation as it is |
+| near the centre of the frame | `body * shape`, the f32 form | within 1e-6 of the distance |
+| `normalizedOr` | a rotation that is zero, faint, or valid | the fallback, the fallback under the tolerance, the normalised rotation; the three types |
+| `Vec2`, `Vec3`: `+=`, `-=`, `*=`, `/=` | every earlier test (they are used throughout) | no result changes |
+
+### Speed
+
+ns per body or per point. x86-64 with MSVC unless noted, the machine quiet; the ARM64 device was
+shared, the range of the passes is given.
+
+| | 0.9.0 | 0.10.0 | written by hand |
+|---|---|---|---|
+| world bounds of a local box, x86-64 | 30.6 | 16.9 | 14.1, not grown: does not contain every point |
+| the same with GCC | | 12.7 | 7.8 |
+| the same, ARM64 | 51 to 59 | 31 to 35 | 18 to 20 |
+| a local point given in f64, x86-64 | 7.5 | 5.6 | 4.1 with a quaternion, 5.7 with the matrix |
+| the same with GCC | | 3.7 | 11.6 with a quaternion |
+| the same, ARM64 | | 6.8 | 6.2 with a quaternion |
+| a pose in a frame, the frame prepared once, x86-64 | | 12.1 | 16.3 prepared at each call |
+| the same, ARM64 | | 15.6 | 38 to 42 |
+| a world pose seen from a frame, x86-64 | | 10.6 | 19.3 prepared at each call |
+| the same, ARM64 | | 16.2 | 34 |
+| sum of three points with `+=`, MSVC | 7.0 | 6.05 | 6.05 with three scalars |
+| the same, ARM64 | | 3.0 | 3.0 |
+
+### Findings worth knowing
+
+- **Bringing a rotation back to unit length in f64 is for frames, not for bodies.** 0.9.0 did it
+  in the two functions a simulation calls for every body, at the cost of a square root and four
+  divisions each. For a point of the body the gain is of the order of the error an f32 rotation
+  has anyway. For a frame it is what matters: going there and back 10 000 km from its centre is
+  off by 9 m without it. A first plan for this milestone removed it from `widened()` as well; the
+  measurement showed why it must stay.
+- **`*this = *this + other` is not free with MSVC.** In a short loop on an accumulator the
+  temporary is written to the stack and read back at each turn. Written component by component
+  the accumulator stays in registers. Cyphys found it by profiling; none of the measurements of
+  CySkalyr had such a loop.
+- **A quaternion is the slow way to rotate an f64 point with GCC**: 11.6 ns for a widened f32
+  quaternion against 3.7 for the matrix. MSVC and NDK Clang show no such gap. The f64 point of a
+  world pose goes through the matrix; `rotate(DQuat, DVec3)` itself has not been looked at.
+- **A function that returns a box through memory can make its caller wait on ARM64.** The box
+  was written float by float and read back two floats at a time to be widened: 36 ns against 27
+  once `transformAabb` is always inlined.
+- **Not explained**: the growth of the world bounds costs 13 ns on the ARM64 device, 5 with GCC
+  and 3 with MSVC, for the same few operations. Ruled out by measurement on the device: the
+  absolute values, the return through memory, the call out of line, the number of f64 operations
+  (growing the box in f32 before placing it costs the same).
+- **A measurement of 5 ns moves by 2 ns with where the code lands.** The same expression timed
+  in two places of the program gave 4.1 and 6.1 ns with MSVC. The figures above are those of the
+  final build; differences of that size are not conclusions.
+
+### What is verified, and what is not
+
+- Verified: everything above on MSVC, clang-cl, GCC, Clang (Linux) and NDK Clang, with the SIMD
+  layer and with the scalar fallback, under ASan, UBSan and TSan, static and shared, through the
+  installed package, and on the Android device. The four figures the tests print are the same
+  on the seven of them.
+- Not verified: Cyphys built against 0.10.0 (its two measurements, its frames moved to
+  `frame * local`, its sweeps after the change of `+=`); the speed with clang-cl and with Clang
+  under Linux (no measurement program is built in those configurations); `rotate(DQuat, DVec3)`
+  with GCC outside this one use; Windows ARM64 beyond syntax; macOS.
 
 ## Exhaustive f32 sweep — 2026-11-29
 

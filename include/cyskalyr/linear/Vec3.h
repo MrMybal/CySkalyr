@@ -84,12 +84,44 @@ template <VecComponent T> struct TVec3 {
         return a.x == b.x && a.y == b.y && a.z == b.z;
     }
 
-    constexpr TVec3& operator+=(const TVec3& other) noexcept { return *this = *this + other; }
-    constexpr TVec3& operator-=(const TVec3& other) noexcept { return *this = *this - other; }
-    constexpr TVec3& operator*=(const TVec3& other) noexcept { return *this = *this * other; }
-    constexpr TVec3& operator/=(const TVec3& other) noexcept { return *this = *this / other; }
-    constexpr TVec3& operator*=(T scalar) noexcept { return *this = *this * scalar; }
-    constexpr TVec3& operator/=(T scalar) noexcept { return *this = *this / scalar; }
+    // Written by components, not as `*this = *this + other`: the values are the same, and MSVC
+    // keeps an accumulator in registers in a short loop (it stored and reloaded the temporary).
+    constexpr TVec3& operator+=(const TVec3& other) noexcept {
+        x = static_cast<T>(x + other.x);
+        y = static_cast<T>(y + other.y);
+        z = static_cast<T>(z + other.z);
+        return *this;
+    }
+    constexpr TVec3& operator-=(const TVec3& other) noexcept {
+        x = static_cast<T>(x - other.x);
+        y = static_cast<T>(y - other.y);
+        z = static_cast<T>(z - other.z);
+        return *this;
+    }
+    constexpr TVec3& operator*=(const TVec3& other) noexcept {
+        x = static_cast<T>(x * other.x);
+        y = static_cast<T>(y * other.y);
+        z = static_cast<T>(z * other.z);
+        return *this;
+    }
+    constexpr TVec3& operator/=(const TVec3& other) noexcept {
+        x = static_cast<T>(x / other.x);
+        y = static_cast<T>(y / other.y);
+        z = static_cast<T>(z / other.z);
+        return *this;
+    }
+    constexpr TVec3& operator*=(T scalar) noexcept {
+        x = static_cast<T>(x * scalar);
+        y = static_cast<T>(y * scalar);
+        z = static_cast<T>(z * scalar);
+        return *this;
+    }
+    constexpr TVec3& operator/=(T scalar) noexcept {
+        x = static_cast<T>(x / scalar);
+        y = static_cast<T>(y / scalar);
+        z = static_cast<T>(z / scalar);
+        return *this;
+    }
 };
 
 static_assert(sizeof(Vec3) == 12 && alignof(Vec3) == 4 && sizeof(DVec3) == 24 && alignof(DVec3) == 8);

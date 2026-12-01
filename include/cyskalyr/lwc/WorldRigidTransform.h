@@ -16,10 +16,21 @@
 //
 // Local points are f32 (transformPoint rotates in f32 and adds in f64, one rounding each), and
 // what comes back to local space is f32 (inverseTransformPoint subtracts in f64 first). When a
-// local point is an f64 as well, transformPoint takes it and works in f64 with the rotation
-// widened and brought back to unit length.
+// local point is an f64 as well, transformPoint takes it and multiplies it in f64 by the matrix
+// of the f32 rotation: for points of the body, like the f32 form.
 //
-// The rotation is expected to be a unit quaternion; no product here renormalises it (see
+// A pose as a FRAME: when other poses are expressed in it (the bodies of a moving grid, the bones
+// under a root), their translations are f64 and may be far from its centre. `frame * local` and
+// relativeToFrame(world, frame) are made for that. They use the rotation brought back to unit
+// length in f64 (widened()), so that going into the frame and back gives the same position: with
+// the f32 rotation as it is, whose length is 1 only to a rounding or two, a position 10 000 km
+// from the centre of the frame comes back up to 9 m away (measured). Applied to many poses, the
+// frame is prepared once:
+//
+//   const DRigidTransform frame = grid.widened();                    // one square root
+//   for (...) { world[i] = frame * local[i]; }                       // none here
+//
+// The rotation is expected to be a unit quaternion; no product here renormalises its result (see
 // linear/RigidTransform.h).
 //
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
@@ -65,7 +76,8 @@ struct WorldRigidTransform {
 
     /// The same pose in f64: the rotation is widened (exactly) and brought back to unit length in
     /// f64, so that it keeps lengths to f64 accuracy. Its direction is still the one of the f32
-    /// quaternion.
+    /// quaternion. This is the form of a frame (see the file header); it costs a square root, so
+    /// keep the result when it is applied to many poses or points.
     [[nodiscard]] constexpr DRigidTransform widened() const noexcept {
         return {translation, normalize(DQuat(rotation))};
     }
@@ -88,10 +100,13 @@ static_assert(std::is_trivially_copyable_v<WorldRigidTransform> && std::is_stand
 [[nodiscard]] constexpr DVec3 transformPoint(const WorldRigidTransform& t, const Vec3& p) noexcept {
     return toWorld(rotate(t.rotation, p), t.translation);
 }
-/// The same for a local point given in f64, computed in f64 with the widened rotation: for points
-/// far from the centre of the body, where an f32 local point would not resolve them.
+/// The same for a local point given in f64: multiplied in f64 by the matrix of the f32 rotation
+/// (built in f32, widened exactly; nothing is renormalised), then added to the position. For
+/// points of the body; the result is within 5e-7 of the distance to the centre of what the
+/// rotation of unit length gives, as on the f32 path. For points far from the centre (a frame),
+/// use transformPoint(t.widened(), p), which keeps lengths to f64 accuracy.
 [[nodiscard]] constexpr DVec3 transformPoint(const WorldRigidTransform& t, const DVec3& p) noexcept {
-    return transformPoint(t.widened(), p);
+    return DMat3(Mat3::fromQuat(t.rotation)) * p + t.translation;
 }
 /// The world point `world` in the local space of the pose: the position is subtracted in f64, the
 /// small difference is rounded to f32 and un-rotated. For a result in f64, use
@@ -129,6 +144,48 @@ static_assert(std::is_trivially_copyable_v<WorldRigidTransform> && std::is_stand
 [[nodiscard]] constexpr WorldRigidTransform normalized(const WorldRigidTransform& t) noexcept {
     return {t.translation, normalize(t.rotation)};
 }
+/// normalized(t), with `fallback` as the rotation when the rotation of `t` has no direction (zero,
+/// subnormal, infinite or NaN): for poses that come from data.
+[[nodiscard]] constexpr WorldRigidTransform normalizedOr(const WorldRigidTransform& t,
+                                                         const Quat& fallback = Quat::identity()) noexcept {
+    return {t.translation, normalizeOr(t.rotation, fallback)};
+}
+/// The same with a tolerance: `fallback` when the length of the rotation is not greater than
+/// `minLength`.
+[[nodiscard]] constexpr WorldRigidTransform normalizedOr(const WorldRigidTransform& t, const Quat& fallback,
+                                                         f32 minLength) noexcept {
+    return {t.translation, normalizeOr(t.rotation, fallback, minLength)};
+}
+
+// ---------------------------------------------------------------------------------------------------
+// A pose as a frame: the poses expressed in it have f64 translations
+// ---------------------------------------------------------------------------------------------------
+/// frame * local: the world pose of something whose pose `local` is given in `frame`, with an f64
+/// translation (a body in a moving grid, a bone under a root far from it). The translation is
+/// computed in f64; the rotation is the product in f64, rounded once to f32 (not renormalised).
+/// `frame` is expected to hold a unit rotation: WorldRigidTransform::widened() gives one.
+[[nodiscard]] constexpr WorldRigidTransform operator*(const DRigidTransform& frame,
+                                                      const WorldRigidTransform& local) noexcept {
+    return {transformPoint(frame, local.translation), Quat(frame.rotation * DQuat(local.rotation))};
+}
+/// `world` expressed in `frame`, with an f64 translation: the pose such that frame * pose == world
+/// (up to rounding). Unlike relativeTo, which gives an f32 pose, the result may be far from the
+/// centre of the frame.
+[[nodiscard]] constexpr WorldRigidTransform relativeToFrame(const WorldRigidTransform& world,
+                                                            const DRigidTransform& frame) noexcept {
+    return {inverseTransformPoint(frame, world.translation),
+            Quat(conjugate(frame.rotation) * DQuat(world.rotation))};
+}
+/// The same two with a world pose as the frame: frame.widened() is computed at each call (a square
+/// root). Prepare it once when the frame is applied to many poses.
+[[nodiscard]] constexpr WorldRigidTransform operator*(const WorldRigidTransform& frame,
+                                                      const WorldRigidTransform& local) noexcept {
+    return frame.widened() * local;
+}
+[[nodiscard]] constexpr WorldRigidTransform relativeToFrame(const WorldRigidTransform& world,
+                                                            const WorldRigidTransform& frame) noexcept {
+    return relativeToFrame(world, frame.widened());
+}
 
 // ---------------------------------------------------------------------------------------------------
 // World (f64 position) <-> relative to an origin (f32)
@@ -153,28 +210,34 @@ static_assert(std::is_trivially_copyable_v<WorldRigidTransform> && std::is_stand
 // ---------------------------------------------------------------------------------------------------
 namespace detail {
 
-/// What transformed(WorldRigidTransform, Aabb) adds on every side, as a fraction of the distance
-/// from the local origin to the farthest corner of the box: it covers the rounding of a rotation
-/// made in f32 and the length of an f32 quaternion, both below 1e-6 of that distance.
+/// What transformed(WorldRigidTransform, Aabb) adds on every side, as a fraction of the reach of
+/// the box: it covers the rounding of a rotation made in f32, on the points and on the box.
 inline constexpr f64 kWorldBoundsPadding = 2.0e-6;
+/// And as a fraction of the distance to the world origin: 2^-50, between four and eight spacings
+/// of the f64 positions at that place (the position is added to the box and to the points, each
+/// with a rounding of its own).
+inline constexpr f64 kWorldBoundsSpacing = 0x1.0p-50;
 
 } // namespace detail
 
-/// World bounds of a local box under a world pose, computed in f64 and grown so that they
-/// CONTAIN transformPoint(t, p) for every point p of the box, on both the f32 and the f64 path:
-/// a broad phase built on them never misses a pair. The growth is 2e-6 of the distance from the
-/// local origin to the farthest corner (2 micrometres for a box that reaches one metre), plus
-/// four spacings of the f64 positions at that place in the world. An empty box stays empty.
+/// World bounds of a local box under a world pose: the box is turned in f32, placed in f64 and
+/// grown so that the result CONTAINS transformPoint(t, p) for every point p of the box, on both
+/// the f32 and the f64 path: a broad phase built on them never misses a pair. The growth is 2e-6
+/// of the reach of the box (the sum, over the three axes, of its largest coordinate in absolute
+/// value: 6 micrometres for a box that reaches one metre on each axis), plus a few spacings of the
+/// f64 positions at that place in the world. An empty box stays empty.
 [[nodiscard]] constexpr DAabb transformed(const WorldRigidTransform& t, const Aabb& box) noexcept {
     if (box.isEmpty()) {
         return {};
     }
-    const DRigidTransform wide = t.widened();
-    const DMat3 r = DMat3::fromQuat(wide.rotation);
-    const DAabb tight = detail::transformAabb(r.c0, r.c1, r.c2, wide.translation, DAabb(box));
-    const f64 reach = length((max)(abs(DVec3(box.lower)), abs(DVec3(box.upper))));
-    const f64 padding = detail::kWorldBoundsPadding * reach + 4.0 * ulp(maxComponent(abs(wide.translation)) + reach);
-    return {tight.lower - DVec3{padding, padding, padding}, tight.upper + DVec3{padding, padding, padding}};
+    const Mat3 r = Mat3::fromQuat(t.rotation);
+    const Aabb turned = detail::transformAabb(r.c0, r.c1, r.c2, Vec3::zero(), box);
+    const Vec3 farthest = (max)(abs(box.lower), abs(box.upper));
+    const f64 reach = static_cast<f64>((farthest.x + farthest.y) + farthest.z);
+    const f64 padding = detail::kWorldBoundsPadding * reach +
+                        detail::kWorldBoundsSpacing * (maxComponent(abs(t.translation)) + reach);
+    const DVec3 grown{padding, padding, padding};
+    return {(t.translation + DVec3(turned.lower)) - grown, (t.translation + DVec3(turned.upper)) + grown};
 }
 
 /// Linear interpolation of the position in f64, normalised linear interpolation of the rotation

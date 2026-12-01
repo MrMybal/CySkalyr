@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Cross-compiles CySkalyr for Android (arm64-v8a by default) with the NDK, installs the package,
-checks the kernel object files on the host and optionally runs the test executables on a connected
-device / emulator through adb.
+checks the kernel object files on the host, builds the consumer project against the installed
+package and optionally runs the test executables and that consumer on a connected device /
+emulator through adb.
 
 Examples:
     python scripts/build_android.py                       # NDK auto-detected
@@ -108,10 +109,29 @@ def android_cysokl(env: dict[str, str], toolchain_args: list[str], abi: str, sha
     return prefix
 
 
+def build_consumer(staging: Path, cysokl_config_dir: Path, toolchain_args: list[str], env: dict[str, str],
+                   suffix: str) -> Path:
+    """Cross-compiles tests/consumer against the INSTALLED package, as another library does: only
+    the files of the prefix are used, never the build tree."""
+    consumer_build = ROOT / "build" / f"android-{suffix}-consumer"
+    if consumer_build.exists():
+        shutil.rmtree(consumer_build)
+    package_dir = next(staging.rglob("CySkalyrConfig.cmake")).parent
+    assert not list(staging.rglob("*cysokl*")), "CySokl must not be copied into the CySkalyr package"
+    cmake = cy.tool("cmake", env)
+    # The NDK toolchain restricts find_package to the sysroot: both packages are named directly.
+    cy.run([cmake, "-S", str(ROOT / "tests" / "consumer"), "-B", str(consumer_build), "-DCMAKE_BUILD_TYPE=Release",
+            *cy.generator_args(env), *toolchain_args, f"-DCySkalyr_DIR={package_dir.as_posix()}",
+            f"-DCySokl_DIR={cysokl_config_dir.as_posix()}"], env)
+    cy.run([cmake, "--build", str(consumer_build), "--config", "Release"], env)
+    return consumer_build / "cyskalyr_consumer"
+
+
 def run_on_device(build_dir: Path, cysokl: Path, env: dict[str, str], serial: str | None, measure: bool,
-                  keep: bool) -> int:
+                  keep: bool, consumer: Path, staging: Path, shared: bool) -> int:
     """Pushes the tests (and the shared libraries, if any) to an isolated directory of the device,
-    runs them, then removes the directory (unless keep=True)."""
+    runs them, then the consumer of the installed package with the libraries of the prefix, and
+    removes the directory (unless keep=True)."""
     adb = find_adb(env)
     if adb is None:
         cy.log("adb not found: on-device tests NOT run")
@@ -146,6 +166,20 @@ def run_on_device(build_dir: Path, cysokl: Path, env: dict[str, str], serial: st
             ok = result.returncode == 0
             cy.log(f"{name}: {'ok' if ok else f'FAILED (exit {result.returncode})'}")
             failures += 0 if ok else 1
+        # The consumer runs in its own directory, beside the libraries of the PREFIX (not of the build tree).
+        remote = f"{REMOTE_DIR}/consumer"
+        subprocess.run(base + ["shell", f"mkdir -p {remote}"], check=True)
+        installed = sorted(p for p in [*staging.rglob("lib*.so"), *cysokl.rglob("lib*.so")] if p.is_file())
+        for item in [consumer, *installed]:
+            subprocess.run(base + ["push", str(item), f"{remote}/{item.name}"], check=True, capture_output=True)
+        names.append(consumer.name)
+        cy.log(f"--- {consumer.name} (installed package)")
+        flavour = "--expect-shared" if shared else "--expect-static"
+        command = f"cd {remote} && chmod 755 ./{consumer.name} && LD_LIBRARY_PATH={remote} ./{consumer.name} {flavour}"
+        result = subprocess.run(base + ["shell", command], check=False)
+        ok = result.returncode == 0
+        cy.log(f"{consumer.name}: {'ok' if ok else f'FAILED (exit {result.returncode})'}")
+        failures += 0 if ok else 1
     finally:
         if not keep:
             subprocess.run(base + ["shell", f"rm -rf {REMOTE_DIR}"], check=False)
@@ -209,8 +243,10 @@ def main() -> int:
     if staging.exists():
         shutil.rmtree(staging)
     cy.install(build_dir, args.config, staging, env)
+    consumer = build_consumer(staging, config_dir, toolchain_args, env, suffix)
     if args.run_tests:
-        result = run_on_device(build_dir, cysokl, env, args.serial, args.measure, args.keep)
+        result = run_on_device(build_dir, cysokl, env, args.serial, args.measure, args.keep, consumer, staging,
+                               args.shared)
         if result != 0:
             cy.log(f"on-device tests failed: {prefix} is left as it was")
             return result

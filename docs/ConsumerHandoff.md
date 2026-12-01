@@ -29,7 +29,13 @@ from their working tree, which may be half-way through a change.
 
 `python scripts/validate.py` leaves the same prefixes behind: `build/install`,
 `build/install-shared` (Windows), `build/install-linux`, `build/install-linux-shared` (Linux),
-and `scripts/build_android.py` writes `build/install-android-arm64-v8a[-shared]`.
+and `scripts/build_android.py` writes `build/install-android-arm64-v8a` and, with `--shared`,
+`build/install-android-arm64-v8a-shared` (`lib/libcyskalyr.so`, no version suffix: Android loads
+libraries by their plain name from the `lib/<abi>` directory of the application).
+
+On Android the NDK toolchain restricts `find_package` to its sysroot: name both packages,
+`-DCySkalyr_DIR=<prefix>/lib/cmake/CySkalyr -DCySokl_DIR=<cysokl prefix>/lib/cmake/CySokl`, and
+keep one flavour per process (a shared CySkalyr goes with a shared CySokl 0.2, API level 28).
 
 Installed tree:
 

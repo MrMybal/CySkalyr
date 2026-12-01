@@ -17,13 +17,14 @@ ctest --test-dir build/validate/<name>        # a single configuration, already 
 `validate.py` builds every configuration in `build/validate/<name>` with warnings as errors, runs
 `ctest`, installs a Release build into `build/staging/install` and `build/staging/install-shared`
 (`install-linux*` for the WSL leg), then configures the out-of-tree consumer `tests/consumer`
-with `find_package(CySkalyr 0.7 CONFIG REQUIRED)` under `/W4 /WX` or
+with `find_package(CySkalyr 0.8 CONFIG REQUIRED)` under `/W4 /WX` or
 `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`, builds it and runs it.
 
 ### The official prefixes are published last
 
-`build/install`, `build/install-shared`, `build/install-linux`, `build/install-linux-shared` and
-`build/install-android-arm64-v8a` are what the other Cyngine libraries build against, at any
+`build/install`, `build/install-shared`, `build/install-linux`, `build/install-linux-shared`,
+`build/install-android-arm64-v8a` and `build/install-android-arm64-v8a-shared` are what the
+other Cyngine libraries build against, at any
 time, this validation included. They are never emptied:
 
 - every script installs into `build/staging/<name>` and checks the package there;
@@ -1222,6 +1223,38 @@ one instruction already): 17 to 19 ns for a cluster of 64 points before and afte
   its refit on the device with its own timing harness); the speed on Linux and on Intel
   processors; a scene sorted in space, where whole blocks are outside the frustum (the measured
   scene is random); Windows ARM64 beyond syntax; macOS.
+
+## Shared Android prefix, consumer on the device — 2026-12-01 (version 0.8.0, no source change)
+
+Cyprism and Cyveyl both reported that CySkalyr had no shared package for Android. The build script
+could already produce one (`--shared`); it had never been run to the end, and no Android package,
+static or shared, had ever been used through `find_package`.
+
+`python scripts/build_android.py --shared --run-tests --no-publish`, then the same without
+`--shared`: **every step passes**, 18 of 18 programs on the Android ARM64 device in both flavours.
+
+| What | Result |
+|---|---|
+| the 17 test and example programs, linked to `libcyskalyr.so` and `libcysokl.so` | all pass on the device; the 18 digests they print are the ones of the static build |
+| `tests/consumer`, cross-compiled against the **installed** package (`CySkalyr_DIR` in the prefix, nothing from the build tree), `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror` | builds; on the device, beside the libraries of the prefix: `CySkalyr 0.8.0 (shared) on CySokl 0.2.0 (shared) consumer OK`, NEON kernels |
+| the same against the static package | `CySkalyr 0.8.0 (static) on CySokl 0.2.0 (static) consumer OK` |
+| `libcyskalyr.so` | needs `libcysokl.so`, `libm.so`, `libdl.so`, `libc.so` only; soname `libcyskalyr.so`; no copy of CySokl in the package |
+| the static prefix after this run | 58 files unchanged, none replaced |
+
+`build/install-android-arm64-v8a-shared` is published. `build_android.py` now builds the consumer
+at every run and runs it on the device with `--run-tests`.
+
+### What is verified, and what is not
+
+- Verified: the above, on one device (Meta Quest 3, Android 14), API level 28, NDK 27.2.
+- Not verified: the package inside an application (an APK that loads the two libraries from its
+  own `lib/arm64-v8a`): the programs ran from `/data/local/tmp` with `LD_LIBRARY_PATH`; the
+  `x86_64` ABI; another API level.
+- **A dependency that is not there yet**: the shared Android package of CySokl
+  (`<CySokl>/build/install-android-arm64-v8a-shared`) holds version 0.1.0, its static one 0.2.0.
+  CySkalyr was built against a CySokl 0.2.0 shared library built out of tree from CySokl's last
+  commit (`build/deps/cysokl-android-arm64-v8a-shared/prefix`, rebuilt at every run: not a prefix
+  to build against). A consumer of the shared Android package needs CySokl's own prefix in 0.2.0.
 
 ## Exhaustive f32 sweep — 2026-11-29
 

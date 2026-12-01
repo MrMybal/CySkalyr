@@ -45,6 +45,7 @@ template <Real T> struct TMat3;
 template <Real T> struct TMat4;
 template <Real T> struct TMat3x4;
 template <Real T> struct TTransform;
+template <Real T> struct TRigidTransform;
 
 using Quat = TQuat<f32>;
 using DQuat = TQuat<f64>;
@@ -58,6 +59,9 @@ using DMat3x4 = TMat3x4<f64>;
 
 using Transform = TTransform<f32>;
 using DTransform = TTransform<f64>;
+using RigidTransform = TRigidTransform<f32>;
+using DRigidTransform = TRigidTransform<f64>;
+struct WorldRigidTransform; // lwc/WorldRigidTransform.h: f64 position, f32 rotation
 
 // Geometry (geom/).
 template <Real T> struct TAabb;

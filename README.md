@@ -51,10 +51,10 @@ const Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));
 |---|---|
 | `core/` | scalars, angles, comparisons in ulps, deterministic `sin` `cos` `tan` `asin` `acos` `atan` `atan2` `exp` `exp2` `log` `log2` `log10` `log1p` `pow` `sqrt` `cbrt` `tanh`, exact `ldexp` / `frexp`; `cyskalyr::fast::` for the platform's faster, unspecified versions |
 | `simd/` | `Float4`, `Mask4`: SSE2, NEON or scalar, same results |
-| `linear/` | `Vec2/3/4`, `IVec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, `Rotator` and their f64 twins; matrix decomposition, swing-twist, rotation vectors, integration of an angular velocity, dual quaternions |
+| `linear/` | `Vec2/3/4`, `IVec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, `RigidTransform` (no scale), `Rotator` and their f64 twins; matrix decomposition, swing-twist, rotation vectors, integration of an angular velocity, dual quaternions |
 | `conventions/` | view matrices, reversed-depth projections, pixels and picking rays, conversions to glTF / Unity / Blender / Unreal frames |
 | `geom/` | `Aabb`, `Sphere`, `Plane`, `Ray`, `Segment`, `Triangle`, `Capsule`, `Obb`, `Frustum`, ray casts (also with a ray prepared for many boxes), closest points, swept sphere / capsule / box, cone of normals of a meshlet |
-| `lwc/` | world f64 to camera f32, conservative bounds, floating origin, 64-bit sector coordinates |
+| `lwc/` | world f64 to camera f32, conservative bounds, floating origin, 64-bit sector coordinates, `WorldRigidTransform` (the pose of a rigid body: f64 position, f32 rotation) |
 | `batch/` | array kernels (transforms, matrix products, camera-relative positions, frustum culling with or without a cone of normals, bounds of a cloud of points, one ray or one box against many boxes) with run-time dispatch; fused multiply-add on request, per call |
 | `random/` | uniform, normal, exponential, directions, rotations, points in shapes, shuffle, weighted choice; stateless counter hash (the same in a shader), Halton |
 | `extra/` | `Color` / `Color8` (exact sRGB), `Half` floats, easing functions and splines |
@@ -78,7 +78,7 @@ cmake --build build/release && ctest --test-dir build/release
 Use it from another project:
 
 ```cmake
-find_package(CySkalyr 0.8 CONFIG REQUIRED)
+find_package(CySkalyr 0.9 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr)
 ```
 
@@ -101,7 +101,7 @@ Options: `CYSKALYR_BUILD_TESTS`, `CYSKALYR_BUILD_EXAMPLES`, `CYSKALYR_BUILD_MEAS
 
 ## Status
 
-Version 0.8.0. Verified on Windows x64 (MSVC, clang-cl) and Linux x64 (GCC, Clang), with
+Version 0.9.0. Verified on Windows x64 (MSVC, clang-cl) and Linux x64 (GCC, Clang), with
 sanitizers, static and shared, and on one Android ARM64 device (NEON), with the same result
 digests everywhere. Not verified: macOS (never built), Windows ARM64 beyond a syntax check.
 The exact state is in [docs/Validation.md](docs/Validation.md).

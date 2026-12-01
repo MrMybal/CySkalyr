@@ -810,6 +810,40 @@ résultat ne change.
   sur chaque palier, en exact et en fusionné ; masque en octets et en liste ; nuages avec NaN
   signalant et avec des infinis des deux signes), `Measurements.cpp` (65 536 groupes).
 
+### Jalon 15 — Poses rigides ✅
+Ce que Cyphys a trouvé manquant en portant son API publique (2026-12-01, version 0.9.0). Ajout
+pur : aucun résultat existant ne change.
+* [x] **Cyphys** — `RigidTransform` (f32, 32 octets) et `DRigidTransform` (f64, 56 octets) dans
+  `linear/RigidTransform.h` : une rotation et une translation, sans échelle. Cyphys portait deux
+  types de pose à lui (`Transform` local, `WorldTransform` de monde) dans toute son API ;
+  `cyskalyr::Transform` porte une échelle qui n'a pas de sens pour un corps rigide et coûte 16
+  octets de plus par pose.
+* [x] **Cyphys** — `WorldRigidTransform` (48 octets) dans `lwc/WorldRigidTransform.h` : position
+  f64, rotation f32. Composition `monde * local`, `relativeTo`, passage relatif à une origine
+  (`toCameraRelative` / `toWorld`, ce que fait son repère d'île), `lerp` entre deux pas.
+* [x] `transformed(WorldRigidTransform, Aabb)` : des bornes de monde en f64 qui **contiennent**
+  chaque point transformé de la boîte, quel que soit le chemin de calcul. Agrandies de 2e-6 de
+  la portée de la boîte, soit quatre fois l'écart mesuré.
+* [x] **CyVekyr** (par anticipation) — la version tout en f64 sert ses repères mobiles
+  (`FrameTransform` : position f64, rotation f64).
+* [x] Passage avec les types à échelle écrit une seule fois : `rigidPart(Transform)`,
+  `toTransform()`, `widened()`, constructeur depuis `DRigidTransform`. CyOrbe range ses entités
+  en `DTransform` ; Cyphys en pose rigide.
+* [x] Formes et repères : `transformed(RigidTransform, Aabb / Sphere)`, `Obb::fromAabb`,
+  `transformToFrame` / `transformFromFrame` (poses OpenXR).
+* **Choix** : aucun produit ne renormalise la rotation, comme partout dans CySkalyr. Le produit
+  de Cyphys le faisait : c'est à lui d'appeler `normalized()` là où il intègre.
+* **Choix** : `relativeTo` soustrait les translations d'abord. Pour deux poses f32 à un mètre
+  l'une de l'autre et à 10 km de l'origine : 3e-5 cm d'erreur, contre 0,4 cm par
+  `inverse(parent) * world`.
+* **Choix** : pas d'`inverse` pour une pose de monde (l'inverse d'une pose lointaine n'est pas
+  une pose de monde).
+* **Validation** : `RotationAndMatrixRegression.cpp` (contrats à la compilation ; chemin SIMD
+  égal au chemin de compilation ; 20 000 cas f32 identiques au bit près à un `Transform`
+  d'échelle un ; 20 000 cas f64 contre les matrices), `LwcRegression.cpp` (50 000 corps jusqu'à
+  10 millions de km ; mêmes bits où que soit la paire dans le monde ; 320 000 points contenus
+  dans leurs bornes).
+
 ---
 
 ## 7. Consignes opérationnelles
@@ -848,7 +882,7 @@ résultat ne change.
 
 ---
 
-## 8. État d'exécution (2026-11-30) — plan terminé, jalons 8 à 14 compris
+## 8. État d'exécution (2026-12-01) — plan terminé, jalons 8 à 15 compris
 
 | Étape | État |
 |---|---|
@@ -868,6 +902,7 @@ résultat ne change.
 | Jalon 8 — hiérarchies de boîtes et articulations (Cyphys) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 9 — groupes de triangles (Cyprism) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 10 — manques relevés par les dix audits de migration | ✅ terminé le 2026-11-30 (blocs A et B, sauf les noyaux d'animation) : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 |
+| Jalon 15 — poses rigides (Cyphys) | ✅ terminé le 2026-12-01 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 en statique et en partagé ; mêmes empreintes que la 0.8.0 ; `relativeTo` à 10 km de l'origine : 3,4e-5 cm d'erreur contre 0,41 cm par l'inverse |
 | Préfixe Android partagé (`build/install-android-arm64-v8a-shared`), sans changement de source ni de version | ✅ publié le 2026-12-01 : 18 programmes sur 18 sur le Quest 3 en partagé et en statique, mêmes empreintes dans les deux ; le projet consommateur est désormais construit contre le paquet Android installé et lancé sur l'appareil. ⚠️ Le préfixe Android partagé de CySokl est encore en 0.1.0 : un consommateur du paquet partagé a besoin de ce préfixe en 0.2.0 (non modifié ici, CySokl ne se touche pas) |
 | Jalon 14 — bornes entrelacées, bornes plus rapides sur ARM64 | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; culling de 65 536 groupes en enregistrements : 0,8 à 1,0 ns contre 4,2 à 5,7 après copie (AVX-512) ; refit de 64 points sur le Quest 3 : 81 à 95 ns contre 109 |
 | Jalon 13 — arrondis vers un entier, préfixes publiés en dernier | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 ; `roundToI64` 1,2 ns contre 2,7 (x86-64) et 0,5 contre 1,9 (ARM64) |
@@ -934,6 +969,16 @@ fonctions à un élément et aux noyaux sur tableaux séparés, dans trois dispo
 palier, en exact et en fusionné, sans lecture au-delà du dernier enregistrement ; le masque de
 visibilité en octets et en liste ; les bornes de nuages contenant un NaN signalant ou des
 infinis des deux signes, exactes sur chaque palier.
+
+**Vérifié à la fin du jalon 15 (version 0.9.0)** : tout ce qui précède, rejoué sur le nouvel
+arbre (toutes les empreintes inchangées), et : les poses rigides f32 identiques au bit près à un
+`Transform` d'échelle un sur 20 000 cas ; les poses f64 contre les matrices ; la pose de monde
+(position f64, rotation f32) sur 50 000 corps jusqu'à 10 millions de km, avec les mêmes bits où
+que soit la paire dans le monde ; les bornes de monde qui contiennent 320 000 points, calculés
+chacun par les deux chemins ; les trois chiffres mesurés identiques sur MSVC, clang-cl, GCC, Clang et le
+Quest 3. **Non vérifié pour ce jalon** : les types dans Cyphys et CyVekyr eux-mêmes (aucune des
+deux n'a encore été construite contre la 0.9.0) ; un schéma CyKive de ces types (il n'existe
+pas).
 
 **Non vérifié** : macOS (aucune machine, jamais construit) ; libc++ sous Linux (Clang y a été
 exécuté avec la bibliothèque standard de GCC ; libc++ n'a tourné que sur Android) ; Clang sous

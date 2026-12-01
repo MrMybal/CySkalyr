@@ -105,6 +105,12 @@ int run() {
     expect(nearlyEqual(inverseTransformPoint(entity, transformPoint(entity, DVec3(1.0, 2.0, 3.0))),
                        DVec3(1.0, 2.0, 3.0), 1.0e-3, 0.0),
            "f64 world transform");
+    const WorldRigidTransform body{DVec3(opaque(1.0e12), 0.0, 0.0), quarter};
+    const RigidTransform shape{Vec3(opaque(10.0f), 0.0f, 0.0f), Quat::identity()};
+    expect(nearlyEqual(relativeTo(body * shape, body).translation, shape.translation, 1.0e-3f, 0.0f) &&
+               nearlyEqual(transformPoint(inverse(shape) * shape, Vec3(1.0f, 2.0f, 3.0f)), Vec3(1.0f, 2.0f, 3.0f), 1.0e-5f,
+                           0.0f),
+           "rigid transforms");
     const Mat4 projection = perspectiveReversedZ(radians(opaque(90.0f)), 1.0f, 10.0f, ClipSpaceY::Up);
     expect(projectPoint(projection, Vec3(10.0f, 0.0f, 0.0f)).z == 1.0f, "reversed depth: near plane at 1");
     expect(pointToFrame(kGltfFrame, Vec3(opaque(250.0f), 100.0f, 50.0f)) == Vec3(-1.0f, 0.5f, 2.5f), "glTF frame");

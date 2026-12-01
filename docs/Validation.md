@@ -58,10 +58,10 @@ install + consumer step.
 | `cyskalyr_scalar_math_regression` | 0 | `sqrt` on both paths against the C library (bit for bit); accuracy in ulps of every f32 function over a strided sweep of all 2^32 bit patterns; accuracy of every f64 function against `long double` (Linux) or the C library (Windows); 5 258 exact mpmath vectors; special values against the C library for all pairs of 34 special inputs; exact `pow` cases; compile-time results equal run-time results; cross-platform digests **Jalon 9:** `cbrt` over the same f32 sweep and over 2 000 000 f64 values of every exponent (subnormal numbers included) against `long double`, 494 exact vectors, perfect cubes at every scale, oddness, monotonicity **Jalon 10:** `exp2`, `log2`, `log10`, `log1p`, `tanh` over the f32 sweep and over 2 000 000 f64 values against `long double`, 2 417 exact vectors, every power of two and of ten exact; `ldexp` and `frexp` against a reference built from the integer mantissa (not the C library, whose `ldexp` is wrong on subnormal results under MSVC) **Jalon 11:** the seventeen functions of `cyskalyr::fast` within 8 representable values of the exact ones on 60 000 arguments each, same special values, and equal to the exact ones in constant expressions; (Jalon 13) `truncToI64` / `floorToI64` / `ceilToI64` / `roundToI64` and the i32 forms against the C library: f32 sweep, f64 integers and halves at every scale |
 | `cyskalyr_simd_layer_regression` | 1 | every operation of `simd/Float4.h` against the same operation written lane by lane (300 000 random lane sets with special values): arithmetic, `sqrt`, `min` / `max` semantics (NaN, signed zeros), comparisons and masks, `select`, swizzles and shuffles, fixed-order horizontal sums, `dot3` / `dot4` / `cross3`, `mulAdd` without fusion; `load3` / `store3` / `load2` / `store2` on exact-size heap blocks (ASan) |
 | `cyskalyr_linear_algebra_regression` | 1 | layout contracts and every vector operation at compile time (`static_assert`, frame handedness included); **Vec4 at run time (SIMD) equals the compile-time results** on 96 generated cases per operation, and equals scalar reference formulas on 200 000 random inputs with special values; dot / cross identities, normalisation accuracy, `normalizeOr` degenerate cases, geometry helpers, i32 and f64 vectors, hashing (`HashMap<IVec3, int>`), stable type names |
-| `cyskalyr_rotation_and_matrix_regression` | 2 | conventions at compile time (sense of rotation, `a * b` applies `b` first, column vectors, Rotator signs and order, exact cardinal angles, layouts); **f32 run-time results (SIMD) equal the compile-time results** for 21 operations on 48 generated cases, and equal the documented scalar formulas on 100 000 random inputs; quaternion algebra against matrices, every branch of matrix -> quaternion, axis-angle and shortest-arc, slerp / nlerp (constant speed, shortest path), Rotator against its definition and against Unreal's closed form, gimbal lock, `sinCosDegrees`, matrix inverses (general, affine, rigid) and singular-matrix reporting, Transform composition against matrices, f64 world transforms 10 million km from the origin |
+| `cyskalyr_rotation_and_matrix_regression` | 2 | conventions at compile time (sense of rotation, `a * b` applies `b` first, column vectors, Rotator signs and order, exact cardinal angles, layouts); **f32 run-time results (SIMD) equal the compile-time results** for 21 operations on 48 generated cases, and equal the documented scalar formulas on 100 000 random inputs; quaternion algebra against matrices, every branch of matrix -> quaternion, axis-angle and shortest-arc, slerp / nlerp (constant speed, shortest path), Rotator against its definition and against Unreal's closed form, gimbal lock, `sinCosDegrees`, matrix inverses (general, affine, rigid) and singular-matrix reporting, Transform composition against matrices, f64 world transforms 10 million km from the origin; (Jalon 15) rigid transforms: the bits of a `Transform` of scale one in f32, the matrices in f64, `relativeTo` far from the origin |
 | `cyskalyr_conventions_regression` | 2 | `lookBasis` / `lookRotation` / `lookAt` / `viewMatrix` (view space is the camera frame), reversed-depth perspective with and without far plane (depth 1 on the near plane, `near / distance` beyond, field-of-view edges on the screen edges, `ClipSpaceY`), orthographic, depth precision at 10 km; frames glTF / Unity / Blender: axis mapping, handedness, units, and "converting commutes with rotating / transforming" |
 | `cyskalyr_geometry_regression` | 3 | shapes at compile time (layouts, empty box as the neutral element, plane winding, exact ray casts); `Aabb` / `Sphere` operations against brute force on random points, `Sphere::fromPoints` always containing its points (radius measured against the optimum); closest points (plane, segment, ray, triangle, pair of segments) against sampled candidates and independent constructions; **oriented boxes: the 15 separating axes against an independent reference** (an edge of one box meets the other, evaluated on slightly grown and shrunk boxes: 20 000 random pairs); ray casts against plane / sphere / box / oriented box / triangle checked by re-evaluating the hit point, degenerate rays (parallel to a face, origin inside, grazing); frustum planes extracted from reversed-depth projections (finite and infinite far plane, both `ClipSpaceY`), against the clip-space definition on random points |
-| `cyskalyr_lwc_regression` | 3 | world f64 to camera f32: error of at most 0.5 ulp of the relative vector at 1e12 cm and beyond, against up to 984 m when the subtraction is done in f32; camera-relative matrices and transforms; **bounds rounded outward** (the f32 box / sphere contains the f64 one, checked exactly); floating origin: exact shifts with power-of-two cells, rebasing without drift, resolution helpers |
+| `cyskalyr_lwc_regression` | 3 | world f64 to camera f32: error of at most 0.5 ulp of the relative vector at 1e12 cm and beyond, against up to 984 m when the subtraction is done in f32; camera-relative matrices and transforms; **bounds rounded outward** (the f32 box / sphere contains the f64 one, checked exactly); floating origin: exact shifts with power-of-two cells, rebasing without drift, resolution helpers; (Jalon 15) world poses of rigid bodies: the f32 path against the f64 one, the same bits wherever the pair is in the world, world bounds that contain every transformed point |
 | `cyskalyr_engine_tools_regression` | 7 | pixels, `worldToScreen`, `screenToWorld` and `screenRay` on the three projections and both clip-space Y directions (round trips, orientation, ray origin on the near plane, back to f64 world space); `decompose` / `tryDecompose` (rebuilt matrix, mirrors, zero scales, shear, non-finite input); `closestPoints(segment, triangle | box)` against a minimisation; the ten sphere and capsule sweeps and the box sweep against root finding on the gap between the shapes, in f64 and f32 (hit / miss, time, contact point, normal); `intersect(ray, capsule)`; closed-form cases at compile time; a cross-platform digest |
 | `cyskalyr_physics_tools_regression` | 8 | `raySlabs` and `intersect(RaySlabs, Aabb, maxDistance)` in f64 and f32 against a slab test written with divisions, evaluated on a grown and a shrunk box (120 000 rays, a third of them parallel to one or two pairs of faces); 24 exact cases (rays lying in a face, along an edge, through corners, zeros of both signs, flat and empty boxes, `maxDistance` reached exactly or one ulp short) whose **run-time result equals the compile-time result bit for bit**; `swingTwist` on rotations built from a known swing and a known twist, which must come back; `integrateRotation` against the rotation built with the C library, sixteen small steps against one, body-space velocity, non-finite and vanishing velocities; `orthonormalBasis` orthonormal and oriented on 200 000 normals, the seam `z == 0` and the poles included; a cross-platform digest; (Jalon 12) `stableOrthonormalBasis` orthonormal and continuous away from its seam, `normalizeOr` with a tolerance, angular velocities across the six frames, and a second cross-platform digest |
 | `cyskalyr_migration_tools_regression` | 10 | box helpers against the same quantities written from centres and half extents, and a grid of cells in which every point has exactly one owner; `overlaps(triangle, box)` against the distance between the two (closest-point functions of Jalon 7), 40 000 pairs with the grazing ones set aside, degenerate triangles; `intersect(segment, box | triangle)` and `raySlabs(segment)` against the ray queries; `rotationVector` / `fromRotationVector` round trips and their agreement with `integrateRotation`; dual quaternions against the rotation and translation they were built from, products, blends that preserve lengths; sectors that tile the world up to 7e13 cm; every code of the normalised formats, octahedral vectors within 6.4e-5 rad in 32 bits; `CounterRng` independent of the order of the draws, Halton stratification; `kOpenXrFrame`; a cross-platform digest; (Jalon 13) `sectorOf` against its definition written with the C library, sizes that are not powers of two included |
@@ -1255,6 +1255,61 @@ at every run and runs it on the device with `--run-tests`.
   CySkalyr was built against a CySokl 0.2.0 shared library built out of tree from CySokl's last
   commit (`build/deps/cysokl-android-arm64-v8a-shared/prefix`, rebuilt at every run: not a prefix
   to build against). A consumer of the shared Android package needs CySokl's own prefix in 0.2.0.
+
+## Jalon 15 — 2026-12-01 (version 0.9.0)
+
+What Cyphys found missing when it moved its public interface onto the shared types: a pose
+without a scale, and the pose of a body whose position is an f64. An addition: nothing that
+existed is touched, and **no result changes** (the digests pinned in the tests are the same, and
+the 18 digests printed on the Android device are those of 0.8.0).
+
+`python scripts/validate.py --wsl --no-publish`, then `python scripts/build_android.py --run-tests
+--no-publish` with and without `--shared`: **every step passes** (17 configurations on Windows
+and Linux with 19 tests each, install and consumer reporting CySkalyr 0.9.0, 18 of 18 programs on
+the Android ARM64 device in both flavours).
+
+| What | Reference | Result |
+|---|---|---|
+| `RigidTransform`, every function, f32 | the same function on a `Transform` whose scale is one | 20 000 random cases, bit for bit: points and directions both ways, product, inverse, `lerp`, `toMat4`, `toMat3x4`, bounds of a box and of a sphere, oriented box, change of frame |
+| the same, run time against compile time | the value the compiler computes (`constexpr`) | 48 cases of six operations, the same bits (the SIMD path and the scalar one) |
+| `DRigidTransform` | the 4x4 matrices in f64 | 20 000 cases: `parent * local` is the matrix product, `inverse` is the inverse of the matrix on both sides, associativity, `relativeTo` gives the local pose back, lengths are kept |
+| `relativeTo` on f32 poses 1 m apart, 10 km from the origin | the same in f64, from the f32 poses | off by 3.4e-5 cm at most; `inverse(parent) * world` is off by 0.41 cm |
+| `WorldRigidTransform`, a local point in the world | the rotation widened to f64 and brought back to unit length | 50 000 bodies up to 10 million km from the origin: the point rotated in f32 is within 5.2e-7 of its distance to the centre; the f64 overload is that reference exactly |
+| back to local space, a shape in its body, `relativeTo` | the local point, the local pose | within 3e-6 of the distance plus three spacings of the f64 positions |
+| the same pair of bodies, moved 10 million km | the pair near the origin | 20 000 pairs on a lattice of 1/64 cm: `relativeTo`, `inverseTransformPoint` and `toCameraRelative` give the same bits |
+| `toCameraRelative` / `toWorld`, `cameraRelativeMatrix` | the position alone, the matrix of the relative pose | the rotation is untouched; the position comes back within one f32 rounding |
+| `WorldRigidTransform(rigidPart(DTransform))`, `widened()` | the transform of the entity | the position is kept, the scale dropped, the rotation of unit length and the same rotation |
+| `transformed(WorldRigidTransform, Aabb)` | every corner and eight inner points of 20 000 boxes (1 cm to 160 m), computed on the f32 path and on the f64 path | all 640 000 results inside; never more than the documented growth on any side |
+| the same, without the growth | the box computed in f64 | points rotated in f32 leave it by 4.2e-7 of its reach at most: the growth (2e-6) is 4.7 times that |
+
+### Findings worth knowing
+
+- **A rigid transform is a `Transform` of scale one, to the bit.** Multiplying by one and
+  dividing by one are exact, so a library that replaces one by the other changes no result. What
+  it saves is 16 bytes per pose and a scale that could be set by mistake.
+- **`inverse(parent) * world` is the wrong way to make a pose relative.** The inverse moves the
+  translation of the parent through its rotation, and the difference of two large numbers is
+  taken afterwards. `relativeTo` subtracts first: four orders of magnitude between the two, 10 km
+  from the origin in f32.
+- **An f32 rotation moves a point by 5e-7 of its distance to the centre, not by 6e-8.** The
+  quaternion is of unit length only to one rounding, and the formula that rotates with it is
+  exact for a unit quaternion only. This is what the growth of the world bounds is sized on.
+- **Two random draws in one call are not the same inputs on every compiler.** A first version of
+  the bounds test passed both draws as the arguments of one call: MSVC measured 4.28e-7 and the
+  other compilers 4.21e-7, on different boxes. The library gave the same bits throughout; the
+  draws are now one per statement, and the three measured figures are the same on MSVC, clang-cl,
+  GCC, Clang and the Android device.
+
+### What is verified, and what is not
+
+- Verified: everything above on MSVC, clang-cl, GCC, Clang (Linux) and NDK Clang, with the SIMD
+  layer and with the scalar fallback, under ASan, UBSan and TSan, static and shared, through the
+  installed package, and on the Android device.
+- Not verified: the types inside the libraries that asked for them (Cyphys has not been built
+  against 0.9.0; its fingerprints will move where its own product renormalised a rotation);
+  CyVekyr's moving frames on `DRigidTransform`; a schema of these types in CyKive (none exists);
+  the speed of these functions (they are the inline functions of `Transform` without the scale:
+  no measurement was added); Windows ARM64 beyond syntax; macOS.
 
 ## Exhaustive f32 sweep — 2026-11-29
 

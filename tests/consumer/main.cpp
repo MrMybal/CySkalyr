@@ -131,6 +131,16 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "range and frame tools mismatch\n");
         return 1;
     }
+    // Rigid poses: a body far from the origin, a shape in it, the body seen from a simulation island.
+    const WorldRigidTransform body{DVec3{4.0e12, 0.0, 250.0}, Quat{0.0f, 0.0f, 1.0f, 0.0f}};
+    const RigidTransform shape = RigidTransform::fromTranslation(Vec3{10.0f, 0.0f, 0.0f});
+    if (!((body * shape).translation == DVec3{4.0e12 - 10.0, 0.0, 250.0}) || !(relativeTo(body * shape, body) == shape) ||
+        !(toCameraRelative(body, DVec3{4.0e12, 0.0, 0.0}).translation == Vec3{0.0f, 0.0f, 250.0f}) ||
+        !(inverse(shape) * shape == RigidTransform::identity()) ||
+        !contains(transformed(body, Aabb{Vec3{-1.0f, -1.0f, -1.0f}, Vec3{1.0f, 1.0f, 1.0f}}), body.translation)) {
+        std::fprintf(stderr, "rigid transforms mismatch\n");
+        return 1;
+    }
     // Migration tools: a sector, a packed normal, a base-2 exponential.
     const SectorCoord sector = sectorOf(DVec3{-1.0, 65536.0, 0.0});
     volatile f64 weldKey = -1234.5;

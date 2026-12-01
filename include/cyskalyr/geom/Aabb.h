@@ -24,6 +24,7 @@
 #include "cyskalyr/linear/Mat3.h"
 #include "cyskalyr/linear/Mat3x4.h"
 #include "cyskalyr/linear/Mat4.h"
+#include "cyskalyr/linear/RigidTransform.h"
 #include "cyskalyr/linear/Transform.h"
 #include "cyskalyr/linear/Vec3.h"
 
@@ -232,6 +233,13 @@ template <Real T> [[nodiscard]] constexpr TAabb<T> transformed(const TMat4<T>& m
 template <Real T> [[nodiscard]] constexpr TAabb<T> transformed(const TTransform<T>& t, const TAabb<T>& box) noexcept {
     const TMat3<T> r = TMat3<T>::fromQuat(t.rotation);
     return detail::transformAabb(r.c0 * t.scale.x, r.c1 * t.scale.y, r.c2 * t.scale.z, t.translation, box);
+}
+/// Same for a rigid transform (rotation, translation). For a world pose, see
+/// lwc/WorldRigidTransform.h: its bounds are in f64 and contain every transformed point.
+template <Real T>
+[[nodiscard]] constexpr TAabb<T> transformed(const TRigidTransform<T>& t, const TAabb<T>& box) noexcept {
+    const TMat3<T> r = TMat3<T>::fromQuat(t.rotation);
+    return detail::transformAabb(r.c0, r.c1, r.c2, t.translation, box);
 }
 
 template <Real T>

@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(CySkalyrConsumer LANGUAGES CXX)
 
-find_package(CySkalyr 0.8 CONFIG REQUIRED) # finds CySokl 0.2 through find_dependency
+find_package(CySkalyr 0.9 CONFIG REQUIRED) # finds CySokl 0.2 through find_dependency
 if(NOT TARGET CySkalyr::CySkalyr OR NOT TARGET CySokl::CySokl)
     message(FATAL_ERROR "CySkalyr::CySkalyr / CySokl::CySokl targets missing from the installed package")
 endif()

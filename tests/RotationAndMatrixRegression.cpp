@@ -10,11 +10,16 @@
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #include "TestSupport.h"
 
+#include "cyskalyr/conventions/CoordinateSystems.h"
 #include "cyskalyr/core/Angle.h"
+#include "cyskalyr/geom/Aabb.h"
+#include "cyskalyr/geom/Obb.h"
+#include "cyskalyr/geom/Sphere.h"
 #include "cyskalyr/linear/Mat3.h"
 #include "cyskalyr/linear/Mat3x4.h"
 #include "cyskalyr/linear/Mat4.h"
 #include "cyskalyr/linear/Quat.h"
+#include "cyskalyr/linear/RigidTransform.h"
 #include "cyskalyr/linear/Rotator.h"
 #include "cyskalyr/linear/Transform.h"
 
@@ -323,6 +328,48 @@ static_assert(lerp(Transform::identity(), kMove, 0.5f).translation == Vec3{5.0f,
               lerp(Transform::identity(), kMove, 0.5f).scale == Vec3{1.5f, 1.5f, 1.5f});
 static_assert(DTransform(kMove).translation == DVec3{10.0, 0.0, 0.0} && Transform(DTransform(kMove)) == kMove);
 
+// RigidTransform: rotation, then translation; no scale; parent * local.
+static_assert(sizeof(RigidTransform) == 32 && alignof(RigidTransform) == 16 && sizeof(DRigidTransform) == 56 &&
+              alignof(DRigidTransform) == 8);
+static_assert(offsetof(RigidTransform, rotation) == 0 && offsetof(RigidTransform, translation) == 16);
+static_assert(std::is_trivially_copyable_v<RigidTransform> && std::is_trivially_copyable_v<DRigidTransform> &&
+              std::is_standard_layout_v<DRigidTransform>);
+static_assert(RigidTransform{}.rotation == Quat::identity() && RigidTransform{}.translation == Vec3::zero() &&
+              RigidTransform{} == RigidTransform::identity());
+constexpr RigidTransform kTurnAndMove{Vec3{10.0f, 0.0f, 0.0f}, kHalfTurnZ};
+static_assert(transformPoint(kTurnAndMove, Vec3{1.0f, 2.0f, 3.0f}) == Vec3{9.0f, -2.0f, 3.0f} &&
+              transformDirection(kTurnAndMove, Vec3{1.0f, 2.0f, 3.0f}) == Vec3{-1.0f, -2.0f, 3.0f});
+static_assert(inverseTransformPoint(kTurnAndMove, Vec3{9.0f, -2.0f, 3.0f}) == Vec3{1.0f, 2.0f, 3.0f} &&
+              inverseTransformDirection(kTurnAndMove, Vec3{-1.0f, -2.0f, 3.0f}) == Vec3{1.0f, 2.0f, 3.0f});
+static_assert((kTurnAndMove * RigidTransform::fromTranslation({1.0f, 0.0f, 0.0f})).translation ==
+                  Vec3{9.0f, 0.0f, 0.0f} && // the local offset is turned by the parent
+              (RigidTransform::fromTranslation({1.0f, 0.0f, 0.0f}) * kTurnAndMove).translation ==
+                  Vec3{11.0f, 0.0f, 0.0f});
+static_assert(transformPoint(inverse(kTurnAndMove) * kTurnAndMove, Vec3{3.0f, 4.0f, 5.0f}) == Vec3{3.0f, 4.0f, 5.0f} &&
+              kTurnAndMove * RigidTransform::identity() == kTurnAndMove &&
+              RigidTransform::identity() * kTurnAndMove == kTurnAndMove);
+static_assert(relativeTo(kTurnAndMove * RigidTransform::fromTranslation({1.0f, 2.0f, 3.0f}), kTurnAndMove) ==
+              RigidTransform::fromTranslation({1.0f, 2.0f, 3.0f}));
+static_assert(kTurnAndMove.toMat4() == Mat4::fromTranslation({10.0f, 0.0f, 0.0f}) * Mat4::fromQuat(kHalfTurnZ) &&
+              kTurnAndMove.toMat3x4().toMat4() == kTurnAndMove.toMat4() &&
+              kTurnAndMove.toTransform().toMat4() == kTurnAndMove.toMat4());
+static_assert(rigidPart(kMove) == RigidTransform::fromTranslation({10.0f, 0.0f, 0.0f}) &&
+              rigidPart(kTurnAndMove.toTransform()) == kTurnAndMove);
+static_assert(lerp(RigidTransform::identity(), RigidTransform::fromTranslation({10.0f, 0.0f, 0.0f}), 0.5f).translation ==
+              Vec3{5.0f, 0.0f, 0.0f});
+static_assert(DRigidTransform(kTurnAndMove).translation == DVec3{10.0, 0.0, 0.0} &&
+              RigidTransform(DRigidTransform(kTurnAndMove)) == kTurnAndMove);
+static_assert(normalized(RigidTransform{Vec3::zero(), Quat{0.0f, 0.0f, 0.0f, 2.0f}}) == RigidTransform::identity() &&
+              isFinite(kTurnAndMove) && !isNaN(kTurnAndMove) && nearlyEqual(kTurnAndMove, kTurnAndMove));
+// Shapes moved by a rigid transform.
+static_assert(transformed(kTurnAndMove, Aabb{Vec3{1.0f, 2.0f, 3.0f}, Vec3{2.0f, 4.0f, 6.0f}}) ==
+              Aabb{Vec3{8.0f, -4.0f, 3.0f}, Vec3{9.0f, -2.0f, 6.0f}});
+static_assert(transformed(kTurnAndMove, Sphere{Vec3{1.0f, 2.0f, 3.0f}, 2.0f}) == Sphere{Vec3{9.0f, -2.0f, 3.0f}, 2.0f});
+static_assert(transformToFrame(kOpenXrFrame, kTurnAndMove).translation ==
+                  pointToFrame(kOpenXrFrame, kTurnAndMove.translation) &&
+              transformToFrame(kOpenXrFrame, kTurnAndMove).rotation ==
+                  rotationToFrame(kOpenXrFrame, kTurnAndMove.rotation));
+
 // Hashing and stable type names.
 static_assert(Quat{1.0f, 2.0f, 3.0f, 4.0f}.hash() == cysokl::hashOf(Quat{1.0f, 2.0f, 3.0f, 4.0f}) &&
               Quat::identity().hash() != kHalfTurnZ.hash());
@@ -338,6 +385,9 @@ static_assert(cysokl::typeName<DMat3>() == "CySkalyr.DMat3" && cysokl::typeName<
               cysokl::typeName<DMat3x4>() == "CySkalyr.DMat3x4");
 static_assert(cysokl::typeName<Transform>() == "CySkalyr.Transform" &&
               cysokl::typeName<DTransform>() == "CySkalyr.DTransform");
+static_assert(cysokl::typeName<RigidTransform>() == "CySkalyr.RigidTransform" &&
+              cysokl::typeName<DRigidTransform>() == "CySkalyr.DRigidTransform" &&
+              kTurnAndMove.hash() != RigidTransform{}.hash());
 
 // ===================================================================================================
 // f32 types: the SIMD path equals the compile-time path
@@ -421,6 +471,28 @@ constexpr auto kTransformProductTranslation = evaluate<Vec3>([](const Case& c) {
         .translation;
 });
 constexpr auto kTrs = evaluate<Mat4>([](const Case& c) { return Mat4::fromTRS(c.v, c.a, Vec3{2.0f, 0.5f, 1.5f}); });
+
+// A rigid transform, on the same cases.
+constexpr auto rigidPoint = [](const Case& c) { return transformPoint(RigidTransform{c.v, c.a}, c.w.xyz()); };
+constexpr auto rigidInversePoint = [](const Case& c) {
+    return inverseTransformPoint(RigidTransform{c.v, c.b}, c.w.xyz());
+};
+constexpr auto rigidProductRotation = [](const Case& c) {
+    return (RigidTransform{c.v, c.a} * RigidTransform{c.w.xyz(), c.b}).rotation;
+};
+constexpr auto rigidProductTranslation = [](const Case& c) {
+    return (RigidTransform{c.v, c.a} * RigidTransform{c.w.xyz(), c.b}).translation;
+};
+constexpr auto rigidInverse = [](const Case& c) { return inverse(RigidTransform{c.v, c.a}).translation; };
+constexpr auto rigidRelative = [](const Case& c) {
+    return relativeTo(RigidTransform{c.w.xyz(), c.b}, RigidTransform{c.v, c.a}).translation;
+};
+constexpr auto kRigidPoint = evaluate<Vec3>(rigidPoint);
+constexpr auto kRigidInversePoint = evaluate<Vec3>(rigidInversePoint);
+constexpr auto kRigidProductRotation = evaluate<Quat>(rigidProductRotation);
+constexpr auto kRigidProductTranslation = evaluate<Vec3>(rigidProductTranslation);
+constexpr auto kRigidInverse = evaluate<Vec3>(rigidInverse);
+constexpr auto kRigidRelative = evaluate<Vec3>(rigidRelative);
 
 template <typename R, typename Fn>
 void expectRuntimeMatches(const std::array<R, kCaseCount>& compileTime, Fn fn, const char* name) {
@@ -900,6 +972,119 @@ CYSKALYR_TEST(TransformComposition) {
           0.0);
 }
 
+CYSKALYR_TEST(RigidTransforms) {
+    // The SIMD path equals the compile-time path.
+    expectRuntimeMatches(kRigidPoint, rigidPoint, "transformPoint(RigidTransform)");
+    expectRuntimeMatches(kRigidInversePoint, rigidInversePoint, "inverseTransformPoint(RigidTransform)");
+    expectRuntimeMatches(kRigidProductRotation, rigidProductRotation, "RigidTransform * RigidTransform (rotation)");
+    expectRuntimeMatches(
+        kRigidProductTranslation, rigidProductTranslation, "RigidTransform * RigidTransform (translation)");
+    expectRuntimeMatches(kRigidInverse, rigidInverse, "inverse(RigidTransform)");
+    expectRuntimeMatches(kRigidRelative, rigidRelative, "relativeTo(RigidTransform)");
+
+    // f32: a rigid transform is a Transform whose scale is one, bit for bit.
+    cysokl::Pcg32 rng(0x51D1Dull);
+    for (int i = 0; i < 20000; ++i) {
+        const RigidTransform a{randomVec3<f32>(rng, 1000.0), randomUnitQuat<f32>(rng)};
+        const RigidTransform b{randomVec3<f32>(rng, 100.0), randomUnitQuat<f32>(rng)};
+        const Vec3 p = randomVec3<f32>(rng, 50.0);
+        const Transform ta = a.toTransform();
+        const Transform tb = b.toTransform();
+        bool ok = ta.scale == Vec3::one() && rigidPart(ta) == a;
+        ok = ok && sameBits(transformPoint(a, p), transformPoint(ta, p)) &&
+             sameBits(transformDirection(a, p), transformDirection(ta, p)) &&
+             sameBits(inverseTransformPoint(a, p), inverseTransformPoint(ta, p)) &&
+             sameBits(inverseTransformDirection(a, p), inverseTransformDirection(ta, p));
+        const RigidTransform product = a * b;
+        const Transform productReference = ta * tb;
+        ok = ok && sameBits(product.rotation, productReference.rotation) &&
+             sameBits(product.translation, productReference.translation);
+        const RigidTransform inverted = inverse(a);
+        const Transform invertedReference = inverse(ta);
+        ok = ok && sameBits(inverted.rotation, invertedReference.rotation) &&
+             sameBits(inverted.translation, invertedReference.translation);
+        ok = ok && sameBits(a.toMat3x4(), ta.toMat3x4()) && sameBits(a.toMat4(), ta.toMat4());
+        const RigidTransform mid = lerp(a, b, 0.25f);
+        const Transform midReference = lerp(ta, tb, 0.25f);
+        ok = ok && sameBits(mid.rotation, midReference.rotation) && sameBits(mid.translation, midReference.translation);
+        // Shapes and frames.
+        const Vec3 boxCenter = randomVec3<f32>(rng, 20.0); // one draw per statement: the same boxes on every compiler
+        const Vec3 boxExtents = abs(randomVec3<f32>(rng, 10.0));
+        const Aabb box = Aabb::fromCenterExtents(boxCenter, boxExtents);
+        ok = ok && transformed(a, box) == transformed(ta, box) &&
+             transformed(a, Sphere{p, 3.0f}) == transformed(ta, Sphere{p, 3.0f}) &&
+             Obb::fromAabb(box, a) == Obb::fromAabb(box, ta);
+        const RigidTransform inOpenXr = transformToFrame(kOpenXrFrame, a);
+        const Transform inOpenXrReference = transformToFrame(kOpenXrFrame, ta);
+        ok = ok && sameBits(inOpenXr.rotation, inOpenXrReference.rotation) &&
+             sameBits(inOpenXr.translation, inOpenXrReference.translation);
+        const RigidTransform fromOpenXr = transformFromFrame(kOpenXrFrame, a);
+        const Transform fromOpenXrReference = transformFromFrame(kOpenXrFrame, ta);
+        ok = ok && sameBits(fromOpenXr.rotation, fromOpenXrReference.rotation) &&
+             sameBits(fromOpenXr.translation, fromOpenXrReference.translation);
+        CHECK(ok);
+    }
+
+    // f64: against the matrices, and the algebra of a group.
+    for (int i = 0; i < 20000; ++i) {
+        const DRigidTransform parent{randomVec3<f64>(rng, 1000.0), randomUnitQuat<f64>(rng)};
+        const DRigidTransform local{randomVec3<f64>(rng, 100.0), randomUnitQuat<f64>(rng)};
+        const DRigidTransform third{randomVec3<f64>(rng, 100.0), randomUnitQuat<f64>(rng)};
+        const DVec3 p = randomVec3<f64>(rng, 50.0);
+        // parent * local applies local first, and is the matrix product.
+        const DRigidTransform world = parent * local;
+        CHECK(nearlyEqual(transformPoint(world, p), transformPoint(parent, transformPoint(local, p)), 1.0e-9, 1.0e-12));
+        CHECK(maxDifference(world.toMat4(), parent.toMat4() * local.toMat4()) <= 1.0e-9);
+        CHECK(nearlyEqual(transformPoint(world, p), transformPoint(world.toMat3x4(), p), 1.0e-9, 1.0e-12));
+        CHECK(isNormalized(world.rotation, 1.0e-13));
+        CHECK(nearlyEqual(transformPoint((parent * local) * third, p), transformPoint(parent * (local * third), p),
+                          1.0e-9, 1.0e-12));
+        // The inverse is the inverse of the matrix, on both sides.
+        const DRigidTransform inverted = inverse(parent);
+        CHECK(maxDifference(inverted.toMat4(), inverse(parent.toMat4())) <= 1.0e-9);
+        const DRigidTransform left = inverted * parent;
+        const DRigidTransform right = parent * inverted;
+        CHECK(nearlyEqual(left.translation, DVec3::zero(), 1.0e-9, 0.0) &&
+              sameRotation(left.rotation, DQuat::identity(), 1.0e-13) &&
+              nearlyEqual(right.translation, DVec3::zero(), 1.0e-9, 0.0) &&
+              sameRotation(right.rotation, DQuat::identity(), 1.0e-13));
+        const DRigidTransform relative = relativeTo(world, parent);
+        CHECK(nearlyEqual(relative.translation, local.translation, 1.0e-9, 1.0e-12) &&
+              sameRotation(relative.rotation, local.rotation, 1.0e-13));
+        CHECK(nearlyEqual(inverseTransformPoint(local, transformPoint(local, p)), p, 1.0e-10, 1.0e-12));
+        CHECK(nearlyEqual(inverseTransformDirection(local, transformDirection(local, p)), p, 1.0e-10, 1.0e-12));
+        CHECK(nearlyEqual(length(transformDirection(local, p)), length(p), 1.0e-11, 1.0e-13));
+        const DRigidTransform mid = lerp(parent, local, 0.5);
+        CHECK(nearlyEqual(mid.translation, (parent.translation + local.translation) * 0.5, 1.0e-9, 1.0e-12) &&
+              isNormalized(mid.rotation, 1.0e-13));
+        // Products are not renormalised; normalized() brings a drifted rotation back.
+        const DRigidTransform drifted{parent.translation, parent.rotation * 1.5};
+        CHECK(isNormalized(normalized(drifted).rotation, 1.0e-15) &&
+              sameRotation(normalized(drifted).rotation, parent.rotation, 1.0e-13));
+    }
+
+    // relativeTo subtracts the translations first: two f32 poses a metre apart, 10 km from the
+    // origin, keep the precision of their difference. inverse(parent) * world does not.
+    f64 worstDirect = 0.0;
+    f64 worstThroughInverse = 0.0;
+    for (int i = 0; i < 20000; ++i) {
+        const DVec3 far = randomUnitVec3<f64>(rng) * 1.0e6;
+        const DRigidTransform exactParent{far + randomVec3<f64>(rng, 100.0), randomUnitQuat<f64>(rng)};
+        const DRigidTransform exactLocal{randomVec3<f64>(rng, 100.0), randomUnitQuat<f64>(rng)};
+        const RigidTransform parent(exactParent);
+        const RigidTransform world(exactParent * exactLocal);
+        // The reference is computed in f64 from the f32 poses themselves.
+        const DVec3 reference = relativeTo(DRigidTransform(world), DRigidTransform(parent)).translation;
+        worstDirect = (max)(worstDirect, length(DVec3(relativeTo(world, parent).translation) - reference));
+        worstThroughInverse =
+            (max)(worstThroughInverse, length(DVec3((inverse(parent) * world).translation) - reference));
+    }
+    std::printf("       relativeTo, f32 poses 1 m apart and 10 km from the origin: off by %.2g cm; through "
+                "inverse(parent) * world: %.2g cm\n",
+                worstDirect, worstThroughInverse);
+    CHECK(worstDirect <= 2.0e-3 && worstThroughInverse > 10.0 * worstDirect);
+}
+
 CYSKALYR_TEST(HashingAndIdentity) {
     cysokl::HashMap<Quat, int> rotations;
     rotations.insert(Quat::identity(), 1);
@@ -914,6 +1099,9 @@ CYSKALYR_TEST(HashingAndIdentity) {
     CHECK(cysokl::typeInfo<Mat4>().size == 64 && cysokl::typeInfo<Mat4>().alignment == 16 &&
           cysokl::typeInfo<Transform>().size == 48);
     CHECK(cysokl::typeInfo<DTransform>().size == 80 && cysokl::typeId<Quat>() != cysokl::typeId<Vec4>());
+    CHECK(cysokl::hashOf(kTurnAndMove) == kTurnAndMove.hash() && cysokl::typeInfo<RigidTransform>().size == 32 &&
+          cysokl::typeInfo<DRigidTransform>().size == 56 &&
+          cysokl::typeId<RigidTransform>() != cysokl::typeId<Transform>());
 }
 
 } // namespace cyskalyr::tests

@@ -88,3 +88,34 @@ rebases a position 2 000 times in a row and gets it back bit for bit, and follow
 Directions, rotations of rendered objects, scales, local-space geometry, everything that is
 already relative to something close. Only absolute world positions need f64: converting more
 than that costs memory and bandwidth for nothing.
+
+## 6. The pose of a rigid body
+
+`WorldRigidTransform` (`lwc/WorldRigidTransform.h`) is that rule applied to a body: its position
+is an f64, its rotation an f32, 48 bytes in all.
+
+```cpp
+WorldRigidTransform body{DVec3{4.0e12, -1.5e11, 250.0}, rotation};
+const DVec3 anchor = transformPoint(body, Vec3{0.0f, 0.0f, 40.0f});   // rotated in f32, placed in f64
+const Vec3 local = inverseTransformPoint(body, contactInWorld);      // subtracted in f64, then un-rotated
+const RigidTransform inIsland = toCameraRelative(body, islandOrigin); // what a solver in f32 works on
+body = toWorld(solved, islandOrigin);
+```
+
+A rotation only moves points that lie within the body, and an f32 quaternion is off by about
+6e-8 rad: 0.06 micrometre one metre from the centre. Measured over 50 000 bodies up to 10 million
+km from the origin, a local point rotated in f32 lands within 5.2e-7 of its distance to the
+centre of where the same rotation puts it in f64.
+
+- `relativeTo(child, parent)` gives the f32 pose of one body seen from another. The two
+  positions are subtracted in f64, so the result has the same bits wherever the pair is in the
+  world (tested 10 million km out).
+- `transformed(body, localBox)` gives world bounds in f64 that contain every transformed point of
+  the box, on the f32 path and on the f64 one. They are computed in f64 and grown by 2e-6 of the
+  distance from the local origin to the farthest corner, four times what the points were measured
+  to need, plus four spacings of the f64 positions at that place.
+- A frame on which things stand far from its centre (a platform, a planet) needs an f64 rotation:
+  `DRigidTransform`. `body.widened()` and `WorldRigidTransform(dRigid)` go from one to the other;
+  the rotation is brought back to unit length on the way.
+- An entity that has a scale keeps a `DTransform`; `WorldRigidTransform(rigidPart(transform))` is
+  the pose its body starts from.

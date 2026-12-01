@@ -13,9 +13,13 @@
 #include "cyskalyr/conventions/Projection.h"
 #include "cyskalyr/geom/Frustum.h"
 #include "cyskalyr/lwc/WorldCoords.h"
+#include "cyskalyr/lwc/WorldRigidTransform.h"
+
+#include "cysokl/types/TypeId.h"
 
 #include <cmath>
 #include <limits>
+#include <type_traits>
 
 namespace cyskalyr::tests {
 
@@ -69,6 +73,35 @@ static_assert(relativeResolution(100000.0f) == 0.0078125f &&
 static_assert(maxWorldDistance(0.01) > 4.5e13 && maxRelativeDistance(0.01f) > 83000.0f &&
               kDefaultOriginCell == 65536.0);
 static_assert(toCameraRelativeBounds(DAabb{}, DVec3::zero()).isEmpty());
+
+// A world pose: position in f64, rotation in f32.
+static_assert(sizeof(WorldRigidTransform) == 48 && alignof(WorldRigidTransform) == 16 &&
+              std::is_trivially_copyable_v<WorldRigidTransform>);
+constexpr WorldRigidTransform kBody{DVec3{1.0e12, -2.0e12, 5.0e11}, Quat{0.0f, 0.0f, 1.0f, 0.0f}}; // half a turn about +Z
+constexpr DVec3 kBodyPoint{1.0e12 - 1.0, -2.0e12 - 2.0, 5.0e11 + 3.0}; // the local point (1, 2, 3)
+static_assert(transformPoint(kBody, Vec3{1.0f, 2.0f, 3.0f}) == kBodyPoint &&
+              transformPoint(kBody, DVec3{1.0, 2.0, 3.0}) == kBodyPoint);
+static_assert(inverseTransformPoint(kBody, kBodyPoint) == Vec3{1.0f, 2.0f, 3.0f});
+static_assert(transformDirection(kBody, Vec3{1.0f, 0.0f, 0.0f}) == Vec3{-1.0f, 0.0f, 0.0f} &&
+              inverseTransformDirection(kBody, Vec3{-1.0f, 0.0f, 0.0f}) == Vec3{1.0f, 0.0f, 0.0f});
+static_assert((kBody * RigidTransform::fromTranslation({1.0f, 2.0f, 3.0f})).translation == kBodyPoint &&
+              relativeTo(kBody * RigidTransform::fromTranslation({1.0f, 2.0f, 3.0f}), kBody) ==
+                  RigidTransform::fromTranslation({1.0f, 2.0f, 3.0f}));
+static_assert(toCameraRelative(kBody, DVec3{1.0e12, -2.0e12, 5.0e11 - 100.0}) ==
+                  RigidTransform{Vec3{0.0f, 0.0f, 100.0f}, kBody.rotation} &&
+              toWorld(RigidTransform{Vec3{0.0f, 0.0f, 100.0f}, kBody.rotation},
+                      DVec3{1.0e12, -2.0e12, 5.0e11 - 100.0}) == kBody);
+static_assert(cameraRelativeMatrix(kBody, kBody.translation) == Mat3x4::fromQuat(kBody.rotation));
+static_assert(kBody.widened() == DRigidTransform{kBody.translation, DQuat{0.0, 0.0, 1.0, 0.0}} &&
+              WorldRigidTransform(kBody.widened()) == kBody);
+static_assert(transformed(kBody, Aabb{}).isEmpty() &&
+              contains(transformed(kBody, Aabb{Vec3{1.0f, 2.0f, 3.0f}, Vec3{1.0f, 2.0f, 3.0f}}), kBodyPoint));
+static_assert(WorldRigidTransform{} == WorldRigidTransform::identity() && kBody.hash() != WorldRigidTransform{}.hash() &&
+              cysokl::typeName<WorldRigidTransform>() == "CySkalyr.WorldRigidTransform");
+static_assert(lerp(WorldRigidTransform{}, WorldRigidTransform::fromTranslation({10.0, 0.0, 0.0}), 0.5f).translation ==
+              DVec3{5.0, 0.0, 0.0});
+static_assert(isFinite(kBody) && !isNaN(kBody) &&
+              normalized(WorldRigidTransform{DVec3::zero(), Quat{0.0f, 0.0f, 0.0f, 2.0f}}) == WorldRigidTransform{});
 
 // ===================================================================================================
 // Precision
@@ -209,6 +242,137 @@ CYSKALYR_TEST(ConservativeBounds) {
     const DRay worldRay{DVec3{1.0e12 + 5.0, 0.0, 0.0}, normalize(DVec3{1.0, 2.0, 3.0})};
     const Ray ray = toCameraRelative(worldRay, DVec3{1.0e12, 0.0, 0.0});
     CHECK(ray.origin == Vec3(5.0f, 0.0f, 0.0f) && isNormalized(ray.direction, 1.0e-6f));
+}
+
+// ===================================================================================================
+// World poses of rigid bodies
+// ===================================================================================================
+CYSKALYR_TEST(WorldRigidTransforms) {
+    cysokl::Pcg32 rng(0xB0D1E5ull);
+    f64 worstRotation = 0.0; // the f32 path against the f64 one, as a fraction of the length of the local point
+    for (int i = 0; i < 50000; ++i) {
+        const DVec3 position = randomWorldPosition(rng);
+        const WorldRigidTransform body{position, normalize(Quat(randomRotation(rng)))};
+        const Vec3 local = Vec3(randomVec3(rng, std::ldexp(1.0, rng.rangeInt(0, 12)))); // 1 cm .. 40 m from the centre
+        const f64 reach = static_cast<f64>(length(local));
+        const f64 worldStep = 3.0 * worldResolution(1.0e12);
+        // The f64 form: the same position, the rotation exactly of unit length.
+        const DRigidTransform wide = body.widened();
+        CHECK(wide.translation == body.translation && isNormalized(wide.rotation, 1.0e-15) &&
+              sameRotation(wide.rotation, DQuat(body.rotation), 1.0e-6));
+        // A local point in the world: rotated in f32, placed in f64.
+        const DVec3 exact = transformPoint(wide, DVec3(local));
+        const DVec3 world = transformPoint(body, local);
+        CHECK(length(world - exact) <= 1.0e-6 * reach + worldStep);
+        CHECK(transformPoint(body, DVec3(local)) == exact);
+        const WorldRigidTransform atOrigin{DVec3::zero(), body.rotation};
+        if (reach > 0.0) {
+            worstRotation =
+                (max)(worstRotation, length(transformPoint(atOrigin, local) - transformPoint(atOrigin.widened(), DVec3(local))) / reach);
+        }
+        // And back.
+        const Vec3 back = inverseTransformPoint(body, world);
+        CHECK(length(DVec3(back) - DVec3(local)) <= 3.0e-6 * reach + worldStep);
+        CHECK(transformDirection(body, local) == rotate(body.rotation, local) &&
+              inverseTransformDirection(body, local) == inverseRotate(body.rotation, local));
+        // A shape in its body, and the body seen from the shape's side.
+        const RigidTransform shape{Vec3(randomVec3(rng, 200.0)), normalize(Quat(randomRotation(rng)))};
+        const WorldRigidTransform shapeInWorld = body * shape;
+        CHECK(shapeInWorld.translation == transformPoint(body, shape.translation) &&
+              shapeInWorld.rotation == body.rotation * shape.rotation);
+        const RigidTransform shapeAgain = relativeTo(shapeInWorld, body);
+        CHECK(length(DVec3(shapeAgain.translation) - DVec3(shape.translation)) <=
+                  3.0e-6 * static_cast<f64>(length(shape.translation)) + worldStep &&
+              sameRotation(shapeAgain.rotation, shape.rotation, 1.0e-5f));
+        // Relative to an origin (a camera, a simulation island) and back: only the position moves.
+        const DVec3 origin = position + randomVec3(rng, 50000.0);
+        const RigidTransform relative = toCameraRelative(body, origin);
+        CHECK(relative.translation == toCameraRelative(body.translation, origin) && relative.rotation == body.rotation);
+        CHECK(cameraRelativeMatrix(body, origin) == relative.toMat3x4());
+        const WorldRigidTransform again = toWorld(relative, origin);
+        CHECK(again.rotation == body.rotation &&
+              length(again.translation - body.translation) <=
+                  0.87 * static_cast<f64>(ulp(maxComponent(abs(relative.translation)))) + worldStep);
+        // From the transform of an entity (f64 rotation, a scale): the scale is dropped, the rotation rounded.
+        const DTransform entity{position, randomRotation(rng), DVec3{2.0, 3.0, 0.5}};
+        const WorldRigidTransform fromEntity(rigidPart(entity));
+        CHECK(fromEntity.translation == entity.translation && isNormalized(fromEntity.rotation, 1.0e-6f) &&
+              sameRotation(DQuat(fromEntity.rotation), entity.rotation, 1.0e-6));
+        const WorldRigidTransform roundTrip(fromEntity.widened());
+        CHECK(roundTrip.translation == fromEntity.translation &&
+              sameRotation(roundTrip.rotation, fromEntity.rotation, 1.0e-6f));
+    }
+    std::printf("       world pose: a point rotated in f32 is off by at most %.2e of its distance to the centre\n",
+                worstRotation);
+    CHECK(worstRotation <= 1.0e-6);
+
+    // Where the pair is in the world does not matter: the same bits 10 million km away.
+    const auto latticePoint = [&rng]() {
+        return DVec3{rng.rangeInt(-64000, 64000) * 0.015625, rng.rangeInt(-64000, 64000) * 0.015625,
+                     rng.rangeInt(-64000, 64000) * 0.015625};
+    };
+    for (int i = 0; i < 20000; ++i) {
+        const Quat parentRotation = normalize(Quat(randomRotation(rng)));
+        const Quat childRotation = normalize(Quat(randomRotation(rng)));
+        const DVec3 parentPosition = latticePoint();
+        const DVec3 childPosition = latticePoint();
+        const DVec3 shift = snapOrigin(randomWorldPosition(rng), 1024.0);
+        const WorldRigidTransform parent{parentPosition, parentRotation};
+        const WorldRigidTransform child{childPosition, childRotation};
+        const WorldRigidTransform farParent{parentPosition + shift, parentRotation};
+        const WorldRigidTransform farChild{childPosition + shift, childRotation};
+        CHECK(relativeTo(farChild, farParent) == relativeTo(child, parent));
+        CHECK(inverseTransformPoint(farParent, childPosition + shift) == inverseTransformPoint(parent, childPosition));
+        CHECK(toCameraRelative(farChild, parentPosition + shift) == toCameraRelative(child, parentPosition));
+    }
+
+    // World bounds contain every transformed point of the box, on both paths.
+    f64 worstExcess = 0.0; // how far points leave the box computed in f64 without growth, as a fraction of the reach
+    for (int i = 0; i < 20000; ++i) {
+        const DVec3 position = (i % 4 == 0) ? DVec3::zero() : randomWorldPosition(rng);
+        const WorldRigidTransform body{position, normalize(Quat(randomRotation(rng)))};
+        const f64 size = std::ldexp(1.0, rng.rangeInt(0, 14)); // 1 cm .. 160 m
+        const Vec3 boxCenter = Vec3(randomVec3(rng, size)); // one draw per statement: the same boxes on every compiler
+        const Vec3 boxExtents = Vec3(abs(randomVec3(rng, size)));
+        const Aabb box = Aabb::fromCenterExtents(boxCenter, boxExtents);
+        const DAabb bounds = transformed(body, box);
+        const DAabb tight = transformed(body.widened(), DAabb(box));
+        const f64 reach = length((max)(abs(DVec3(box.lower)), abs(DVec3(box.upper))));
+        const f64 growth = 2.0e-6 * reach + 4.0 * ulp(maxComponent(abs(position)) + reach);
+        CHECK(contains(bounds, tight));
+        // No more than the documented growth on any side (the subtraction itself is rounded there).
+        const f64 rounding = 2.0 * ulp(maxComponent(abs(position)) + reach);
+        CHECK(maxComponent(tight.lower - bounds.lower) <= 1.0001 * growth + rounding &&
+              maxComponent(bounds.upper - tight.upper) <= 1.0001 * growth + rounding);
+        bool inside = true;
+        for (int k = 0; k < 16; ++k) {
+            Vec3 p{(k & 1) != 0 ? box.upper.x : box.lower.x, (k & 2) != 0 ? box.upper.y : box.lower.y,
+                   (k & 4) != 0 ? box.upper.z : box.lower.z};
+            if (k >= 8) { // a point inside the box
+                const Vec3 u = Vec3(randomVec3(rng, 0.5)) + Vec3{0.5f, 0.5f, 0.5f};
+                p = (min)((max)(box.lower + (box.upper - box.lower) * u, box.lower), box.upper);
+            }
+            const DVec3 throughF32 = transformPoint(body, p);
+            const DVec3 throughF64 = transformPoint(body, DVec3(p));
+            inside = inside && contains(bounds, throughF32) && contains(bounds, throughF64);
+            if (i % 4 == 0 && reach > 0.0) {
+                worstExcess = (max)(worstExcess, sqrt(distanceSquared(tight, throughF32)) / reach);
+            }
+        }
+        CHECK(inside);
+    }
+    std::printf("       world bounds: points rotated in f32 leave the box computed in f64 by at most %.2e of its "
+                "reach; the box is grown by 2.0e-06\n",
+                worstExcess);
+    CHECK(worstExcess <= 1.0e-6);
+
+    // The pose to draw between two simulation steps.
+    const WorldRigidTransform before{DVec3{1.0e12, 0.0, 0.0}, Quat::identity()};
+    const WorldRigidTransform after{DVec3{1.0e12 + 10.0, 4.0, 0.0}, Quat::fromAxisAngle(Vec3::up(), 1.0f)};
+    const WorldRigidTransform between = lerp(before, after, 0.5f);
+    CHECK(between.translation == DVec3(1.0e12 + 5.0, 2.0, 0.0) && isNormalized(between.rotation, 1.0e-6f) &&
+          nearlyEqual(rotationAngle(between.rotation), 0.5f, 1.0e-5f, 0.0f));
+    CHECK(cysokl::hashOf(kBody) == kBody.hash() && cysokl::typeInfo<WorldRigidTransform>().size == 48);
 }
 
 // ===================================================================================================

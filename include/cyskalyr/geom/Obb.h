@@ -53,6 +53,10 @@ template <Real T> struct TObb {
     [[nodiscard]] static constexpr TObb fromAabb(const TAabb<T>& box, const TTransform<T>& transform) noexcept {
         return {transformPoint(transform, box.center()), box.extents() * abs(transform.scale), transform.rotation};
     }
+    /// The local box `box` moved by a rigid transform: exactly the transformed box.
+    [[nodiscard]] static constexpr TObb fromAabb(const TAabb<T>& box, const TRigidTransform<T>& transform) noexcept {
+        return {transformPoint(transform, box.center()), box.extents(), transform.rotation};
+    }
 
     /// The three unit axes of the box as the columns of a matrix.
     [[nodiscard]] constexpr TMat3<T> axes() const noexcept { return TMat3<T>::fromQuat(rotation); }

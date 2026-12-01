@@ -24,6 +24,7 @@
 #include "cyskalyr/linear/Mat3x4.h"
 #include "cyskalyr/linear/Mat4.h"
 #include "cyskalyr/linear/Quat.h"
+#include "cyskalyr/linear/RigidTransform.h"
 #include "cyskalyr/linear/Rotator.h"
 #include "cyskalyr/linear/Transform.h"
 #include "cyskalyr/linear/Vec2.h"
@@ -47,6 +48,7 @@
 
 #include "cyskalyr/lwc/Sectors.h"
 #include "cyskalyr/lwc/WorldCoords.h"
+#include "cyskalyr/lwc/WorldRigidTransform.h"
 
 #include "cyskalyr/batch/Dispatch.h"
 #include "cyskalyr/batch/Kernels.h"

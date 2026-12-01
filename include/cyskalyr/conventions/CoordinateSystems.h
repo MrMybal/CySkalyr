@@ -32,6 +32,7 @@
 #include "cyskalyr/linear/Mat3.h"
 #include "cyskalyr/linear/Mat4.h"
 #include "cyskalyr/linear/Quat.h"
+#include "cyskalyr/linear/RigidTransform.h"
 #include "cyskalyr/linear/Transform.h"
 #include "cyskalyr/linear/Vec3.h"
 
@@ -140,6 +141,12 @@ template <Real T>
 [[nodiscard]] constexpr TTransform<T> transformToFrame(const FrameConvention& frame, const TTransform<T>& t) noexcept {
     return {pointToFrame(frame, t.translation), rotationToFrame(frame, t.rotation), scaleToFrame(frame, t.scale)};
 }
+/// A rigid transform (the pose of a tracked device, of a body): its point and its rotation.
+template <Real T>
+[[nodiscard]] constexpr TRigidTransform<T> transformToFrame(const FrameConvention& frame,
+                                                            const TRigidTransform<T>& t) noexcept {
+    return {pointToFrame(frame, t.translation), rotationToFrame(frame, t.rotation)};
+}
 /// An affine matrix (last row (0, 0, 0, 1)): C * M * C^-1, C being the change of frame.
 template <Real T>
 [[nodiscard]] constexpr TMat4<T> matrixToFrame(const FrameConvention& frame, const TMat4<T>& m) noexcept {
@@ -191,6 +198,11 @@ template <Real T>
 [[nodiscard]] constexpr TTransform<T> transformFromFrame(const FrameConvention& frame,
                                                          const TTransform<T>& t) noexcept {
     return {pointFromFrame(frame, t.translation), rotationFromFrame(frame, t.rotation), scaleFromFrame(frame, t.scale)};
+}
+template <Real T>
+[[nodiscard]] constexpr TRigidTransform<T> transformFromFrame(const FrameConvention& frame,
+                                                              const TRigidTransform<T>& t) noexcept {
+    return {pointFromFrame(frame, t.translation), rotationFromFrame(frame, t.rotation)};
 }
 template <Real T>
 [[nodiscard]] constexpr TMat4<T> matrixFromFrame(const FrameConvention& frame, const TMat4<T>& m) noexcept {

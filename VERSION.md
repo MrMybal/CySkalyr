@@ -6,6 +6,36 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## 0.9.0 — rigid transforms
+
+Requires CySokl 0.2. What Cyphys found missing when it moved its public interface onto the shared
+types: a pose without a scale, and the pose of a body whose position is an f64. **No result
+changes**: nothing that existed is touched, every result of 0.8.0 is the same, and so are the
+result digests. A consumer that asks for `find_package(CySkalyr 0.6)`, `0.7` or `0.8` accepts 0.9.0.
+
+- **Jalon 15**
+  - `RigidTransform` (f32, 32 bytes) and `DRigidTransform` (f64, 56 bytes), in
+    `linear/RigidTransform.h`: a rotation and a translation, no scale. `transformPoint`,
+    `transformDirection` and their inverses, `parent * local`, `inverse` (the true inverse: there
+    is no scale to make it approximate), `relativeTo`, `normalized`, `lerp`, `toMat4`, `toMat3x4`,
+    `toTransform`, and `rigidPart(Transform)` which drops the scale of a transform. In f32 every
+    one of them gives the bits of the same operation on a `Transform` whose scale is one.
+  - `WorldRigidTransform` (48 bytes), in `lwc/WorldRigidTransform.h`: the pose of a rigid body in
+    a large world, position in f64 and rotation in f32. `transformPoint` (a local point in f32 or
+    in f64), `inverseTransformPoint` (the position is subtracted in f64 first), `world * local`,
+    `relativeTo(world, parent)`, `toCameraRelative` / `toWorld` (the pose relative to a camera or
+    to a simulation island), `cameraRelativeMatrix`, `lerp` (the pose to draw between two steps),
+    `widened()` and the constructor from a `DRigidTransform`.
+  - `transformed(WorldRigidTransform, Aabb)`: world bounds in f64 that **contain** every
+    transformed point of the box, whichever path computed it.
+  - `transformed(RigidTransform, Aabb)`, `transformed(RigidTransform, Sphere)`,
+    `Obb::fromAabb(box, RigidTransform)`, `transformToFrame` / `transformFromFrame` of a rigid
+    transform (the pose of a headset or of a controller).
+  - No product renormalises a rotation, as everywhere else in CySkalyr: the code that chains
+    them calls `normalized()` where it chooses to.
+  - `relativeTo` subtracts the two translations first. For two f32 poses one metre apart and
+    10 km from the origin it is off by 3e-5 cm, where `inverse(parent) * world` is off by 0.4 cm.
+
 ## 0.8.0 — culling of bounds kept as records, faster bounds on ARM64
 
 Requires CySokl 0.2. What Cyprism measured when it moved its meshlets onto the kernels.

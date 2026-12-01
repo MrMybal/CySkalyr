@@ -1,6 +1,6 @@
 # Consumer handoff — Cyngine Core
 
-Contract offered by **CySkalyr 0.8.0** to the layer built on top of it. Everything listed here is
+Contract offered by **CySkalyr 0.9.0** to the layer built on top of it. Everything listed here is
 implemented, tested (see [Validation.md](Validation.md)) and installed by
 `cmake --install <build> --prefix <prefix>`.
 
@@ -9,7 +9,7 @@ implemented, tested (see [Validation.md](Validation.md)) and installed by
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySkalyr 0.8 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
+find_package(CySkalyr 0.9 CONFIG REQUIRED)     # finds CySokl 0.2 itself (find_dependency)
 target_link_libraries(CyngineCore PUBLIC CySkalyr::CySkalyr)
 ```
 
@@ -42,7 +42,7 @@ Installed tree:
 ```text
 <prefix>/include/cyskalyr/...                      public headers
 <prefix>/lib/cyskalyr.lib | libcyskalyr.a          (cyskalyrd.lib / libcyskalyrd.a in Debug)
-<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.8  shared build only
+<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.9  shared build only
 <prefix>/lib/cmake/CySkalyr/CySkalyrConfig.cmake   + CySkalyrConfigVersion.cmake, CySkalyrTargets*.cmake
 <prefix>/share/doc/CySkalyr/LICENSE, README.md
 ```
@@ -135,9 +135,9 @@ behaviour.
 ### Linear algebra
 
 `Vec2/3/4`, `IVec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4` (affine, 48 bytes, the layout of GPU
-instance data), `Transform`, `Rotator`, and their `D` twins. All trivially copyable, sizes and
-alignments pinned by `static_assert` (`Vec3` 12 bytes; `Vec4`, `Quat` 16 bytes aligned to 16;
-`Mat4` 64; `Transform` 48). Every type has `hash()` for `cysokl::hashOf` / `HashMap` keys and a
+instance data), `Transform`, `RigidTransform` (rotation and translation, no scale), `Rotator`, and
+their `D` twins. All trivially copyable, sizes and alignments pinned by `static_assert` (`Vec3`
+12 bytes; `Vec4`, `Quat` 16 bytes aligned to 16; `Mat4` 64; `Transform` 48; `RigidTransform` 32). Every type has `hash()` for `cysokl::hashOf` / `HashMap` keys and a
 stable name (`cysokl::typeName<Vec3>() == "CySkalyr.Vec3"`).
 
 ### Camera and projection
@@ -157,7 +157,8 @@ greater-or-equal depth test. `ClipSpaceY::Down` is Vulkan's default viewport.
 World positions are `DVec3` / `DTransform`; the renderer receives f32 data relative to an origin
 near the camera ([LargeWorldCoordinates.md](LargeWorldCoordinates.md)):
 `toCameraRelative`, `cameraRelativeMatrix`, `toCameraRelativeBounds` (conservative),
-`snapOrigin` / `needsRebase` / `rebase` for a floating origin.
+`snapOrigin` / `needsRebase` / `rebase` for a floating origin. The pose of a rigid body is a
+`WorldRigidTransform` (f64 position, f32 rotation): see "Rigid poses" below.
 
 ### Batch kernels and dispatch
 
@@ -442,6 +443,49 @@ const i64 cell = floorToI64(world.x / cellSize);                     // not stat
 - The shared library on Linux now carries a run path to the CySokl it was linked with: a program
   that calls CySkalyr only starts without `LD_LIBRARY_PATH`. Remove any workaround.
 
+### Rigid poses (0.9)
+
+```cpp
+WorldRigidTransform body{worldPosition, rotation};                  // f64 position, f32 rotation, 48 bytes
+RigidTransform shapeInBody{Vec3{0.0f, 0.0f, 40.0f}, Quat::identity()}; // f32, no scale, 32 bytes
+const WorldRigidTransform shapeInWorld = body * shapeInBody;       // parent * local
+const RigidTransform jointFrame = relativeTo(childBody, body);     // the child seen from the body
+const RigidTransform inIsland = toCameraRelative(body, islandOrigin); // f32, for a solver
+const DAabb bounds = transformed(body, shapeLocalBounds);          // contains every transformed point
+const WorldRigidTransform drawn = lerp(previous, current, alpha);  // between two simulation steps
+```
+
+Which type:
+
+| Type | Holds | For |
+|---|---|---|
+| `RigidTransform` | f32 rotation, f32 translation | anything local: a joint frame, a shape in its body, a body in its island, a tracked device |
+| `WorldRigidTransform` | f64 position, f32 rotation | a rigid body, a character, a camera in the world |
+| `DRigidTransform` | f64 rotation, f64 translation | a frame with a large lever arm: a moving platform, a planet |
+| `Transform` / `DTransform` | the same with a scale | what is drawn or placed in a scene, bones |
+
+- A body is small, so its rotation is an f32: the error of an f32 quaternion is 0.06 micrometre
+  one metre from the centre. A frame on which things stand far from its centre keeps an f64
+  rotation (`DRigidTransform`): the same error is 0.6 mm at 10 km.
+- **No product renormalises.** `a * b` is the plain product of the two rotations, here as for
+  `Quat` and `Transform`. Code that chains thousands of them (an integrator) calls
+  `normalized()` where it chooses to pay for it; `integrateRotation` already renormalises.
+- `relativeTo(world, parent)` subtracts the translations first; prefer it to
+  `inverse(parent) * world`, which loses the difference of two poses that are far from the origin
+  (0.4 cm against 3e-5 cm, measured 10 km out in f32).
+- There is no `inverse` of a `WorldRigidTransform`: the inverse of a pose that is far away is not
+  a pose in the world. Use `relativeTo` and `inverseTransformPoint`.
+- `inverseTransformPoint(WorldRigidTransform, DVec3)` returns an f32 local point. For an f64
+  result, hoist `const DRigidTransform wide = body.widened();` and use the f64 functions.
+- Between the transform of an entity and the pose of its body, one function each way, never a
+  hand-written copy: `WorldRigidTransform(rigidPart(entityTransform))` drops the scale and rounds
+  the rotation; `body.widened().toTransform()` goes back with a scale of one.
+- In f32 every function of `RigidTransform` gives the bits of the same function on a `Transform`
+  whose scale is one: replacing one by the other changes no result.
+- `transformed(WorldRigidTransform, Aabb)` is grown by 2e-6 of the reach of the box (2 micrometres
+  for a box that reaches one metre) so that it contains the points however they were computed.
+  `transformed(RigidTransform, Aabb)` is the plain f32 box, as tight as the arithmetic allows.
+
 ### Pitfalls when a library replaces its own maths
 
 Found by the ten libraries that compared their code with CySkalyr before migrating. None is a
@@ -459,6 +503,7 @@ defect; each is a place where a home-made helper was more lenient, or simply dif
 | `cullSpheresAndCones`, `cullSpheres` | read separate arrays (`ConstSphereSoa`) or records of four floats (`ConstFloat4Records`, since 0.8) | bounds in a GPU layout: pass them as records, do not copy them |
 | `boundsOfPoints`, `boundsOfPointRanges` | read separate arrays (`ConstVec3Soa`) | store the positions as structure of arrays; an array of structures must be copied first |
 | `sectorOf(position)` | default sector size 65 536 cm (655.36 m), lower faces included | pass the same size everywhere; a power of two keeps every conversion exact |
+| a pose of your own (`position`, `rotation`) | `RigidTransform`, `WorldRigidTransform` (the member is `translation`); their products do not renormalise | if your product normalised the rotation, call `normalized()` where you integrate, and expect the last bit of some results to move |
 | `Quat`, `Vec4` (f32) | aligned on 16 bytes | see below |
 | `Mat4::at(row, column)` | the row comes first, as in a formula; storage is by columns (`m[column][row]`) | a helper that took `(column, row)` compiles unchanged and reads the transpose: check every call |
 | a structure of yours with CySkalyr members | the members have default values, yours may not | give them `{}` (`Vec3 position{};`): without it, designated initialisers that skip a member warn under GCC (`-Wmissing-field-initializers`), in your clients' code too |
@@ -519,7 +564,7 @@ anything that must replay.
   `MAJOR.MINOR`.
 - `linkedVersion() == kCySkalyrVersion` checks headers against the linked library;
   `builtAgainstCySoklVersion()` tells which CySokl the library was built with.
-- Frozen within 0.8: the conventions of section 2, the layouts and sizes of the public types,
+- Frozen within 0.9: the conventions of section 2, the layouts and sizes of the public types,
   the `MathError` values, the stable type names, and **the bits of every result** (a change of
   result is a breaking change and bumps the minor version).
 

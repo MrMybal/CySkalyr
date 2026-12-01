@@ -156,6 +156,11 @@ template <Real T>
 [[nodiscard]] constexpr TSphere<T> transformed(const TTransform<T>& t, const TSphere<T>& sphere) noexcept {
     return {transformPoint(t, sphere.center), sphere.radius * maxComponent(abs(t.scale))};
 }
+/// The sphere moved by a rigid transform: the centre moves, the radius is unchanged.
+template <Real T>
+[[nodiscard]] constexpr TSphere<T> transformed(const TRigidTransform<T>& t, const TSphere<T>& sphere) noexcept {
+    return {transformPoint(t, sphere.center), sphere.radius};
+}
 
 template <Real T>
 [[nodiscard]] constexpr bool nearlyEqual(const TSphere<T>& a, const TSphere<T>& b,

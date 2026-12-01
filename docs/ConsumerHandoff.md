@@ -490,8 +490,14 @@ Which type:
 - `transformPoint(WorldRigidTransform, DVec3)` is for a point of the body given in f64: it uses
   the matrix of the f32 rotation and costs what the f32 form costs. Far from the centre, that is
   a frame: `transformPoint(pose.widened(), p)`.
-- Several f64 points under one rotation: build `DMat3::fromQuat(q)` once. With GCC, rotating one
-  f64 point by a widened f32 quaternion costs 11.6 ns, and multiplying it by the matrix 3.7.
+- Several f64 points under one rotation: build `DMat3::fromQuat(q)` once.
+- **GCC, loops that widen at each turn.** A loop over an array whose body converts an f32
+  quaternion or matrix to f64 (`DQuat(q)`, `DMat3(m)`) and computes with it can be several times
+  slower with GCC than the same body called once: 12 ns against 1.8 for `rotate(DQuat(q[i]),
+  p[i])`. GCC's loop vectoriser is the cause, not the functions. Keep the f64 value instead of
+  converting it in the loop, or compile that function with
+  `__attribute__((optimize("no-tree-loop-vectorize")))`. Measure before and after: Clang and MSVC
+  do not show it.
 - **Many points under one pose**: build the matrix once and use it for the single point and for
   the batch alike, `const Mat3x4 m = pose.toMat3x4();` then `transformPoint(m, p)` and
   `transformPoints(m, ...)`. The two give the same bits by contract, at 0.3 ns per point. The

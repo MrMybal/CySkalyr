@@ -1255,6 +1255,9 @@ at every run and runs it on the device with `--run-tests`.
   CySkalyr was built against a CySokl 0.2.0 shared library built out of tree from CySokl's last
   commit (`build/deps/cysokl-android-arm64-v8a-shared/prefix`, rebuilt at every run: not a prefix
   to build against). A consumer of the shared Android package needs CySokl's own prefix in 0.2.0.
+  **Done on 2026-12-01**: CySokl's own script rebuilt that prefix in 0.2.0 (9 of 9 of its tests on
+  the device), and the shared Android package of CySkalyr 0.10.0 was rebuilt against it: 18 of 18
+  programs, the consumer reporting `CySkalyr 0.10.0 (shared) on CySokl 0.2.0 (shared)`.
 
 ## Jalon 15 — 2026-12-01 (version 0.9.0)
 
@@ -1369,9 +1372,14 @@ shared, the range of the passes is given.
   temporary is written to the stack and read back at each turn. Written component by component
   the accumulator stays in registers. Cyphys found it by profiling; none of the measurements of
   CySkalyr had such a loop.
-- **A quaternion is the slow way to rotate an f64 point with GCC**: 11.6 ns for a widened f32
-  quaternion against 3.7 for the matrix. MSVC and NDK Clang show no such gap. The f64 point of a
-  world pose goes through the matrix; `rotate(DQuat, DVec3)` itself has not been looked at.
+- **With GCC, a loop that widens an f32 quaternion at each turn can be six times slower.**
+  11.6 ns for `rotate(DQuat(q), p)` against 3.7 for the matrix form, which is why the f64 point
+  of a world pose goes through the matrix. Looked at afterwards (GCC 13.3, `-O2` and `-O3`):
+  `rotate(DQuat, DVec3)` is not the cause, it costs 1.8 ns on a stored `DQuat`. The loop
+  vectoriser of GCC takes two iterations at a time and assembles the widened values through the
+  stack, eight bytes written and sixteen read back at once, which makes the processor wait at
+  each turn: 12.0 ns, and 3.2 with `-fno-tree-loop-vectorize`. The function alone, outside a
+  loop, is compiled without that. Clang compiles the same loop at 1.7 ns, MSVC at 4.1.
 - **A function that returns a box through memory can make its caller wait on ARM64.** The box
   was written float by float and read back two floats at a time to be widened: 36 ns against 27
   once `transformAabb` is always inlined.
@@ -1391,8 +1399,9 @@ shared, the range of the passes is given.
   on the seven of them.
 - Not verified: Cyphys built against 0.10.0 (its two measurements, its frames moved to
   `frame * local`, its sweeps after the change of `+=`); the speed with clang-cl and with Clang
-  under Linux (no measurement program is built in those configurations); `rotate(DQuat, DVec3)`
-  with GCC outside this one use; Windows ARM64 beyond syntax; macOS.
+  under Linux (no measurement program is built in those configurations); whether other loops
+  that widen f32 values to f64 at each turn (a `Mat3` to a `DMat3`: 6.2 ns with GCC against 2.1
+  with Clang) meet the same vectoriser; Windows ARM64 beyond syntax; macOS.
 
 ## Exhaustive f32 sweep — 2026-11-29
 

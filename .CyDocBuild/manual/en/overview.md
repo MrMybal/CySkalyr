@@ -1,0 +1,41 @@
+---
+id: overview
+title: CySkalyr
+description: Deterministic mathematics for the Cyngine ecosystem.
+section: CySkalyr
+order: 0
+revision: 1
+---
+
+CySkalyr 0.10.0 is a C++20 mathematics library for engine developers. It supplies vectors,
+rotations, matrices, geometric queries, large world coordinates and SIMD array operations.
+Its only library dependency is CySokl 0.2 or later. It uses no allocation, exceptions or RTTI.
+
+## Start here {#start}
+
+1. [Build and integrate the library](doc:quickstart).
+2. Learn the fixed [coordinate conventions](doc:conventions).
+3. Choose [local and world transform types](doc:transforms).
+4. Keep [reproducible computations](doc:determinism) consistent across modules.
+
+The library uses a left-handed frame: +X forward, +Y right, +Z up; one unit is one centimetre.
+Matrices multiply column vectors and `parent * local` applies the local transform first.
+
+## Choose a task {#tasks}
+
+| Task | Guide |
+| --- | --- |
+| Place objects and rigid bodies | [Transforms](doc:transforms) |
+| Render far from the origin | [Large worlds](doc:large-worlds) |
+| Cull or transform arrays | [Batch operations](doc:batch) |
+| Cast rays and query shapes | [Geometry](doc:geometry) |
+| Generate repeatable content | [Randomness and extras](doc:random-extras) |
+| Find the right header | [Public API map](doc:api) |
+| Resolve an integration problem | [Troubleshooting](doc:troubleshooting) |
+
+## Version and compatibility {#version}
+
+During the 0.x series, a minor version may change the API, ABI or result bits. Version 0.10.0
+changes two results introduced in 0.9.0: world rigid bounds and the f64 local-point transform.
+Read the [version history](https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md) before updating.
+See [platform limits](doc:troubleshooting#platforms) and [licenses](doc:licenses).

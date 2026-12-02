@@ -1,0 +1,1481 @@
+{
+  "schemaVersion": 1,
+  "name": "CySkalyr",
+  "version": "0.10.0",
+  "defaultLocale": "en",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English"
+    },
+    {
+      "code": "fr",
+      "label": "Français"
+    }
+  ],
+  "aliases": {},
+  "pages": [
+    {
+      "id": "api",
+      "title": "Public API map",
+      "description": "Find public headers, errors, versions and ownership rules.",
+      "section": "CySkalyr",
+      "order": 90,
+      "revision": "1",
+      "parent": "overview",
+      "locale": "en",
+      "html": "<h2 id=\"headers\">Includes<a class=\"heading-anchor\" href=\"#/en/api/headers\" aria-label=\"Link to Includes\">#</a></h2><p>Use <code>&lt;cyskalyr/CySkalyr.h&gt;</code> for the umbrella header, or include only the public module you need.\nAll types and math APIs use namespace <code>cyskalyr</code>; scalar aliases and foundation facilities\ncome from CySokl.</p>\n<table>\n<thead>\n<tr>\n<th>Module under <code>cyskalyr/</code></th>\n<th>Public entry points</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>core/</code></td>\n<td><code>Scalar.h</code>, <code>Math.h</code>, <code>FastMath.h</code>, <code>Angle.h</code>, <code>Approx.h</code>, <code>Constants.h</code>, <code>Errors.h</code>, <code>Version.h</code></td>\n</tr>\n<tr>\n<td><code>simd/</code></td>\n<td><code>Float4.h</code>, <code>Simd.h</code>, <code>ScalarRounding.h</code></td>\n</tr>\n<tr>\n<td><code>linear/</code></td>\n<td><code>Vec2/3/4.h</code>, <code>Quat.h</code>, <code>Rotator.h</code>, <code>Mat3.h</code>, <code>Mat4.h</code>, <code>Mat3x4.h</code>, <code>Transform.h</code>, <code>RigidTransform.h</code>, <code>DualQuat.h</code>, <code>Decomposition.h</code></td>\n</tr>\n<tr>\n<td><code>conventions/</code></td>\n<td><code>Projection.h</code>, <code>Screen.h</code>, <code>CoordinateSystems.h</code></td>\n</tr>\n<tr>\n<td><code>geom/</code></td>\n<td>Shape headers, <code>Intersections.h</code>, <code>Sweeps.h</code>, <code>NormalCone.h</code></td>\n</tr>\n<tr>\n<td><code>lwc/</code></td>\n<td><code>WorldCoords.h</code>, <code>Sectors.h</code>, <code>WorldRigidTransform.h</code></td>\n</tr>\n<tr>\n<td><code>batch/</code></td>\n<td><code>Kernels.h</code>, <code>Dispatch.h</code></td>\n</tr>\n<tr>\n<td><code>random/</code></td>\n<td><code>Distributions.h</code>, <code>Sequences.h</code></td>\n</tr>\n<tr>\n<td><code>extra/</code></td>\n<td><code>Color.h</code>, <code>Half.h</code>, <code>Curves.h</code>, <code>Packing.h</code></td>\n</tr>\n</tbody></table>\n<p>The installed public headers define overloads and preconditions. Internal <code>detail/</code> helpers\nand <code>src/kernels/</code> implementation types are not application extension points.</p>\n<h2 id=\"errors\">Errors and versions<a class=\"heading-anchor\" href=\"#/en/api/errors\" aria-label=\"Link to Errors and versions\">#</a></h2><p>Fallible <code>try</code> operations return <code>cysokl::Result&lt;T&gt;</code>. Math errors occupy 0x8100–0x81FF:\n<code>SingularMatrix</code>, <code>NonFiniteInput</code>, <code>DegenerateInput</code>, <code>NotNormalized</code>, <code>OutOfDomain</code>.\nUse <code>isMathError</code> and <code>toString(MathError)</code> when classifying errors. Debug precondition checks\nreach the CySokl assert handler; release builds do not validate every caller input.</p>\n<p><code>kCySkalyrVersion</code> describes headers, <code>linkedVersion()</code> the linked library,\n<code>builtAgainstCySoklVersion()</code> its dependency, and <code>versionString()</code> its printable version.\nCompare versions when diagnosing mixed installations.</p>\n<h2 id=\"ownership\">Ownership and threading<a class=\"heading-anchor\" href=\"#/en/api/ownership\" aria-label=\"Link to Ownership and threading\">#</a></h2><p>Value types own their components. Array views borrow caller-owned storage. Inline calculations\nare stateless; batch dispatch and kernels support concurrent calls. Random generators require\nseparate state or caller synchronization. Align structures containing <code>Quat</code> or <code>Vec4</code> correctly;\ntheir f32 forms have 16-byte alignment.</p>\n",
+      "text": "Includes # Use <cyskalyr/CySkalyr.h> for the umbrella header, or include only the public module you need. All types and math APIs use namespace cyskalyr ; scalar aliases and foundation facilities come from CySokl. Module under cyskalyr/ Public entry points core/ Scalar.h , Math.h , FastMath.h , Angle.h , Approx.h , Constants.h , Errors.h , Version.h simd/ Float4.h , Simd.h , ScalarRounding.h linear/ Vec2/3/4.h , Quat.h , Rotator.h , Mat3.h , Mat4.h , Mat3x4.h , Transform.h , RigidTransform.h , DualQuat.h , Decomposition.h conventions/ Projection.h , Screen.h , CoordinateSystems.h geom/ Shape headers, Intersections.h , Sweeps.h , NormalCone.h lwc/ WorldCoords.h , Sectors.h , WorldRigidTransform.h batch/ Kernels.h , Dispatch.h random/ Distributions.h , Sequences.h extra/ Color.h , Half.h , Curves.h , Packing.h The installed public headers define overloads and preconditions. Internal detail/ helpers and src/kernels/ implementation types are not application extension points. Errors and versions # Fallible try operations return cysokl::Result<T> . Math errors occupy 0x8100–0x81FF: SingularMatrix , NonFiniteInput , DegenerateInput , NotNormalized , OutOfDomain . Use isMathError and toString(MathError) when classifying errors. Debug precondition checks reach the CySokl assert handler; release builds do not validate every caller input. kCySkalyrVersion describes headers, linkedVersion() the linked library, builtAgainstCySoklVersion() its dependency, and versionString() its printable version. Compare versions when diagnosing mixed installations. Ownership and threading # Value types own their components. Array views borrow caller-owned storage. Inline calculations are stateless; batch dispatch and kernels support concurrent calls. Random generators require separate state or caller synchronization. Align structures containing Quat or Vec4 correctly; their f32 forms have 16-byte alignment.",
+      "headings": [
+        {
+          "id": "headers",
+          "text": "Includes",
+          "level": 2
+        },
+        {
+          "id": "errors",
+          "text": "Errors and versions",
+          "level": 2
+        },
+        {
+          "id": "ownership",
+          "text": "Ownership and threading",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "headers",
+          "start": 11,
+          "end": 985
+        },
+        {
+          "anchor": "errors",
+          "start": 1008,
+          "end": 1562
+        },
+        {
+          "anchor": "ownership",
+          "start": 1589,
+          "end": 1911
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [],
+      "kind": "guide"
+    },
+    {
+      "id": "batch",
+      "title": "Batch operations",
+      "description": "Transform arrays, convert world positions and consume visibility masks.",
+      "section": "CySkalyr",
+      "order": 60,
+      "revision": "1",
+      "parent": "overview",
+      "locale": "en",
+      "html": "<h2 id=\"layout\">Prepare the data<a class=\"heading-anchor\" href=\"#/en/batch/layout\" aria-label=\"Link to Prepare the data\">#</a></h2><p>Include <code>cyskalyr/batch/Kernels.h</code>. Structure-of-arrays views such as <code>ConstVec3Soa</code> describe\nseparate X, Y and Z arrays; mutable <code>Vec3Soa</code> describes the output. Views borrow buffers: the\ncaller owns their storage, capacity and lifetime. Follow each overload&#39;s aliasing contract.\nThe header also supplies contiguous-array overloads for several operations.</p>\n<p>For camera-relative positions, a contiguous array needs only:</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token function\">worldToCameraRelative</span><span class=\"token punctuation\">(</span>worldPositions<span class=\"token punctuation\">,</span> origin<span class=\"token punctuation\">,</span> relativePositions<span class=\"token punctuation\">,</span> count<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span></code></pre></div><p>Here the input is <code>const DVec3*</code>, output is <code>Vec3*</code>, origin is <code>DVec3</code>, and each buffer has\nat least <code>count</code> elements. The subtraction stays in f64 and rounds once to f32.</p>\n<h2 id=\"visibility\">Visibility<a class=\"heading-anchor\" href=\"#/en/batch/visibility\" aria-label=\"Link to Visibility\">#</a></h2><p><code>cullAabbs</code> consumes <code>ConstAabbSoa</code>; sphere and sphere/cone culling also accept\n<code>ConstFloat4Records</code>. <code>recordsOf(spheres)</code> or <code>recordsOf(cones)</code> adapts contiguous public types\nwithout copying. A custom record view supplies a byte stride and four float components.</p>\n<p>Allocate <code>(count + 63) / 64</code> words for the <code>u64</code> visibility mask. Bit <code>i % 64</code> in word <code>i / 64</code>\nrepresents element <code>i</code>; the return value is the number of visible elements. Use\n<code>visibilityToBytes</code> or <code>visibleIndices</code> to convert a mask for downstream consumers. Allocate\nthe destination for the documented maximum count before calling; kernels do not allocate.</p>\n<h2 id=\"operations\">Choose the operation<a class=\"heading-anchor\" href=\"#/en/batch/operations\" aria-label=\"Link to Choose the operation\">#</a></h2><p>The batch API covers point/direction transforms, matrix multiplication, world-relative\nconversion, bounds of points and point ranges, frustum culling, and one ray or one box against\nmany boxes. It does not provide batch skinning or batch quaternion operations.</p>\n<p>Selection and kernels are thread-safe; each call must still have valid, non-racing buffers.\nUse <a href=\"#/en/determinism/exact\">Exact arithmetic</a> for persistent or replayed results. Performance\ndepends on array size and memory placement; align large SoA buffers to 64 bytes when practical.\nFor a few elements, a simple inline operation can avoid dispatch overhead.</p>\n",
+      "text": "Prepare the data # Include cyskalyr/batch/Kernels.h . Structure-of-arrays views such as ConstVec3Soa describe separate X, Y and Z arrays; mutable Vec3Soa describes the output. Views borrow buffers: the caller owns their storage, capacity and lifetime. Follow each overload's aliasing contract. The header also supplies contiguous-array overloads for several operations. For camera-relative positions, a contiguous array needs only: cpp Copy worldToCameraRelative ( worldPositions , origin , relativePositions , count ) ; Here the input is const DVec3* , output is Vec3* , origin is DVec3 , and each buffer has at least count elements. The subtraction stays in f64 and rounds once to f32. Visibility # cullAabbs consumes ConstAabbSoa ; sphere and sphere/cone culling also accept ConstFloat4Records . recordsOf(spheres) or recordsOf(cones) adapts contiguous public types without copying. A custom record view supplies a byte stride and four float components. Allocate (count + 63) / 64 words for the u64 visibility mask. Bit i % 64 in word i / 64 represents element i ; the return value is the number of visible elements. Use visibilityToBytes or visibleIndices to convert a mask for downstream consumers. Allocate the destination for the documented maximum count before calling; kernels do not allocate. Choose the operation # The batch API covers point/direction transforms, matrix multiplication, world-relative conversion, bounds of points and point ranges, frustum culling, and one ray or one box against many boxes. It does not provide batch skinning or batch quaternion operations. Selection and kernels are thread-safe; each call must still have valid, non-racing buffers. Use Exact arithmetic for persistent or replayed results. Performance depends on array size and memory placement; align large SoA buffers to 64 bytes when practical. For a few elements, a simple inline operation can avoid dispatch overhead. worldToCameraRelative(worldPositions, origin, relativePositions, count);",
+      "headings": [
+        {
+          "id": "layout",
+          "text": "Prepare the data",
+          "level": 2
+        },
+        {
+          "id": "visibility",
+          "text": "Visibility",
+          "level": 2
+        },
+        {
+          "id": "operations",
+          "text": "Choose the operation",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1"
+      ],
+      "searchSections": [
+        {
+          "anchor": "layout",
+          "start": 19,
+          "end": 687
+        },
+        {
+          "anchor": "visibility",
+          "start": 701,
+          "end": 1302
+        },
+        {
+          "anchor": "operations",
+          "start": 1326,
+          "end": 1918
+        }
+      ],
+      "languages": [
+        "cpp"
+      ],
+      "code": "worldToCameraRelative(worldPositions, origin, relativePositions, count);",
+      "assets": [],
+      "links": [
+        "#/en/determinism/exact"
+      ],
+      "kind": "guide"
+    },
+    {
+      "id": "conventions",
+      "title": "Coordinate conventions",
+      "description": "Axes, units, products, rotations and reversed depth.",
+      "section": "CySkalyr",
+      "order": 20,
+      "revision": "1",
+      "parent": "overview",
+      "locale": "en",
+      "html": "<h2 id=\"frame\">Frame and units<a class=\"heading-anchor\" href=\"#/en/conventions/frame\" aria-label=\"Link to Frame and units\">#</a></h2><table>\n<thead>\n<tr>\n<th>Property</th>\n<th>Convention</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Handedness</td>\n<td>Left-handed</td>\n</tr>\n<tr>\n<td>Axes</td>\n<td>+X forward, +Y right, +Z up</td>\n</tr>\n<tr>\n<td>Length</td>\n<td>One unit = one centimetre</td>\n</tr>\n<tr>\n<td>Angles</td>\n<td>Radians; <code>Rotator</code> stores degrees</td>\n</tr>\n<tr>\n<td>Triangle front</td>\n<td>Clockwise vertex order</td>\n</tr>\n<tr>\n<td>World position</td>\n<td>f64 (<code>DVec3</code>)</td>\n</tr>\n</tbody></table>\n<p>Use <code>cross(b - a, c - a)</code> for the scaled triangle normal. Convert metres at import/export\nboundaries. Derived physical quantities follow centimetres too: gravity is about 981 cm/s².</p>\n<h2 id=\"products\">Matrices and rotations<a class=\"heading-anchor\" href=\"#/en/conventions/products\" aria-label=\"Link to Matrices and rotations\">#</a></h2><p>Vectors are columns: <code>M * v</code>. The right operand applies first in matrix, quaternion and\ntransform products. Store matrices by columns; <code>at(row, column)</code> takes the row first. <code>Mat4</code>\ntranslation occupies floats 12, 13 and 14. <code>Mat3x4</code> stores three rows of four floats (48 bytes).</p>\n<p>Quaternions store <code>(x, y, z, w)</code> and default to identity. A positive rotation around +Z turns\n+X toward +Y. <code>Rotator::fromDegrees(pitch, yaw, roll)</code> uses Unreal-compatible signs: positive\nyaw turns right, pitch raises the nose. Rotation order is roll, pitch, yaw.</p>\n<h2 id=\"camera\">Camera and depth<a class=\"heading-anchor\" href=\"#/en/conventions/camera\" aria-label=\"Link to Camera and depth\">#</a></h2><p>The camera looks along +X in its own frame. <code>viewMatrix</code> forms the rigid inverse; projection\nperforms the axis permutation. Reversed depth maps near to 1 and infinity to 0. Clear depth to\n0 and use a GREATER comparison. Supply <code>ClipSpaceY::Up</code> or <code>ClipSpaceY::Down</code> explicitly.\nPixels start at the top left with Y downward; pixel centres are <code>(i + 0.5, j + 0.5)</code>.</p>\n<h2 id=\"conversion\">Import another coordinate system<a class=\"heading-anchor\" href=\"#/en/conventions/conversion\" aria-label=\"Link to Import another coordinate system\">#</a></h2><div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token keyword\">const</span> Vec3 inCyngine <span class=\"token operator\">=</span> <span class=\"token function\">pointFromFrame</span><span class=\"token punctuation\">(</span>kGltfFrame<span class=\"token punctuation\">,</span> Vec3<span class=\"token punctuation\">{</span><span class=\"token operator\">-</span><span class=\"token number\">1.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">2.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">3.0f</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token comment\">// inCyngine == Vec3{300.0f, 100.0f, 200.0f}</span></span><span class=\"code-line\" id=\"L3\" data-line=\"3\"><span class=\"token keyword\">const</span> Vec3 exported <span class=\"token operator\">=</span> <span class=\"token function\">pointToFrame</span><span class=\"token punctuation\">(</span>kGltfFrame<span class=\"token punctuation\">,</span> inCyngine<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span></code></pre></div><p>Use dedicated direction, rotation, scale, transform and matrix conversions rather than\nswapping components yourself. Presets cover Cyngine, Unreal, Unity, glTF, Blender and OpenXR.\nReverse triangle winding when handedness changes. <a href=\"#/en/large-worlds\">Large worlds</a> explains\nwhere to retain f64 precision.</p>\n",
+      "text": "Frame and units # Property Convention Handedness Left-handed Axes +X forward, +Y right, +Z up Length One unit = one centimetre Angles Radians; Rotator stores degrees Triangle front Clockwise vertex order World position f64 ( DVec3 ) Use cross(b - a, c - a) for the scaled triangle normal. Convert metres at import/export boundaries. Derived physical quantities follow centimetres too: gravity is about 981 cm/s². Matrices and rotations # Vectors are columns: M * v . The right operand applies first in matrix, quaternion and transform products. Store matrices by columns; at(row, column) takes the row first. Mat4 translation occupies floats 12, 13 and 14. Mat3x4 stores three rows of four floats (48 bytes). Quaternions store (x, y, z, w) and default to identity. A positive rotation around +Z turns +X toward +Y. Rotator::fromDegrees(pitch, yaw, roll) uses Unreal-compatible signs: positive yaw turns right, pitch raises the nose. Rotation order is roll, pitch, yaw. Camera and depth # The camera looks along +X in its own frame. viewMatrix forms the rigid inverse; projection performs the axis permutation. Reversed depth maps near to 1 and infinity to 0. Clear depth to 0 and use a GREATER comparison. Supply ClipSpaceY::Up or ClipSpaceY::Down explicitly. Pixels start at the top left with Y downward; pixel centres are (i + 0.5, j + 0.5) . Import another coordinate system # cpp Copy const Vec3 inCyngine = pointFromFrame ( kGltfFrame , Vec3 { - 1.0f , 2.0f , 3.0f } ) ; // inCyngine == Vec3{300.0f, 100.0f, 200.0f} const Vec3 exported = pointToFrame ( kGltfFrame , inCyngine ) ; Use dedicated direction, rotation, scale, transform and matrix conversions rather than swapping components yourself. Presets cover Cyngine, Unreal, Unity, glTF, Blender and OpenXR. Reverse triangle winding when handedness changes. Large worlds explains where to retain f64 precision. const Vec3 inCyngine = pointFromFrame(kGltfFrame, Vec3{-1.0f, 2.0f, 3.0f}); // inCyngine == Vec3{300.0f, 100.0f, 200.0f} const Vec3 exported = pointToFrame(kGltfFrame, inCyngine);",
+      "headings": [
+        {
+          "id": "frame",
+          "text": "Frame and units",
+          "level": 2
+        },
+        {
+          "id": "products",
+          "text": "Matrices and rotations",
+          "level": 2
+        },
+        {
+          "id": "camera",
+          "text": "Camera and depth",
+          "level": 2
+        },
+        {
+          "id": "conversion",
+          "text": "Import another coordinate system",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "searchSections": [
+        {
+          "anchor": "frame",
+          "start": 18,
+          "end": 412
+        },
+        {
+          "anchor": "products",
+          "start": 438,
+          "end": 968
+        },
+        {
+          "anchor": "camera",
+          "start": 988,
+          "end": 1344
+        },
+        {
+          "anchor": "conversion",
+          "start": 1380,
+          "end": 1868
+        }
+      ],
+      "languages": [
+        "cpp"
+      ],
+      "code": "const Vec3 inCyngine = pointFromFrame(kGltfFrame, Vec3{-1.0f, 2.0f, 3.0f});\n// inCyngine == Vec3{300.0f, 100.0f, 200.0f}\nconst Vec3 exported = pointToFrame(kGltfFrame, inCyngine);",
+      "assets": [],
+      "links": [
+        "#/en/large-worlds"
+      ],
+      "kind": "guide"
+    },
+    {
+      "id": "determinism",
+      "title": "Determinism and SIMD",
+      "description": "Preserve reproducible results and choose exact or fast arithmetic.",
+      "section": "CySkalyr",
+      "order": 50,
+      "revision": "1",
+      "parent": "overview",
+      "locale": "en",
+      "html": "<h2 id=\"exact\">The exact contract<a class=\"heading-anchor\" href=\"#/en/determinism/exact\" aria-label=\"Link to The exact contract\">#</a></h2><p>The default APIs execute operations in a fixed order, including elementary functions and all\nSIMD tiers. The same supported inputs produce the same result bits under strict floating-point\nrules. NaN sign and payload are unspecified. This contract does not cover calculations performed\nwith <code>std::sin</code>, standard random distributions, or the explicitly fast alternatives below.</p>\n<p>Do not enable <code>-ffast-math</code>, <code>-Ofast</code>, <code>/fp:fast</code> or implicit fused multiply-add contraction.\nKeep the CMake target&#39;s <code>-ffp-contract=off</code> on GCC and Clang; use <code>/fp:precise</code> on MSVC. Avoid\n<code>-march=native</code> for portable builds. Check <code>floatEnvironmentIsStrict()</code> in each calling module\nand <code>libraryFloatEnvironmentIsStrict()</code> for the compiled library.</p>\n<p>Qualify scalar calls (<code>cyskalyr::sin(angle)</code>): an unqualified <code>sin</code> after a global\n<code>using namespace cyskalyr</code> is intentionally ambiguous with the C library.</p>\n<h2 id=\"fast\">Exact and fast paths<a class=\"heading-anchor\" href=\"#/en/determinism/fast\" aria-label=\"Link to Exact and fast paths\">#</a></h2><table>\n<thead>\n<tr>\n<th>Choice</th>\n<th>Use</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>cyskalyr::sin</code>, <code>cos</code>, <code>exp</code>, <code>log</code>, etc.</td>\n<td>Replays, simulation, persistent data and hashes</td>\n</tr>\n<tr>\n<td><code>cyskalyr::fast::sin</code>, etc.</td>\n<td>Platform C library at run time; results may vary</td>\n</tr>\n<tr>\n<td><code>KernelArithmetic::Exact</code></td>\n<td>Default batch arithmetic, reproducible across tiers</td>\n</tr>\n<tr>\n<td><code>KernelArithmetic::Fused</code></td>\n<td>Explicit per-call FMA request where available</td>\n</tr>\n</tbody></table>\n<p>A fast elementary function uses the exact implementation in a constant expression, so its\ncompile-time and run-time bits need not match. Fused batch results may differ from Exact and\nfrom hardware without FMA. Keep one arithmetic policy throughout any reproducible calculation.</p>\n<h2 id=\"simd\">Two SIMD stages<a class=\"heading-anchor\" href=\"#/en/determinism/simd\" aria-label=\"Link to Two SIMD stages\">#</a></h2><p>The inline layer uses SSE2, NEON or scalar fallback at compile time. Array kernels select\nSSE2, SSE4.2, AVX2, AVX-512 or NEON at run time, with separately compiled instruction-set units.\nNo global architecture flag is required to use them. <code>selectKernels()</code> refreshes selection\nafter changing CySokl&#39;s CPU backend limit. Normal first use selects automatically.</p>\n<p>Reproducibility does not mean every mathematical expression is exact: elementary functions\nhave documented accuracy bounds, and equivalent quaternion and matrix formulas may round\ndifferently. Use a consistent API path and tolerances suited to the problem.</p>\n",
+      "text": "The exact contract # The default APIs execute operations in a fixed order, including elementary functions and all SIMD tiers. The same supported inputs produce the same result bits under strict floating-point rules. NaN sign and payload are unspecified. This contract does not cover calculations performed with std::sin , standard random distributions, or the explicitly fast alternatives below. Do not enable -ffast-math , -Ofast , /fp:fast or implicit fused multiply-add contraction. Keep the CMake target's -ffp-contract=off on GCC and Clang; use /fp:precise on MSVC. Avoid -march=native for portable builds. Check floatEnvironmentIsStrict() in each calling module and libraryFloatEnvironmentIsStrict() for the compiled library. Qualify scalar calls ( cyskalyr::sin(angle) ): an unqualified sin after a global using namespace cyskalyr is intentionally ambiguous with the C library. Exact and fast paths # Choice Use cyskalyr::sin , cos , exp , log , etc. Replays, simulation, persistent data and hashes cyskalyr::fast::sin , etc. Platform C library at run time; results may vary KernelArithmetic::Exact Default batch arithmetic, reproducible across tiers KernelArithmetic::Fused Explicit per-call FMA request where available A fast elementary function uses the exact implementation in a constant expression, so its compile-time and run-time bits need not match. Fused batch results may differ from Exact and from hardware without FMA. Keep one arithmetic policy throughout any reproducible calculation. Two SIMD stages # The inline layer uses SSE2, NEON or scalar fallback at compile time. Array kernels select SSE2, SSE4.2, AVX2, AVX-512 or NEON at run time, with separately compiled instruction-set units. No global architecture flag is required to use them. selectKernels() refreshes selection after changing CySokl's CPU backend limit. Normal first use selects automatically. Reproducibility does not mean every mathematical expression is exact: elementary functions have documented accuracy bounds, and equivalent quaternion and matrix formulas may round differently. Use a consistent API path and tolerances suited to the problem.",
+      "headings": [
+        {
+          "id": "exact",
+          "text": "The exact contract",
+          "level": 2
+        },
+        {
+          "id": "fast",
+          "text": "Exact and fast paths",
+          "level": 2
+        },
+        {
+          "id": "simd",
+          "text": "Two SIMD stages",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "exact",
+          "start": 21,
+          "end": 884
+        },
+        {
+          "anchor": "fast",
+          "start": 908,
+          "end": 1505
+        },
+        {
+          "anchor": "simd",
+          "start": 1524,
+          "end": 2139
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [],
+      "kind": "guide"
+    },
+    {
+      "id": "geometry",
+      "title": "Geometry and queries",
+      "description": "Use shapes, bounds, ray queries and translational sweeps.",
+      "section": "CySkalyr",
+      "order": 70,
+      "revision": "1",
+      "parent": "overview",
+      "locale": "en",
+      "html": "<h2 id=\"shapes\">Shapes and bounds<a class=\"heading-anchor\" href=\"#/en/geometry/shapes\" aria-label=\"Link to Shapes and bounds\">#</a></h2><p>The <code>geom/</code> headers provide <code>Aabb</code>, <code>Sphere</code>, <code>Plane</code>, <code>Ray</code>, <code>Segment</code>, <code>Triangle</code>, <code>Capsule</code>,\n<code>Obb</code> and <code>Frustum</code>, with f64 aliases where offered by each header. A default <code>Aabb</code> is empty:\nits lower corner is positive infinity and upper corner negative infinity. This is the neutral\nvalue for expansion, not a zero-size box. Test <code>isEmpty()</code> before asking for centre or extents.</p>\n<p>Use <code>transformed</code> to bound transformed shapes. World rigid bounds are conservative and include\na small expansion for arithmetic error; do not remove it to reproduce a hand-written tight box.\n<a href=\"#/en/large-worlds/precision\">Camera-relative bounds</a> also round outward.</p>\n<h2 id=\"rays\">Rays and visibility<a class=\"heading-anchor\" href=\"#/en/geometry/rays\" aria-label=\"Link to Rays and visibility\">#</a></h2><p><code>Intersections.h</code> supplies ray casts and overlap queries; <code>RaySlabs</code> prepares a ray used\nagainst many AABBs. Read the selected overload&#39;s hit interval and normal contract. Its parameter\nis distance only when the direction is unit length. Check for a hit before using hit data.\n<code>Triangle.h</code> includes closest-point and barycentric helpers.</p>\n<p>Build <code>Frustum::fromViewProjection(projection * view)</code> from the same camera and origin used\nfor rendering. <code>Screen.h</code> provides projection to pixels and picking rays; a picking ray starts\non the near plane. Keep clip-space Y explicit. For many bounds use <a href=\"#/en/batch/visibility\">batch culling</a>.</p>\n<h2 id=\"sweeps\">Sweeps and meshlets<a class=\"heading-anchor\" href=\"#/en/geometry/sweeps\" aria-label=\"Link to Sweeps and meshlets\">#</a></h2><p><code>Sweeps.h</code> queries translating spheres, capsules and AABBs. These sweeps do not rotate shapes.\nThey do not supply a moving box against a triangle or an oriented box. With a zero-radius swept\nshape, a contact normal may not be meaningful; use a ray for a point cast.</p>\n<p><code>NormalCone</code> describes a meshlet&#39;s triangle normals and can reject a wholly back-facing cluster\nin addition to sphere/frustum culling. It is not a mesh hierarchy or a collision solver. Keep\ntriangle winding consistent with the <a href=\"#/en/conventions/frame\">left-handed convention</a>.</p>\n",
+      "text": "Shapes and bounds # The geom/ headers provide Aabb , Sphere , Plane , Ray , Segment , Triangle , Capsule , Obb and Frustum , with f64 aliases where offered by each header. A default Aabb is empty: its lower corner is positive infinity and upper corner negative infinity. This is the neutral value for expansion, not a zero-size box. Test isEmpty() before asking for centre or extents. Use transformed to bound transformed shapes. World rigid bounds are conservative and include a small expansion for arithmetic error; do not remove it to reproduce a hand-written tight box. Camera-relative bounds also round outward. Rays and visibility # Intersections.h supplies ray casts and overlap queries; RaySlabs prepares a ray used against many AABBs. Read the selected overload's hit interval and normal contract. Its parameter is distance only when the direction is unit length. Check for a hit before using hit data. Triangle.h includes closest-point and barycentric helpers. Build Frustum::fromViewProjection(projection * view) from the same camera and origin used for rendering. Screen.h provides projection to pixels and picking rays; a picking ray starts on the near plane. Keep clip-space Y explicit. For many bounds use batch culling . Sweeps and meshlets # Sweeps.h queries translating spheres, capsules and AABBs. These sweeps do not rotate shapes. They do not supply a moving box against a triangle or an oriented box. With a zero-radius swept shape, a contact normal may not be meaningful; use a ray for a point cast. NormalCone describes a meshlet's triangle normals and can reject a wholly back-facing cluster in addition to sphere/frustum culling. It is not a mesh hierarchy or a collision solver. Keep triangle winding consistent with the left-handed convention .",
+      "headings": [
+        {
+          "id": "shapes",
+          "text": "Shapes and bounds",
+          "level": 2
+        },
+        {
+          "id": "rays",
+          "text": "Rays and visibility",
+          "level": 2
+        },
+        {
+          "id": "sweeps",
+          "text": "Sweeps and meshlets",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "shapes",
+          "start": 20,
+          "end": 616
+        },
+        {
+          "anchor": "rays",
+          "start": 639,
+          "end": 1236
+        },
+        {
+          "anchor": "sweeps",
+          "start": 1259,
+          "end": 1772
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [
+        "#/en/large-worlds/precision",
+        "#/en/batch/visibility",
+        "#/en/conventions/frame"
+      ],
+      "kind": "guide"
+    },
+    {
+      "id": "large-worlds",
+      "title": "Large world coordinates",
+      "description": "Keep world precision and convert near the camera.",
+      "section": "CySkalyr",
+      "order": 40,
+      "revision": "1",
+      "parent": "transforms",
+      "locale": "en",
+      "html": "<h2 id=\"precision\">Retain world precision<a class=\"heading-anchor\" href=\"#/en/large-worlds/precision\" aria-label=\"Link to Retain world precision\">#</a></h2><p>Keep absolute positions in <code>DVec3</code>, entity transforms in <code>DTransform</code>, and world bounds in\n<code>DAabb</code> or <code>DSphere</code>. Subtract the origin in f64 before rounding the small difference to f32.\nConverting absolute coordinates to f32 first loses information that subtraction cannot restore.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token keyword\">const</span> DVec3 origin <span class=\"token operator\">=</span> cameraWorldPosition<span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token keyword\">const</span> Mat3x4 model <span class=\"token operator\">=</span> <span class=\"token function\">cameraRelativeMatrix</span><span class=\"token punctuation\">(</span>entityWorldTransform<span class=\"token punctuation\">,</span> origin<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L3\" data-line=\"3\"><span class=\"token keyword\">const</span> Mat4 view <span class=\"token operator\">=</span> <span class=\"token function\">viewMatrix</span><span class=\"token punctuation\">(</span><span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">zero</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">,</span> <span class=\"token function\">Quat</span><span class=\"token punctuation\">(</span>cameraWorldRotation<span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L4\" data-line=\"4\"><span class=\"token keyword\">const</span> Aabb bounds <span class=\"token operator\">=</span> <span class=\"token function\">toCameraRelativeBounds</span><span class=\"token punctuation\">(</span>entityWorldBounds<span class=\"token punctuation\">,</span> origin<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span></code></pre></div><p><code>toCameraRelativeBounds</code> rounds outward. Use it for culling so a volume does not shrink during\nconversion. <code>toWorld</code> adds the origin back. Keep the same origin for camera, objects and bounds\nwithin one frame; retain the world-space originals independently.</p>\n<h2 id=\"origin\">Floating origin<a class=\"heading-anchor\" href=\"#/en/large-worlds/origin\" aria-label=\"Link to Floating origin\">#</a></h2><div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"code-2-L1\" data-line=\"1\"><span class=\"token keyword\">if</span> <span class=\"token punctuation\">(</span><span class=\"token function\">needsRebase</span><span class=\"token punctuation\">(</span>cameraWorldPosition<span class=\"token punctuation\">,</span> origin<span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span> <span class=\"token punctuation\">{</span></span><span class=\"code-line\" id=\"code-2-L2\" data-line=\"2\">    <span class=\"token keyword\">const</span> DVec3 newOrigin <span class=\"token operator\">=</span> <span class=\"token function\">snapOrigin</span><span class=\"token punctuation\">(</span>cameraWorldPosition<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L3\" data-line=\"3\">    <span class=\"token keyword\">for</span> <span class=\"token punctuation\">(</span>Vec3<span class=\"token operator\">&amp;</span> p <span class=\"token operator\">:</span> cachedRelativePositions<span class=\"token punctuation\">)</span> p <span class=\"token operator\">=</span> <span class=\"token function\">rebase</span><span class=\"token punctuation\">(</span>p<span class=\"token punctuation\">,</span> origin<span class=\"token punctuation\">,</span> newOrigin<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L4\" data-line=\"4\">    origin <span class=\"token operator\">=</span> newOrigin<span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L5\" data-line=\"5\"><span class=\"token punctuation\">}</span></span></code></pre></div><p>The default grid is 65,536 cm (655.36 m). A power-of-two grid keeps its origin shifts exactly\nrepresentable. Rebase cached relative values together; do not subtract a new origin from\nvalues that are already relative to the old one. Sector helpers use 64-bit coordinates and\ninclude lower cell faces. Supply the same sector size to every participating system.</p>\n<h2 id=\"frames\">Body or large frame?<a class=\"heading-anchor\" href=\"#/en/large-worlds/frames\" aria-label=\"Link to Body or large frame?\">#</a></h2><p><code>WorldRigidTransform</code> retains a body&#39;s f64 position and f32 rotation. Use <code>body.widened()</code>\nwhen it becomes a frame with a long lever arm; it normalizes the rotation in f64. Prepare this\nframe once outside loops. <code>frame * local</code> and <code>relativeToFrame</code> retain f64 translations.\nSee <a href=\"#/en/transforms/rigid\">rigid poses</a> and <a href=\"#/en/batch\">batch conversion</a>.</p>\n",
+      "text": "Retain world precision # Keep absolute positions in DVec3 , entity transforms in DTransform , and world bounds in DAabb or DSphere . Subtract the origin in f64 before rounding the small difference to f32. Converting absolute coordinates to f32 first loses information that subtraction cannot restore. cpp Copy const DVec3 origin = cameraWorldPosition ; const Mat3x4 model = cameraRelativeMatrix ( entityWorldTransform , origin ) ; const Mat4 view = viewMatrix ( Vec3 :: zero ( ) , Quat ( cameraWorldRotation ) ) ; const Aabb bounds = toCameraRelativeBounds ( entityWorldBounds , origin ) ; toCameraRelativeBounds rounds outward. Use it for culling so a volume does not shrink during conversion. toWorld adds the origin back. Keep the same origin for camera, objects and bounds within one frame; retain the world-space originals independently. Floating origin # cpp Copy if ( needsRebase ( cameraWorldPosition , origin ) ) { const DVec3 newOrigin = snapOrigin ( cameraWorldPosition ) ; for ( Vec3 & p : cachedRelativePositions ) p = rebase ( p , origin , newOrigin ) ; origin = newOrigin ; } The default grid is 65,536 cm (655.36 m). A power-of-two grid keeps its origin shifts exactly representable. Rebase cached relative values together; do not subtract a new origin from values that are already relative to the old one. Sector helpers use 64-bit coordinates and include lower cell faces. Supply the same sector size to every participating system. Body or large frame? # WorldRigidTransform retains a body's f64 position and f32 rotation. Use body.widened() when it becomes a frame with a long lever arm; it normalizes the rotation in f64. Prepare this frame once outside loops. frame * local and relativeToFrame retain f64 translations. See rigid poses and batch conversion . const DVec3 origin = cameraWorldPosition; const Mat3x4 model = cameraRelativeMatrix(entityWorldTransform, origin); const Mat4 view = viewMatrix(Vec3::zero(), Quat(cameraWorldRotation)); const Aabb bounds = toCameraRelativeBounds(entityWorldBounds, origin); if (needsRebase(cameraWorldPosition, origin)) { const DVec3 newOrigin = snapOrigin(cameraWorldPosition); for (Vec3& p : cachedRelativePositions) p = rebase(p, origin, newOrigin); origin = newOrigin; }",
+      "headings": [
+        {
+          "id": "precision",
+          "text": "Retain world precision",
+          "level": 2
+        },
+        {
+          "id": "origin",
+          "text": "Floating origin",
+          "level": 2
+        },
+        {
+          "id": "frames",
+          "text": "Body or large frame?",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "code-2-L1",
+        "code-2-L2",
+        "code-2-L3",
+        "code-2-L4",
+        "code-2-L5"
+      ],
+      "searchSections": [
+        {
+          "anchor": "precision",
+          "start": 25,
+          "end": 842
+        },
+        {
+          "anchor": "origin",
+          "start": 861,
+          "end": 1449
+        },
+        {
+          "anchor": "frames",
+          "start": 1473,
+          "end": 1778
+        }
+      ],
+      "languages": [
+        "cpp"
+      ],
+      "code": "const DVec3 origin = cameraWorldPosition;\nconst Mat3x4 model = cameraRelativeMatrix(entityWorldTransform, origin);\nconst Mat4 view = viewMatrix(Vec3::zero(), Quat(cameraWorldRotation));\nconst Aabb bounds = toCameraRelativeBounds(entityWorldBounds, origin);\nif (needsRebase(cameraWorldPosition, origin)) {\n    const DVec3 newOrigin = snapOrigin(cameraWorldPosition);\n    for (Vec3& p : cachedRelativePositions) p = rebase(p, origin, newOrigin);\n    origin = newOrigin;\n}",
+      "assets": [],
+      "links": [
+        "#/en/transforms/rigid",
+        "#/en/batch"
+      ],
+      "kind": "guide"
+    },
+    {
+      "id": "licenses",
+      "title": "Licenses",
+      "description": "CySkalyr, CySokl and documentation reader terms.",
+      "section": "CySkalyr",
+      "order": 110,
+      "revision": "1",
+      "parent": "overview",
+      "locale": "en",
+      "html": "<h2 id=\"library\">CySkalyr<a class=\"heading-anchor\" href=\"#/en/licenses/library\" aria-label=\"Link to CySkalyr\">#</a></h2><p>CySkalyr is distributed under the MIT license. Copyright (c) 2026 MrMybal CyberAlien.\nKeep the copyright and permission notice with copies or substantial portions of the software.\nThe software is provided without warranty. The complete terms are included as\nCySkalyr-MIT.txt.</p>\n<h2 id=\"components\">Components<a class=\"heading-anchor\" href=\"#/en/licenses/components\" aria-label=\"Link to Components\">#</a></h2><table>\n<thead>\n<tr>\n<th>Library / source</th>\n<th>License / text</th>\n<th>Use / scope</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><a href=\"https://github.com/MrMybal/CySokl\" target=\"_blank\" rel=\"noopener noreferrer\">CySokl 0.2+</a></td>\n<td>MIT notice</td>\n<td>Required first-party C++ foundation; installed separately, not vendored.</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/MrMybal/CyDoc\" target=\"_blank\" rel=\"noopener noreferrer\">CyDoc 0.2.0</a></td>\n<td>MIT notice</td>\n<td>This documentation reader and generation tools; not a CySkalyr runtime dependency.</td>\n</tr>\n</tbody></table>\n<p>The C++ library has no other third-party library dependency. CyDoc&#39;s Markdown/highlighting and\nbundling tools run at generation time. No optional media module is enabled in this manual and\nThree.js is not part of this reader. The component table is an index; full license texts remain authoritative.</p>\n",
+      "text": "CySkalyr # CySkalyr is distributed under the MIT license. Copyright (c) 2026 MrMybal CyberAlien. Keep the copyright and permission notice with copies or substantial portions of the software. The software is provided without warranty. The complete terms are included as CySkalyr-MIT.txt. Components # Library / source License / text Use / scope CySokl 0.2+ MIT notice Required first-party C++ foundation; installed separately, not vendored. CyDoc 0.2.0 MIT notice This documentation reader and generation tools; not a CySkalyr runtime dependency. The C++ library has no other third-party library dependency. CyDoc's Markdown/highlighting and bundling tools run at generation time. No optional media module is enabled in this manual and Three.js is not part of this reader. The component table is an index; full license texts remain authoritative.",
+      "headings": [
+        {
+          "id": "library",
+          "text": "CySkalyr",
+          "level": 2
+        },
+        {
+          "id": "components",
+          "text": "Components",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "library",
+          "start": 11,
+          "end": 286
+        },
+        {
+          "anchor": "components",
+          "start": 300,
+          "end": 845
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [
+        "https://github.com/MrMybal/CySokl",
+        "https://github.com/MrMybal/CyDoc"
+      ],
+      "kind": "guide"
+    },
+    {
+      "id": "overview",
+      "title": "CySkalyr",
+      "description": "Deterministic mathematics for the Cyngine ecosystem.",
+      "section": "CySkalyr",
+      "order": 0,
+      "revision": "1",
+      "locale": "en",
+      "html": "<p>CySkalyr 0.10.0 is a C++20 mathematics library for engine developers. It supplies vectors,\nrotations, matrices, geometric queries, large world coordinates and SIMD array operations.\nIts only library dependency is CySokl 0.2 or later. It uses no allocation, exceptions or RTTI.</p>\n<h2 id=\"start\">Start here<a class=\"heading-anchor\" href=\"#/en/overview/start\" aria-label=\"Link to Start here\">#</a></h2><ol>\n<li><a href=\"#/en/quickstart\">Build and integrate the library</a>.</li>\n<li>Learn the fixed <a href=\"#/en/conventions\">coordinate conventions</a>.</li>\n<li>Choose <a href=\"#/en/transforms\">local and world transform types</a>.</li>\n<li>Keep <a href=\"#/en/determinism\">reproducible computations</a> consistent across modules.</li>\n</ol>\n<p>The library uses a left-handed frame: +X forward, +Y right, +Z up; one unit is one centimetre.\nMatrices multiply column vectors and <code>parent * local</code> applies the local transform first.</p>\n<h2 id=\"tasks\">Choose a task<a class=\"heading-anchor\" href=\"#/en/overview/tasks\" aria-label=\"Link to Choose a task\">#</a></h2><table>\n<thead>\n<tr>\n<th>Task</th>\n<th>Guide</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Place objects and rigid bodies</td>\n<td><a href=\"#/en/transforms\">Transforms</a></td>\n</tr>\n<tr>\n<td>Render far from the origin</td>\n<td><a href=\"#/en/large-worlds\">Large worlds</a></td>\n</tr>\n<tr>\n<td>Cull or transform arrays</td>\n<td><a href=\"#/en/batch\">Batch operations</a></td>\n</tr>\n<tr>\n<td>Cast rays and query shapes</td>\n<td><a href=\"#/en/geometry\">Geometry</a></td>\n</tr>\n<tr>\n<td>Generate repeatable content</td>\n<td><a href=\"#/en/random-extras\">Randomness and extras</a></td>\n</tr>\n<tr>\n<td>Find the right header</td>\n<td><a href=\"#/en/api\">Public API map</a></td>\n</tr>\n<tr>\n<td>Resolve an integration problem</td>\n<td><a href=\"#/en/troubleshooting\">Troubleshooting</a></td>\n</tr>\n</tbody></table>\n<h2 id=\"version\">Version and compatibility<a class=\"heading-anchor\" href=\"#/en/overview/version\" aria-label=\"Link to Version and compatibility\">#</a></h2><p>During the 0.x series, a minor version may change the API, ABI or result bits. Version 0.10.0\nchanges two results introduced in 0.9.0: world rigid bounds and the f64 local-point transform.\nRead the <a href=\"https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md\" target=\"_blank\" rel=\"noopener noreferrer\">version history</a> before updating.\nSee <a href=\"#/en/troubleshooting/platforms\">platform limits</a> and <a href=\"#/en/licenses\">licenses</a>.</p>\n",
+      "text": "CySkalyr 0.10.0 is a C++20 mathematics library for engine developers. It supplies vectors, rotations, matrices, geometric queries, large world coordinates and SIMD array operations. Its only library dependency is CySokl 0.2 or later. It uses no allocation, exceptions or RTTI. Start here # Build and integrate the library . Learn the fixed coordinate conventions . Choose local and world transform types . Keep reproducible computations consistent across modules. The library uses a left-handed frame: +X forward, +Y right, +Z up; one unit is one centimetre. Matrices multiply column vectors and parent * local applies the local transform first. Choose a task # Task Guide Place objects and rigid bodies Transforms Render far from the origin Large worlds Cull or transform arrays Batch operations Cast rays and query shapes Geometry Generate repeatable content Randomness and extras Find the right header Public API map Resolve an integration problem Troubleshooting Version and compatibility # During the 0.x series, a minor version may change the API, ABI or result bits. Version 0.10.0 changes two results introduced in 0.9.0: world rigid bounds and the f64 local-point transform. Read the version history before updating. See platform limits and licenses .",
+      "headings": [
+        {
+          "id": "start",
+          "text": "Start here",
+          "level": 2
+        },
+        {
+          "id": "tasks",
+          "text": "Choose a task",
+          "level": 2
+        },
+        {
+          "id": "version",
+          "text": "Version and compatibility",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "start",
+          "start": 290,
+          "end": 645
+        },
+        {
+          "anchor": "tasks",
+          "start": 662,
+          "end": 966
+        },
+        {
+          "anchor": "version",
+          "start": 995,
+          "end": 1260
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [
+        "#/en/quickstart",
+        "#/en/conventions",
+        "#/en/transforms",
+        "#/en/determinism",
+        "#/en/transforms",
+        "#/en/large-worlds",
+        "#/en/batch",
+        "#/en/geometry",
+        "#/en/random-extras",
+        "#/en/api",
+        "#/en/troubleshooting",
+        "https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md",
+        "#/en/troubleshooting/platforms",
+        "#/en/licenses"
+      ],
+      "kind": "guide"
+    },
+    {
+      "id": "quickstart",
+      "title": "Build and integrate",
+      "description": "Build CySkalyr and link a CMake consumer.",
+      "section": "CySkalyr",
+      "order": 10,
+      "revision": "1",
+      "parent": "overview",
+      "locale": "en",
+      "html": "<h2 id=\"requirements\">Requirements<a class=\"heading-anchor\" href=\"#/en/quickstart/requirements\" aria-label=\"Link to Requirements\">#</a></h2><p>Use a C++20 compiler and CMake 3.24+. The helper scripts require Python 3.10+ and use Ninja\nwhen available. Install CySokl 0.2+ or place its checkout next to CySkalyr. Windows scripts\nload the Visual Studio 2022 developer environment automatically when needed.</p>\n<h2 id=\"build\">Build from source<a class=\"heading-anchor\" href=\"#/en/quickstart/build\" aria-label=\"Link to Build from source\">#</a></h2><div class=\"code-block\"><div class=\"code-toolbar\"><span>sh</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-bash\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token function\">git</span> clone https://github.com/MrMybal/CySokl.git</span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token function\">git</span> clone https://github.com/MrMybal/CySkalyr.git</span><span class=\"code-line\" id=\"L3\" data-line=\"3\"><span class=\"token builtin class-name\">cd</span> CySkalyr</span><span class=\"code-line\" id=\"L4\" data-line=\"4\">python scripts/build.py --install-prefix build/install</span></code></pre></div><p>The script finds a compatible sibling CySokl installation, or builds a matching dependency\ninside CySkalyr&#39;s own <code>build/deps/</code>. It builds Release, runs the tests and installs the library.\nFor an existing CySokl package, add <code>--cysokl-prefix</code> followed by its prefix directory.</p>\n<p>For shared libraries use <code>--shared --install-prefix build/install-shared</code>. Both libraries\nmust be shared in that configuration. For Android ARM64, use <code>python scripts/build_android.py</code>\nwith an NDK installation; <code>--run-tests</code> needs a connected device. It is not a desktop test run.</p>\n<h2 id=\"cmake\">Link your application<a class=\"heading-anchor\" href=\"#/en/quickstart/cmake\" aria-label=\"Link to Link your application\">#</a></h2><p>Add both installed prefixes to your application&#39;s <code>CMAKE_PREFIX_PATH</code>:</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>cmake</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-cmake\"><span class=\"code-line\" id=\"code-2-L1\" data-line=\"1\"><span class=\"token keyword\">find_package</span><span class=\"token punctuation\">(</span>CySkalyr <span class=\"token number\">0.10</span> CONFIG REQUIRED<span class=\"token punctuation\">)</span></span><span class=\"code-line\" id=\"code-2-L2\" data-line=\"2\"><span class=\"token keyword\">target_link_libraries</span><span class=\"token punctuation\">(</span>app <span class=\"token namespace\">PRIVATE</span> <span class=\"token inserted class-name\">CySkalyr::CySkalyr</span><span class=\"token punctuation\">)</span></span></code></pre></div><p>The target propagates C++20, includes, CySokl and the floating-point contraction option.\nDeploy shared libraries alongside your application as required by the target platform. Keep\none copy of each library in the process. Do not mix static and shared variants.</p>\n<h2 id=\"first-calculation\">First calculation<a class=\"heading-anchor\" href=\"#/en/quickstart/first-calculation\" aria-label=\"Link to First calculation\">#</a></h2><div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"code-3-L1\" data-line=\"1\"><span class=\"token macro property\"><span class=\"token directive-hash\">#</span><span class=\"token directive keyword\">include</span> <span class=\"token string\">&lt;cyskalyr/CySkalyr.h></span></span></span><span class=\"code-line\" id=\"code-3-L2\" data-line=\"2\"> </span><span class=\"code-line\" id=\"code-3-L3\" data-line=\"3\"><span class=\"token keyword\">int</span> <span class=\"token function\">main</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span> <span class=\"token punctuation\">{</span></span><span class=\"code-line\" id=\"code-3-L4\" data-line=\"4\">    <span class=\"token keyword\">using</span> <span class=\"token keyword\">namespace</span> cyskalyr<span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-3-L5\" data-line=\"5\">    <span class=\"token keyword\">static_assert</span><span class=\"token punctuation\">(</span><span class=\"token function\">cross</span><span class=\"token punctuation\">(</span><span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">forward</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">right</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span> <span class=\"token operator\">==</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">up</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-3-L6\" data-line=\"6\">    <span class=\"token keyword\">const</span> Quat yaw <span class=\"token operator\">=</span> <span class=\"token function\">toQuat</span><span class=\"token punctuation\">(</span><span class=\"token class-name\">Rotator</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">fromDegrees</span><span class=\"token punctuation\">(</span><span class=\"token number\">0.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">90.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-3-L7\" data-line=\"7\">    <span class=\"token keyword\">const</span> Vec3 direction <span class=\"token operator\">=</span> <span class=\"token function\">rotate</span><span class=\"token punctuation\">(</span>yaw<span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">forward</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-3-L8\" data-line=\"8\">    <span class=\"token keyword\">return</span> <span class=\"token function\">nearlyEqual</span><span class=\"token punctuation\">(</span>direction<span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">right</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">,</span> <span class=\"token number\">1.0e-6f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">)</span> <span class=\"token operator\">?</span> <span class=\"token number\">0</span> <span class=\"token operator\">:</span> <span class=\"token number\">1</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-3-L9\" data-line=\"9\"><span class=\"token punctuation\">}</span></span></code></pre></div><p>This returns zero when a positive yaw turns forward toward the right. Continue with\n<a href=\"#/en/conventions\">conventions</a> and <a href=\"#/en/transforms/composition\">transform composition</a>.</p>\n",
+      "text": "Requirements # Use a C++20 compiler and CMake 3.24+. The helper scripts require Python 3.10+ and use Ninja when available. Install CySokl 0.2+ or place its checkout next to CySkalyr. Windows scripts load the Visual Studio 2022 developer environment automatically when needed. Build from source # sh Copy git clone https://github.com/MrMybal/CySokl.git git clone https://github.com/MrMybal/CySkalyr.git cd CySkalyr python scripts/build.py --install-prefix build/install The script finds a compatible sibling CySokl installation, or builds a matching dependency inside CySkalyr's own build/deps/ . It builds Release, runs the tests and installs the library. For an existing CySokl package, add --cysokl-prefix followed by its prefix directory. For shared libraries use --shared --install-prefix build/install-shared . Both libraries must be shared in that configuration. For Android ARM64, use python scripts/build_android.py with an NDK installation; --run-tests needs a connected device. It is not a desktop test run. Link your application # Add both installed prefixes to your application's CMAKE_PREFIX_PATH : cmake Copy find_package ( CySkalyr 0.10 CONFIG REQUIRED ) target_link_libraries ( app PRIVATE CySkalyr::CySkalyr ) The target propagates C++20, includes, CySokl and the floating-point contraction option. Deploy shared libraries alongside your application as required by the target platform. Keep one copy of each library in the process. Do not mix static and shared variants. First calculation # cpp Copy # include <cyskalyr/CySkalyr.h> int main ( ) { using namespace cyskalyr ; static_assert ( cross ( Vec3 :: forward ( ) , Vec3 :: right ( ) ) == Vec3 :: up ( ) ) ; const Quat yaw = toQuat ( Rotator :: fromDegrees ( 0.0f , 90.0f , 0.0f ) ) ; const Vec3 direction = rotate ( yaw , Vec3 :: forward ( ) ) ; return nearlyEqual ( direction , Vec3 :: right ( ) , 1.0e-6f , 0.0f ) ? 0 : 1 ; } This returns zero when a positive yaw turns forward toward the right. Continue with conventions and transform composition . git clone https://github.com/MrMybal/CySokl.git git clone https://github.com/MrMybal/CySkalyr.git cd CySkalyr python scripts/build.py --install-prefix build/install find_package(CySkalyr 0.10 CONFIG REQUIRED) target_link_libraries(app PRIVATE CySkalyr::CySkalyr) #include <cyskalyr/CySkalyr.h> int main() { using namespace cyskalyr; static_assert(cross(Vec3::forward(), Vec3::right()) == Vec3::up()); const Quat yaw = toQuat(Rotator::fromDegrees(0.0f, 90.0f, 0.0f)); const Vec3 direction = rotate(yaw, Vec3::forward()); return nearlyEqual(direction, Vec3::right(), 1.0e-6f, 0.0f) ? 0 : 1; }",
+      "headings": [
+        {
+          "id": "requirements",
+          "text": "Requirements",
+          "level": 2
+        },
+        {
+          "id": "build",
+          "text": "Build from source",
+          "level": 2
+        },
+        {
+          "id": "cmake",
+          "text": "Link your application",
+          "level": 2
+        },
+        {
+          "id": "first-calculation",
+          "text": "First calculation",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "code-2-L1",
+        "code-2-L2",
+        "code-3-L1",
+        "code-3-L2",
+        "code-3-L3",
+        "code-3-L4",
+        "code-3-L5",
+        "code-3-L6",
+        "code-3-L7",
+        "code-3-L8",
+        "code-3-L9"
+      ],
+      "searchSections": [
+        {
+          "anchor": "requirements",
+          "start": 15,
+          "end": 275
+        },
+        {
+          "anchor": "build",
+          "start": 296,
+          "end": 1017
+        },
+        {
+          "anchor": "cmake",
+          "start": 1042,
+          "end": 1487
+        },
+        {
+          "anchor": "first-calculation",
+          "start": 1508,
+          "end": 2023
+        }
+      ],
+      "languages": [
+        "bash",
+        "cmake",
+        "cpp"
+      ],
+      "code": "git clone https://github.com/MrMybal/CySokl.git\ngit clone https://github.com/MrMybal/CySkalyr.git\ncd CySkalyr\npython scripts/build.py --install-prefix build/install\nfind_package(CySkalyr 0.10 CONFIG REQUIRED)\ntarget_link_libraries(app PRIVATE CySkalyr::CySkalyr)\n#include <cyskalyr/CySkalyr.h>\n\nint main() {\n    using namespace cyskalyr;\n    static_assert(cross(Vec3::forward(), Vec3::right()) == Vec3::up());\n    const Quat yaw = toQuat(Rotator::fromDegrees(0.0f, 90.0f, 0.0f));\n    const Vec3 direction = rotate(yaw, Vec3::forward());\n    return nearlyEqual(direction, Vec3::right(), 1.0e-6f, 0.0f) ? 0 : 1;\n}",
+      "assets": [],
+      "links": [
+        "#/en/conventions",
+        "#/en/transforms/composition"
+      ],
+      "kind": "guide"
+    },
+    {
+      "id": "random-extras",
+      "title": "Randomness, colors and curves",
+      "description": "Generate repeatable samples and use compact numeric helpers.",
+      "section": "CySkalyr",
+      "order": 80,
+      "revision": "1",
+      "parent": "overview",
+      "locale": "en",
+      "html": "<h2 id=\"random\">Reproducible samples<a class=\"heading-anchor\" href=\"#/en/random-extras/random\" aria-label=\"Link to Reproducible samples\">#</a></h2><p>Pass a CySokl generator (<code>Pcg32</code> or <code>Xoshiro256</code>) to <code>random/Distributions.h</code>. Each generator\nowns its state: give each thread or system its own instance, with an explicit seed. Reproducible\nresults also require the same call order; a seed alone does not make concurrent sharing safe.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"L1\" data-line=\"1\">cysokl<span class=\"token double-colon punctuation\">::</span>Pcg32 <span class=\"token function\">rng</span><span class=\"token punctuation\">(</span><span class=\"token number\">42</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token keyword\">const</span> Vec3 direction <span class=\"token operator\">=</span> <span class=\"token function\">inCone</span><span class=\"token punctuation\">(</span>rng<span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">up</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">,</span> <span class=\"token function\">radians</span><span class=\"token punctuation\">(</span><span class=\"token number\">25.0f</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span></code></pre></div><p>The distribution API covers uniform, normal and exponential samples, directions, rotations,\npoints in shapes, shuffle and weighted choice. <code>random/Sequences.h</code> supplies stateless counter\nhashes and Halton sequences. Standard <code>&lt;random&gt;</code> distributions are outside CySkalyr&#39;s bit contract.</p>\n<h2 id=\"colors\">Colors and storage<a class=\"heading-anchor\" href=\"#/en/random-extras/colors\" aria-label=\"Link to Colors and storage\">#</a></h2><p><code>Color</code> stores linear f32 components; <code>Color8</code> stores sRGB bytes. Use the supplied conversions\nwhen crossing that boundary rather than treating linear and sRGB values as interchangeable.\nFor whole images, consider a precomputed conversion table instead of evaluating a power for\neach component. <code>Half</code>, <code>HalfVec2/3/4</code> pack half-precision values; this reduces storage, not\ncalculation error. Keep f32 or f64 for calculations needing that precision.</p>\n<h2 id=\"curves\">Curves and packing<a class=\"heading-anchor\" href=\"#/en/random-extras/curves\" aria-label=\"Link to Curves and packing\">#</a></h2><p><code>extra/Curves.h</code> provides easing, Bezier, Hermite and Catmull-Rom functions. <code>extra/Packing.h</code>\nprovides compact encodings for engine data. Respect the input range and normalization contract\nof the chosen function; retain original values when a quantized round trip is insufficient.\nThe library supplies mathematical helpers, not an animation state machine or curve asset system.</p>\n",
+      "text": "Reproducible samples # Pass a CySokl generator ( Pcg32 or Xoshiro256 ) to random/Distributions.h . Each generator owns its state: give each thread or system its own instance, with an explicit seed. Reproducible results also require the same call order; a seed alone does not make concurrent sharing safe. cpp Copy cysokl :: Pcg32 rng ( 42 ) ; const Vec3 direction = inCone ( rng , Vec3 :: up ( ) , radians ( 25.0f ) ) ; The distribution API covers uniform, normal and exponential samples, directions, rotations, points in shapes, shuffle and weighted choice. random/Sequences.h supplies stateless counter hashes and Halton sequences. Standard <random> distributions are outside CySkalyr's bit contract. Colors and storage # Color stores linear f32 components; Color8 stores sRGB bytes. Use the supplied conversions when crossing that boundary rather than treating linear and sRGB values as interchangeable. For whole images, consider a precomputed conversion table instead of evaluating a power for each component. Half , HalfVec2/3/4 pack half-precision values; this reduces storage, not calculation error. Keep f32 or f64 for calculations needing that precision. Curves and packing # extra/Curves.h provides easing, Bezier, Hermite and Catmull-Rom functions. extra/Packing.h provides compact encodings for engine data. Respect the input range and normalization contract of the chosen function; retain original values when a quantized round trip is insufficient. The library supplies mathematical helpers, not an animation state machine or curve asset system. cysokl::Pcg32 rng(42); const Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));",
+      "headings": [
+        {
+          "id": "random",
+          "text": "Reproducible samples",
+          "level": 2
+        },
+        {
+          "id": "colors",
+          "text": "Colors and storage",
+          "level": 2
+        },
+        {
+          "id": "curves",
+          "text": "Curves and packing",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2"
+      ],
+      "searchSections": [
+        {
+          "anchor": "random",
+          "start": 23,
+          "end": 702
+        },
+        {
+          "anchor": "colors",
+          "start": 724,
+          "end": 1164
+        },
+        {
+          "anchor": "curves",
+          "start": 1186,
+          "end": 1560
+        }
+      ],
+      "languages": [
+        "cpp"
+      ],
+      "code": "cysokl::Pcg32 rng(42);\nconst Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));",
+      "assets": [],
+      "links": [],
+      "kind": "guide"
+    },
+    {
+      "id": "transforms",
+      "title": "Vectors and transforms",
+      "description": "Choose precision and compose local, rigid and world poses.",
+      "section": "CySkalyr",
+      "order": 30,
+      "revision": "1",
+      "parent": "overview",
+      "locale": "en",
+      "html": "<h2 id=\"types\">Choose a type<a class=\"heading-anchor\" href=\"#/en/transforms/types\" aria-label=\"Link to Choose a type\">#</a></h2><table>\n<thead>\n<tr>\n<th>Type</th>\n<th>Use</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>Vec2/3/4</code>, <code>DVec2/3/4</code></td>\n<td>f32 / f64 vectors</td>\n</tr>\n<tr>\n<td><code>Quat</code>, <code>DQuat</code></td>\n<td>Unit rotations</td>\n</tr>\n<tr>\n<td><code>Transform</code>, <code>DTransform</code></td>\n<td>Translation, rotation, scale</td>\n</tr>\n<tr>\n<td><code>RigidTransform</code>, <code>DRigidTransform</code></td>\n<td>Translation and rotation, no scale</td>\n</tr>\n<tr>\n<td><code>WorldRigidTransform</code></td>\n<td>f64 translation, f32 rotation (48 bytes)</td>\n</tr>\n<tr>\n<td><code>Mat3</code>, <code>Mat4</code>, <code>Mat3x4</code></td>\n<td>Linear, homogeneous and affine matrices</td>\n</tr>\n</tbody></table>\n<p>Use <code>normalizeOr(v, fallback)</code> on potentially degenerate data. <code>normalize(v)</code> asserts when the\nvector cannot be normalized. <code>Quat::fromAxisAngle</code> requires a unit axis. Prefer <code>tryInverse</code>\nwhen a matrix may be singular, and inspect its <code>cysokl::Result</code> before using the value.</p>\n<h2 id=\"composition\">Compose a hierarchy<a class=\"heading-anchor\" href=\"#/en/transforms/composition\" aria-label=\"Link to Compose a hierarchy\">#</a></h2><div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copy</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token keyword\">const</span> Quat yaw <span class=\"token operator\">=</span> <span class=\"token function\">toQuat</span><span class=\"token punctuation\">(</span><span class=\"token class-name\">Rotator</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">fromDegrees</span><span class=\"token punctuation\">(</span><span class=\"token number\">0.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">90.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token keyword\">const</span> Transform parent<span class=\"token punctuation\">{</span>Vec3<span class=\"token punctuation\">{</span><span class=\"token number\">1000.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">,</span> yaw<span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">one</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L3\" data-line=\"3\"><span class=\"token keyword\">const</span> Transform local<span class=\"token punctuation\">{</span>Vec3<span class=\"token punctuation\">{</span><span class=\"token number\">200.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">50.0f</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">,</span> <span class=\"token class-name\">Quat</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">identity</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">one</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L4\" data-line=\"4\"><span class=\"token keyword\">const</span> Transform world <span class=\"token operator\">=</span> parent <span class=\"token operator\">*</span> local<span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L5\" data-line=\"5\"><span class=\"token keyword\">const</span> Vec3 point <span class=\"token operator\">=</span> <span class=\"token function\">transformPoint</span><span class=\"token punctuation\">(</span>world<span class=\"token punctuation\">,</span> Vec3<span class=\"token punctuation\">{</span><span class=\"token number\">100.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span></code></pre></div><p>Scale applies first, then rotation, then translation. A nonuniform parent scale with a rotated\nchild can create shear: use matrix composition (<code>Mat3x4</code>) when the exact affine result matters.\n<code>inverse(Transform)</code> represents the inverse only with uniform scale; <code>inverseTransformPoint</code>\nperforms the inverse operation directly, provided the scale is invertible.</p>\n<h2 id=\"rigid\">Rigid bodies and frames<a class=\"heading-anchor\" href=\"#/en/transforms/rigid\" aria-label=\"Link to Rigid bodies and frames\">#</a></h2><p>Prefer <code>relativeTo(child, parent)</code> to <code>inverse(parent) * child</code>: it subtracts translations\nbefore rotating. Products do not renormalize quaternions. Call <code>normalized()</code> where your\nintegrator needs it, or <code>normalizedOr(pose, fallback)</code> for untrusted pose data.</p>\n<p>Use <code>WorldRigidTransform</code> for a small body far from the origin. A large frame needs f64 rotation:\nprepare <code>const DRigidTransform frame = body.widened();</code>, then compose <code>frame * local</code> or call\n<code>relativeToFrame(world, frame)</code> to preserve f64 translations. <code>relativeTo</code> instead returns an\nf32 local pose. There is no inverse world rigid pose; use relative or inverse-point operations.</p>\n<p>For many points, prepare <code>pose.toMat3x4()</code> once. Its scalar point transform and batch transform\nagree bit for bit; the quaternion and matrix paths may round differently.</p>\n",
+      "text": "Choose a type # Type Use Vec2/3/4 , DVec2/3/4 f32 / f64 vectors Quat , DQuat Unit rotations Transform , DTransform Translation, rotation, scale RigidTransform , DRigidTransform Translation and rotation, no scale WorldRigidTransform f64 translation, f32 rotation (48 bytes) Mat3 , Mat4 , Mat3x4 Linear, homogeneous and affine matrices Use normalizeOr(v, fallback) on potentially degenerate data. normalize(v) asserts when the vector cannot be normalized. Quat::fromAxisAngle requires a unit axis. Prefer tryInverse when a matrix may be singular, and inspect its cysokl::Result before using the value. Compose a hierarchy # cpp Copy const Quat yaw = toQuat ( Rotator :: fromDegrees ( 0.0f , 90.0f , 0.0f ) ) ; const Transform parent { Vec3 { 1000.0f , 0.0f , 0.0f } , yaw , Vec3 :: one ( ) } ; const Transform local { Vec3 { 200.0f , 0.0f , 50.0f } , Quat :: identity ( ) , Vec3 :: one ( ) } ; const Transform world = parent * local ; const Vec3 point = transformPoint ( world , Vec3 { 100.0f , 0.0f , 0.0f } ) ; Scale applies first, then rotation, then translation. A nonuniform parent scale with a rotated child can create shear: use matrix composition ( Mat3x4 ) when the exact affine result matters. inverse(Transform) represents the inverse only with uniform scale; inverseTransformPoint performs the inverse operation directly, provided the scale is invertible. Rigid bodies and frames # Prefer relativeTo(child, parent) to inverse(parent) * child : it subtracts translations before rotating. Products do not renormalize quaternions. Call normalized() where your integrator needs it, or normalizedOr(pose, fallback) for untrusted pose data. Use WorldRigidTransform for a small body far from the origin. A large frame needs f64 rotation: prepare const DRigidTransform frame = body.widened(); , then compose frame * local or call relativeToFrame(world, frame) to preserve f64 translations. relativeTo instead returns an f32 local pose. There is no inverse world rigid pose; use relative or inverse-point operations. For many points, prepare pose.toMat3x4() once. Its scalar point transform and batch transform agree bit for bit; the quaternion and matrix paths may round differently. const Quat yaw = toQuat(Rotator::fromDegrees(0.0f, 90.0f, 0.0f)); const Transform parent{Vec3{1000.0f, 0.0f, 0.0f}, yaw, Vec3::one()}; const Transform local{Vec3{200.0f, 0.0f, 50.0f}, Quat::identity(), Vec3::one()}; const Transform world = parent * local; const Vec3 point = transformPoint(world, Vec3{100.0f, 0.0f, 0.0f});",
+      "headings": [
+        {
+          "id": "types",
+          "text": "Choose a type",
+          "level": 2
+        },
+        {
+          "id": "composition",
+          "text": "Compose a hierarchy",
+          "level": 2
+        },
+        {
+          "id": "rigid",
+          "text": "Rigid bodies and frames",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5"
+      ],
+      "searchSections": [
+        {
+          "anchor": "types",
+          "start": 16,
+          "end": 599
+        },
+        {
+          "anchor": "composition",
+          "start": 622,
+          "end": 1365
+        },
+        {
+          "anchor": "rigid",
+          "start": 1392,
+          "end": 2185
+        }
+      ],
+      "languages": [
+        "cpp"
+      ],
+      "code": "const Quat yaw = toQuat(Rotator::fromDegrees(0.0f, 90.0f, 0.0f));\nconst Transform parent{Vec3{1000.0f, 0.0f, 0.0f}, yaw, Vec3::one()};\nconst Transform local{Vec3{200.0f, 0.0f, 50.0f}, Quat::identity(), Vec3::one()};\nconst Transform world = parent * local;\nconst Vec3 point = transformPoint(world, Vec3{100.0f, 0.0f, 0.0f});",
+      "assets": [],
+      "links": [],
+      "kind": "guide"
+    },
+    {
+      "id": "troubleshooting",
+      "title": "Troubleshooting and limits",
+      "description": "Resolve build, precision, assertion and platform issues.",
+      "section": "CySkalyr",
+      "order": 100,
+      "revision": "1",
+      "parent": "overview",
+      "locale": "en",
+      "html": "<h2 id=\"build\">Build or link fails<a class=\"heading-anchor\" href=\"#/en/troubleshooting/build\" aria-label=\"Link to Build or link fails\">#</a></h2><table>\n<thead>\n<tr>\n<th>Symptom</th>\n<th>Check and remedy</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>CySokl package not found</td>\n<td>Set <code>--cysokl-prefix</code> or add both installed prefixes to <code>CMAKE_PREFIX_PATH</code>.</td>\n</tr>\n<tr>\n<td>MSVC runtime mismatch</td>\n<td>Use a matching Debug/Release dependency; the helper builds missing variants in <code>build/deps/</code>.</td>\n</tr>\n<tr>\n<td>Shared configuration rejected</td>\n<td>Build CySokl shared too; keep one flavor per process.</td>\n</tr>\n<tr>\n<td>Ambiguous <code>sin</code> or <code>sqrt</code></td>\n<td>Qualify the call with <code>cyskalyr::</code>.</td>\n</tr>\n<tr>\n<td>C4324 with warnings as errors</td>\n<td>Reorder aligned members, or suppress padding warnings for your own target after review.</td>\n</tr>\n<tr>\n<td>Android cannot find packages</td>\n<td>Supply <code>CySkalyr_DIR</code> and <code>CySokl_DIR</code> explicitly under their installed <code>lib/cmake/</code> directories.</td>\n</tr>\n</tbody></table>\n<h2 id=\"values\">Incorrect or unstable values<a class=\"heading-anchor\" href=\"#/en/troubleshooting/values\" aria-label=\"Link to Incorrect or unstable values\">#</a></h2><p>Zero-vector normalization needs <code>normalizeOr</code>; unit-axis quaternion construction needs a\nnormalized axis. An empty <code>Aabb</code> has no useful centre. A radians/degrees mix or transposed\n<code>at(row, column)</code> arguments can compile correctly and still produce a wrong result.</p>\n<p>For divergent replay results, inspect floating-point flags in every calling module and avoid\nmixing Exact, Fused and <code>fast::</code> paths. For jitter far from the origin, keep f64 world positions\nand subtract the origin before conversion to f32. See <a href=\"#/en/determinism\">determinism</a> and\n<a href=\"#/en/large-worlds\">large worlds</a>.</p>\n<h2 id=\"platforms\">Platform and feature limits<a class=\"heading-anchor\" href=\"#/en/troubleshooting/platforms\" aria-label=\"Link to Platform and feature limits\">#</a></h2><p>The project&#39;s existing validation covers Windows x64 (MSVC, clang-cl), Linux x64 (GCC, Clang)\nand one Android ARM64 device. macOS has not been built; Windows ARM64 has only had syntax\nchecks. These are limits of validation, not a promise for every device or toolchain.</p>\n<p>There are no 32-bit or SVE kernels, batch skinning or batch quaternion kernels. Sweeps translate\nwithout rotation. Fast math gives up the exact-result contract. Performance varies with CPU,\ncompiler, workload and memory layout.</p>\n<p>Report a reproducible problem through the <a href=\"https://github.com/MrMybal/CySkalyr/issues\" target=\"_blank\" rel=\"noopener noreferrer\">issue tracker</a>,\nincluding library/dependency versions, compiler, flags and a small input case. Consult the\n<a href=\"https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md\" target=\"_blank\" rel=\"noopener noreferrer\">version history</a> for compatibility changes.</p>\n",
+      "text": "Build or link fails # Symptom Check and remedy CySokl package not found Set --cysokl-prefix or add both installed prefixes to CMAKE_PREFIX_PATH . MSVC runtime mismatch Use a matching Debug/Release dependency; the helper builds missing variants in build/deps/ . Shared configuration rejected Build CySokl shared too; keep one flavor per process. Ambiguous sin or sqrt Qualify the call with cyskalyr:: . C4324 with warnings as errors Reorder aligned members, or suppress padding warnings for your own target after review. Android cannot find packages Supply CySkalyr_DIR and CySokl_DIR explicitly under their installed lib/cmake/ directories. Incorrect or unstable values # Zero-vector normalization needs normalizeOr ; unit-axis quaternion construction needs a normalized axis. An empty Aabb has no useful centre. A radians/degrees mix or transposed at(row, column) arguments can compile correctly and still produce a wrong result. For divergent replay results, inspect floating-point flags in every calling module and avoid mixing Exact, Fused and fast:: paths. For jitter far from the origin, keep f64 world positions and subtract the origin before conversion to f32. See determinism and large worlds . Platform and feature limits # The project's existing validation covers Windows x64 (MSVC, clang-cl), Linux x64 (GCC, Clang) and one Android ARM64 device. macOS has not been built; Windows ARM64 has only had syntax checks. These are limits of validation, not a promise for every device or toolchain. There are no 32-bit or SVE kernels, batch skinning or batch quaternion kernels. Sweeps translate without rotation. Fast math gives up the exact-result contract. Performance varies with CPU, compiler, workload and memory layout. Report a reproducible problem through the issue tracker , including library/dependency versions, compiler, flags and a small input case. Consult the version history for compatibility changes.",
+      "headings": [
+        {
+          "id": "build",
+          "text": "Build or link fails",
+          "level": 2
+        },
+        {
+          "id": "values",
+          "text": "Incorrect or unstable values",
+          "level": 2
+        },
+        {
+          "id": "platforms",
+          "text": "Platform and feature limits",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "build",
+          "start": 22,
+          "end": 640
+        },
+        {
+          "anchor": "values",
+          "start": 672,
+          "end": 1203
+        },
+        {
+          "anchor": "platforms",
+          "start": 1234,
+          "end": 1922
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [
+        "#/en/determinism",
+        "#/en/large-worlds",
+        "https://github.com/MrMybal/CySkalyr/issues",
+        "https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md"
+      ],
+      "kind": "guide"
+    },
+    {
+      "id": "api",
+      "title": "Carte de l’API publique",
+      "description": "Trouver les en-têtes publics, erreurs, versions et règles de possession.",
+      "section": "CySkalyr",
+      "order": 90,
+      "sourceRevision": "1",
+      "parent": "overview",
+      "locale": "fr",
+      "html": "<h2 id=\"headers\">Inclusions<a class=\"heading-anchor\" href=\"#/fr/api/headers\" aria-label=\"Lien vers Inclusions\">#</a></h2><p>Utilisez <code>&lt;cyskalyr/CySkalyr.h&gt;</code> pour l’en-tête global, ou incluez seulement le module nécessaire.\nLes types et API mathématiques sont dans <code>cyskalyr</code> ; les alias scalaires et fonctions de\nfondation proviennent de CySokl.</p>\n<table>\n<thead>\n<tr>\n<th>Module sous <code>cyskalyr/</code></th>\n<th>Points d’entrée publics</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>core/</code></td>\n<td><code>Scalar.h</code>, <code>Math.h</code>, <code>FastMath.h</code>, <code>Angle.h</code>, <code>Approx.h</code>, <code>Constants.h</code>, <code>Errors.h</code>, <code>Version.h</code></td>\n</tr>\n<tr>\n<td><code>simd/</code></td>\n<td><code>Float4.h</code>, <code>Simd.h</code>, <code>ScalarRounding.h</code></td>\n</tr>\n<tr>\n<td><code>linear/</code></td>\n<td><code>Vec2/3/4.h</code>, <code>Quat.h</code>, <code>Rotator.h</code>, <code>Mat3.h</code>, <code>Mat4.h</code>, <code>Mat3x4.h</code>, <code>Transform.h</code>, <code>RigidTransform.h</code>, <code>DualQuat.h</code>, <code>Decomposition.h</code></td>\n</tr>\n<tr>\n<td><code>conventions/</code></td>\n<td><code>Projection.h</code>, <code>Screen.h</code>, <code>CoordinateSystems.h</code></td>\n</tr>\n<tr>\n<td><code>geom/</code></td>\n<td>En-têtes des formes, <code>Intersections.h</code>, <code>Sweeps.h</code>, <code>NormalCone.h</code></td>\n</tr>\n<tr>\n<td><code>lwc/</code></td>\n<td><code>WorldCoords.h</code>, <code>Sectors.h</code>, <code>WorldRigidTransform.h</code></td>\n</tr>\n<tr>\n<td><code>batch/</code></td>\n<td><code>Kernels.h</code>, <code>Dispatch.h</code></td>\n</tr>\n<tr>\n<td><code>random/</code></td>\n<td><code>Distributions.h</code>, <code>Sequences.h</code></td>\n</tr>\n<tr>\n<td><code>extra/</code></td>\n<td><code>Color.h</code>, <code>Half.h</code>, <code>Curves.h</code>, <code>Packing.h</code></td>\n</tr>\n</tbody></table>\n<p>Les en-têtes publics installés définissent surcharges et préconditions. Les outils <code>detail/</code>\net les types d’implémentation de <code>src/kernels/</code> ne sont pas des points d’extension applicatifs.</p>\n<h2 id=\"errors\">Erreurs et versions<a class=\"heading-anchor\" href=\"#/fr/api/errors\" aria-label=\"Lien vers Erreurs et versions\">#</a></h2><p>Les opérations <code>try</code> susceptibles d’échouer renvoient <code>cysokl::Result&lt;T&gt;</code>. Les erreurs mathématiques\noccupent 0x8100–0x81FF : <code>SingularMatrix</code>, <code>NonFiniteInput</code>, <code>DegenerateInput</code>, <code>NotNormalized</code>,\n<code>OutOfDomain</code>. Utilisez <code>isMathError</code> et <code>toString(MathError)</code> pour les classer. Les préconditions\nvérifiées en debug passent par le gestionnaire d’assertions CySokl ; les builds Release ne\nvalident pas toutes les entrées de l’appelant.</p>\n<p><code>kCySkalyrVersion</code> décrit les en-têtes, <code>linkedVersion()</code> la bibliothèque liée,\n<code>builtAgainstCySoklVersion()</code> sa dépendance et <code>versionString()</code> sa version affichable.\nComparez ces versions pour diagnostiquer un mélange d’installations.</p>\n<h2 id=\"ownership\">Possession et concurrence<a class=\"heading-anchor\" href=\"#/fr/api/ownership\" aria-label=\"Lien vers Possession et concurrence\">#</a></h2><p>Les types valeurs possèdent leurs composantes. Les vues empruntent le stockage de l’appelant.\nLes calculs inline sont sans état ; sélection et noyaux acceptent les appels concurrents.\nLes générateurs aléatoires nécessitent un état séparé ou une synchronisation par l’appelant.\nAlignez correctement les structures contenant <code>Quat</code> ou <code>Vec4</code> : leurs formes f32 sont alignées sur 16 octets.</p>\n",
+      "text": "Inclusions # Utilisez <cyskalyr/CySkalyr.h> pour l’en-tête global, ou incluez seulement le module nécessaire. Les types et API mathématiques sont dans cyskalyr ; les alias scalaires et fonctions de fondation proviennent de CySokl. Module sous cyskalyr/ Points d’entrée publics core/ Scalar.h , Math.h , FastMath.h , Angle.h , Approx.h , Constants.h , Errors.h , Version.h simd/ Float4.h , Simd.h , ScalarRounding.h linear/ Vec2/3/4.h , Quat.h , Rotator.h , Mat3.h , Mat4.h , Mat3x4.h , Transform.h , RigidTransform.h , DualQuat.h , Decomposition.h conventions/ Projection.h , Screen.h , CoordinateSystems.h geom/ En-têtes des formes, Intersections.h , Sweeps.h , NormalCone.h lwc/ WorldCoords.h , Sectors.h , WorldRigidTransform.h batch/ Kernels.h , Dispatch.h random/ Distributions.h , Sequences.h extra/ Color.h , Half.h , Curves.h , Packing.h Les en-têtes publics installés définissent surcharges et préconditions. Les outils detail/ et les types d’implémentation de src/kernels/ ne sont pas des points d’extension applicatifs. Erreurs et versions # Les opérations try susceptibles d’échouer renvoient cysokl::Result<T> . Les erreurs mathématiques occupent 0x8100–0x81FF : SingularMatrix , NonFiniteInput , DegenerateInput , NotNormalized , OutOfDomain . Utilisez isMathError et toString(MathError) pour les classer. Les préconditions vérifiées en debug passent par le gestionnaire d’assertions CySokl ; les builds Release ne valident pas toutes les entrées de l’appelant. kCySkalyrVersion décrit les en-têtes, linkedVersion() la bibliothèque liée, builtAgainstCySoklVersion() sa dépendance et versionString() sa version affichable. Comparez ces versions pour diagnostiquer un mélange d’installations. Possession et concurrence # Les types valeurs possèdent leurs composantes. Les vues empruntent le stockage de l’appelant. Les calculs inline sont sans état ; sélection et noyaux acceptent les appels concurrents. Les générateurs aléatoires nécessitent un état séparé ou une synchronisation par l’appelant. Alignez correctement les structures contenant Quat ou Vec4 : leurs formes f32 sont alignées sur 16 octets.",
+      "headings": [
+        {
+          "id": "headers",
+          "text": "Inclusions",
+          "level": 2
+        },
+        {
+          "id": "errors",
+          "text": "Erreurs et versions",
+          "level": 2
+        },
+        {
+          "id": "ownership",
+          "text": "Possession et concurrence",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "headers",
+          "start": 13,
+          "end": 1030
+        },
+        {
+          "anchor": "errors",
+          "start": 1053,
+          "end": 1704
+        },
+        {
+          "anchor": "ownership",
+          "start": 1733,
+          "end": 2116
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [],
+      "kind": "guide",
+      "revision": "023c1b0c5d0d"
+    },
+    {
+      "id": "batch",
+      "title": "Opérations par lots",
+      "description": "Transformer des tableaux, convertir les positions et utiliser les masques de visibilité.",
+      "section": "CySkalyr",
+      "order": 60,
+      "sourceRevision": "1",
+      "parent": "overview",
+      "locale": "fr",
+      "html": "<h2 id=\"layout\">Préparer les données<a class=\"heading-anchor\" href=\"#/fr/batch/layout\" aria-label=\"Lien vers Préparer les données\">#</a></h2><p>Incluez <code>cyskalyr/batch/Kernels.h</code>. Les vues par composante telles que <code>ConstVec3Soa</code> décrivent\ndes tableaux X, Y et Z séparés ; <code>Vec3Soa</code> décrit une sortie modifiable. Elles empruntent les\ntampons : l’appelant gère stockage, capacité et durée de vie. Respectez le contrat de recouvrement\nde chaque surcharge. Plusieurs opérations proposent aussi des surcharges sur tableaux contigus.</p>\n<p>La conversion de positions contiguës relatives à la caméra s’écrit :</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token function\">worldToCameraRelative</span><span class=\"token punctuation\">(</span>worldPositions<span class=\"token punctuation\">,</span> origin<span class=\"token punctuation\">,</span> relativePositions<span class=\"token punctuation\">,</span> count<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span></code></pre></div><p>L’entrée est un <code>const DVec3*</code>, la sortie un <code>Vec3*</code>, l’origine un <code>DVec3</code>. Chaque tampon\ncontient au moins <code>count</code> éléments. La soustraction reste en f64 puis est arrondie une fois en f32.</p>\n<h2 id=\"visibility\">Visibilité<a class=\"heading-anchor\" href=\"#/fr/batch/visibility\" aria-label=\"Lien vers Visibilité\">#</a></h2><p><code>cullAabbs</code> reçoit une <code>ConstAabbSoa</code> ; les éliminations par sphères et sphères/cônes acceptent\naussi <code>ConstFloat4Records</code>. <code>recordsOf(spheres)</code> ou <code>recordsOf(cones)</code> adapte les types publics\ncontigus sans copie. Une vue personnalisée fournit un pas en octets et quatre composantes flottantes.</p>\n<p>Allouez <code>(count + 63) / 64</code> mots pour le masque de visibilité <code>u64</code>. Le bit <code>i % 64</code> du mot\n<code>i / 64</code> représente l’élément <code>i</code> ; la valeur renvoyée compte les éléments visibles. Utilisez\n<code>visibilityToBytes</code> ou <code>visibleIndices</code> pour convertir le masque. Prévoyez la capacité maximale\ndocumentée de la sortie avant l’appel ; les noyaux n’allouent pas.</p>\n<h2 id=\"operations\">Choisir une opération<a class=\"heading-anchor\" href=\"#/fr/batch/operations\" aria-label=\"Lien vers Choisir une opération\">#</a></h2><p>L’API couvre les transformations de points et directions, les produits de matrices, la conversion\nrelative, les bornes de points et de plages, l’élimination par frustum et un rayon ou une boîte\ncontre de nombreuses boîtes. Elle ne propose pas de skinning ou d’opérations sur quaternions par lots.</p>\n<p>La sélection et les noyaux sont utilisables depuis plusieurs threads ; leurs tampons doivent\nrester valides et exempts d’accès concurrents incompatibles. Utilisez le <a href=\"#/fr/determinism/exact\">calcul Exact</a>\npour les résultats persistants ou rejoués. Les performances dépendent de la taille et du placement\nen mémoire ; alignez si possible les grands tampons par composante sur 64 octets. Pour quelques\néléments, une opération inline peut éviter le coût de sélection indirecte.</p>\n",
+      "text": "Préparer les données # Incluez cyskalyr/batch/Kernels.h . Les vues par composante telles que ConstVec3Soa décrivent des tableaux X, Y et Z séparés ; Vec3Soa décrit une sortie modifiable. Elles empruntent les tampons : l’appelant gère stockage, capacité et durée de vie. Respectez le contrat de recouvrement de chaque surcharge. Plusieurs opérations proposent aussi des surcharges sur tableaux contigus. La conversion de positions contiguës relatives à la caméra s’écrit : cpp Copier worldToCameraRelative ( worldPositions , origin , relativePositions , count ) ; L’entrée est un const DVec3* , la sortie un Vec3* , l’origine un DVec3 . Chaque tampon contient au moins count éléments. La soustraction reste en f64 puis est arrondie une fois en f32. Visibilité # cullAabbs reçoit une ConstAabbSoa ; les éliminations par sphères et sphères/cônes acceptent aussi ConstFloat4Records . recordsOf(spheres) ou recordsOf(cones) adapte les types publics contigus sans copie. Une vue personnalisée fournit un pas en octets et quatre composantes flottantes. Allouez (count + 63) / 64 mots pour le masque de visibilité u64 . Le bit i % 64 du mot i / 64 représente l’élément i ; la valeur renvoyée compte les éléments visibles. Utilisez visibilityToBytes ou visibleIndices pour convertir le masque. Prévoyez la capacité maximale documentée de la sortie avant l’appel ; les noyaux n’allouent pas. Choisir une opération # L’API couvre les transformations de points et directions, les produits de matrices, la conversion relative, les bornes de points et de plages, l’élimination par frustum et un rayon ou une boîte contre de nombreuses boîtes. Elle ne propose pas de skinning ou d’opérations sur quaternions par lots. La sélection et les noyaux sont utilisables depuis plusieurs threads ; leurs tampons doivent rester valides et exempts d’accès concurrents incompatibles. Utilisez le calcul Exact pour les résultats persistants ou rejoués. Les performances dépendent de la taille et du placement en mémoire ; alignez si possible les grands tampons par composante sur 64 octets. Pour quelques éléments, une opération inline peut éviter le coût de sélection indirecte. worldToCameraRelative(worldPositions, origin, relativePositions, count);",
+      "headings": [
+        {
+          "id": "layout",
+          "text": "Préparer les données",
+          "level": 2
+        },
+        {
+          "id": "visibility",
+          "text": "Visibilité",
+          "level": 2
+        },
+        {
+          "id": "operations",
+          "text": "Choisir une opération",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1"
+      ],
+      "searchSections": [
+        {
+          "anchor": "layout",
+          "start": 23,
+          "end": 747
+        },
+        {
+          "anchor": "visibility",
+          "start": 761,
+          "end": 1381
+        },
+        {
+          "anchor": "operations",
+          "start": 1406,
+          "end": 2151
+        }
+      ],
+      "languages": [
+        "cpp"
+      ],
+      "code": "worldToCameraRelative(worldPositions, origin, relativePositions, count);",
+      "assets": [],
+      "links": [
+        "#/fr/determinism/exact"
+      ],
+      "kind": "guide",
+      "revision": "c0d5794b4dec"
+    },
+    {
+      "id": "conventions",
+      "title": "Conventions de coordonnées",
+      "description": "Axes, unités, produits, rotations et profondeur inversée.",
+      "section": "CySkalyr",
+      "order": 20,
+      "sourceRevision": "1",
+      "parent": "overview",
+      "locale": "fr",
+      "html": "<h2 id=\"frame\">Repère et unités<a class=\"heading-anchor\" href=\"#/fr/conventions/frame\" aria-label=\"Lien vers Repère et unités\">#</a></h2><table>\n<thead>\n<tr>\n<th>Propriété</th>\n<th>Convention</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Orientation</td>\n<td>Main gauche</td>\n</tr>\n<tr>\n<td>Axes</td>\n<td>+X avant, +Y droite, +Z haut</td>\n</tr>\n<tr>\n<td>Longueur</td>\n<td>Une unité = un centimètre</td>\n</tr>\n<tr>\n<td>Angles</td>\n<td>Radians ; <code>Rotator</code> stocke des degrés</td>\n</tr>\n<tr>\n<td>Face avant des triangles</td>\n<td>Sommets dans le sens horaire</td>\n</tr>\n<tr>\n<td>Position mondiale</td>\n<td>f64 (<code>DVec3</code>)</td>\n</tr>\n</tbody></table>\n<p>Utilisez <code>cross(b - a, c - a)</code> pour la normale non normalisée d’un triangle. Convertissez les\nmètres à l’import et à l’export. Les grandeurs physiques dérivées suivent aussi les centimètres :\nla gravité vaut environ 981 cm/s².</p>\n<h2 id=\"products\">Matrices et rotations<a class=\"heading-anchor\" href=\"#/fr/conventions/products\" aria-label=\"Lien vers Matrices et rotations\">#</a></h2><p>Les vecteurs sont colonnes : <code>M * v</code>. L’opérande de droite s’applique d’abord dans les produits\nde matrices, quaternions et transformations. Les matrices sont stockées par colonnes ;\n<code>at(row, column)</code> reçoit d’abord la ligne. La translation d’une <code>Mat4</code> occupe les flottants\n12, 13 et 14. <code>Mat3x4</code> stocke trois lignes de quatre flottants, soit 48 octets.</p>\n<p>Les quaternions stockent <code>(x, y, z, w)</code> et valent l’identité par défaut. Une rotation positive\nautour de +Z tourne +X vers +Y. <code>Rotator::fromDegrees(pitch, yaw, roll)</code> reprend les signes\nd’Unreal : un lacet positif tourne à droite, un tangage positif relève le nez. L’ordre\napplique le roulis, le tangage, puis le lacet.</p>\n<h2 id=\"camera\">Caméra et profondeur<a class=\"heading-anchor\" href=\"#/fr/conventions/camera\" aria-label=\"Lien vers Caméra et profondeur\">#</a></h2><p>La caméra regarde selon +X dans son repère. <code>viewMatrix</code> forme l’inverse rigide ; la projection\npermute les axes. La profondeur inversée place le plan proche à 1 et l’infini à 0. Effacez le\ntampon à 0 et utilisez une comparaison GREATER. Précisez <code>ClipSpaceY::Up</code> ou <code>ClipSpaceY::Down</code>.\nLes pixels partent du coin supérieur gauche, Y vers le bas ; leurs centres sont <code>(i + 0.5, j + 0.5)</code>.</p>\n<h2 id=\"conversion\">Importer un autre repère<a class=\"heading-anchor\" href=\"#/fr/conventions/conversion\" aria-label=\"Lien vers Importer un autre repère\">#</a></h2><div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token keyword\">const</span> Vec3 inCyngine <span class=\"token operator\">=</span> <span class=\"token function\">pointFromFrame</span><span class=\"token punctuation\">(</span>kGltfFrame<span class=\"token punctuation\">,</span> Vec3<span class=\"token punctuation\">{</span><span class=\"token operator\">-</span><span class=\"token number\">1.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">2.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">3.0f</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token comment\">// inCyngine == Vec3{300.0f, 100.0f, 200.0f}</span></span><span class=\"code-line\" id=\"L3\" data-line=\"3\"><span class=\"token keyword\">const</span> Vec3 exported <span class=\"token operator\">=</span> <span class=\"token function\">pointToFrame</span><span class=\"token punctuation\">(</span>kGltfFrame<span class=\"token punctuation\">,</span> inCyngine<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span></code></pre></div><p>Utilisez les conversions dédiées aux directions, rotations, échelles, transformations et matrices.\nLes préréglages couvrent Cyngine, Unreal, Unity, glTF, Blender et OpenXR. Inversez l’ordre des\nsommets quand l’orientation du repère change. Le guide <a href=\"#/fr/large-worlds\">Grands mondes</a>\nexplique où conserver la précision f64.</p>\n",
+      "text": "Repère et unités # Propriété Convention Orientation Main gauche Axes +X avant, +Y droite, +Z haut Longueur Une unité = un centimètre Angles Radians ; Rotator stocke des degrés Face avant des triangles Sommets dans le sens horaire Position mondiale f64 ( DVec3 ) Utilisez cross(b - a, c - a) pour la normale non normalisée d’un triangle. Convertissez les mètres à l’import et à l’export. Les grandeurs physiques dérivées suivent aussi les centimètres : la gravité vaut environ 981 cm/s². Matrices et rotations # Les vecteurs sont colonnes : M * v . L’opérande de droite s’applique d’abord dans les produits de matrices, quaternions et transformations. Les matrices sont stockées par colonnes ; at(row, column) reçoit d’abord la ligne. La translation d’une Mat4 occupe les flottants 12, 13 et 14. Mat3x4 stocke trois lignes de quatre flottants, soit 48 octets. Les quaternions stockent (x, y, z, w) et valent l’identité par défaut. Une rotation positive autour de +Z tourne +X vers +Y. Rotator::fromDegrees(pitch, yaw, roll) reprend les signes d’Unreal : un lacet positif tourne à droite, un tangage positif relève le nez. L’ordre applique le roulis, le tangage, puis le lacet. Caméra et profondeur # La caméra regarde selon +X dans son repère. viewMatrix forme l’inverse rigide ; la projection permute les axes. La profondeur inversée place le plan proche à 1 et l’infini à 0. Effacez le tampon à 0 et utilisez une comparaison GREATER. Précisez ClipSpaceY::Up ou ClipSpaceY::Down . Les pixels partent du coin supérieur gauche, Y vers le bas ; leurs centres sont (i + 0.5, j + 0.5) . Importer un autre repère # cpp Copier const Vec3 inCyngine = pointFromFrame ( kGltfFrame , Vec3 { - 1.0f , 2.0f , 3.0f } ) ; // inCyngine == Vec3{300.0f, 100.0f, 200.0f} const Vec3 exported = pointToFrame ( kGltfFrame , inCyngine ) ; Utilisez les conversions dédiées aux directions, rotations, échelles, transformations et matrices. Les préréglages couvrent Cyngine, Unreal, Unity, glTF, Blender et OpenXR. Inversez l’ordre des sommets quand l’orientation du repère change. Le guide Grands mondes explique où conserver la précision f64. const Vec3 inCyngine = pointFromFrame(kGltfFrame, Vec3{-1.0f, 2.0f, 3.0f}); // inCyngine == Vec3{300.0f, 100.0f, 200.0f} const Vec3 exported = pointToFrame(kGltfFrame, inCyngine);",
+      "headings": [
+        {
+          "id": "frame",
+          "text": "Repère et unités",
+          "level": 2
+        },
+        {
+          "id": "products",
+          "text": "Matrices et rotations",
+          "level": 2
+        },
+        {
+          "id": "camera",
+          "text": "Caméra et profondeur",
+          "level": 2
+        },
+        {
+          "id": "conversion",
+          "text": "Importer un autre repère",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3"
+      ],
+      "searchSections": [
+        {
+          "anchor": "frame",
+          "start": 19,
+          "end": 486
+        },
+        {
+          "anchor": "products",
+          "start": 511,
+          "end": 1175
+        },
+        {
+          "anchor": "camera",
+          "start": 1199,
+          "end": 1581
+        },
+        {
+          "anchor": "conversion",
+          "start": 1609,
+          "end": 2118
+        }
+      ],
+      "languages": [
+        "cpp"
+      ],
+      "code": "const Vec3 inCyngine = pointFromFrame(kGltfFrame, Vec3{-1.0f, 2.0f, 3.0f});\n// inCyngine == Vec3{300.0f, 100.0f, 200.0f}\nconst Vec3 exported = pointToFrame(kGltfFrame, inCyngine);",
+      "assets": [],
+      "links": [
+        "#/fr/large-worlds"
+      ],
+      "kind": "guide",
+      "revision": "6e69807f48d6"
+    },
+    {
+      "id": "determinism",
+      "title": "Déterminisme et SIMD",
+      "description": "Préserver les résultats reproductibles et choisir le calcul exact ou rapide.",
+      "section": "CySkalyr",
+      "order": 50,
+      "sourceRevision": "1",
+      "parent": "overview",
+      "locale": "fr",
+      "html": "<h2 id=\"exact\">Contrat du calcul exact<a class=\"heading-anchor\" href=\"#/fr/determinism/exact\" aria-label=\"Lien vers Contrat du calcul exact\">#</a></h2><p>Les API par défaut exécutent les opérations dans un ordre fixe, y compris les fonctions\nélémentaires et tous les niveaux SIMD. Avec des règles flottantes strictes, les mêmes entrées\nprises en charge donnent les mêmes bits. Le signe et la charge utile des NaN ne sont pas définis.\nCe contrat ne couvre pas <code>std::sin</code>, les distributions aléatoires standard ni les variantes\nexplicitement rapides décrites ci-dessous.</p>\n<p>N’activez pas <code>-ffast-math</code>, <code>-Ofast</code>, <code>/fp:fast</code> ou la contraction implicite des multiplications\net additions. Conservez <code>-ffp-contract=off</code>, propagé par la cible CMake, pour GCC et Clang ;\nutilisez <code>/fp:precise</code> avec MSVC. Évitez <code>-march=native</code> pour les exécutables portables.\nVérifiez <code>floatEnvironmentIsStrict()</code> dans chaque module appelant et\n<code>libraryFloatEnvironmentIsStrict()</code> pour la bibliothèque compilée.</p>\n<p>Qualifiez les appels scalaires (<code>cyskalyr::sin(angle)</code>) : après un <code>using namespace cyskalyr</code>\nglobal, <code>sin</code> est volontairement ambigu avec la bibliothèque C.</p>\n<h2 id=\"fast\">Chemins exacts et rapides<a class=\"heading-anchor\" href=\"#/fr/determinism/fast\" aria-label=\"Lien vers Chemins exacts et rapides\">#</a></h2><table>\n<thead>\n<tr>\n<th>Choix</th>\n<th>Utilisation</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>cyskalyr::sin</code>, <code>cos</code>, <code>exp</code>, <code>log</code>, etc.</td>\n<td>Relectures, simulation, données persistantes et empreintes</td>\n</tr>\n<tr>\n<td><code>cyskalyr::fast::sin</code>, etc.</td>\n<td>Bibliothèque C de la plateforme à l’exécution ; résultats variables</td>\n</tr>\n<tr>\n<td><code>KernelArithmetic::Exact</code></td>\n<td>Calcul par lots par défaut, reproductible entre niveaux SIMD</td>\n</tr>\n<tr>\n<td><code>KernelArithmetic::Fused</code></td>\n<td>Demande explicite de FMA par appel, selon disponibilité</td>\n</tr>\n</tbody></table>\n<p>Une fonction élémentaire rapide utilise l’implémentation exacte en expression constante : les\nbits à la compilation et à l’exécution peuvent donc différer. Le calcul fusionné peut différer\nd’Exact et du matériel sans FMA. Conservez une même politique pour un calcul reproductible.</p>\n<h2 id=\"simd\">Deux étages SIMD<a class=\"heading-anchor\" href=\"#/fr/determinism/simd\" aria-label=\"Lien vers Deux étages SIMD\">#</a></h2><p>La couche inline choisit SSE2, NEON ou le repli scalaire à la compilation. Les noyaux sur tableaux\nchoisissent SSE2, SSE4.2, AVX2, AVX-512 ou NEON à l’exécution, avec des unités compilées séparément.\nAucun drapeau d’architecture global n’est nécessaire. <code>selectKernels()</code> actualise le choix après\nune modification de la limite CPU de CySokl. La première utilisation sélectionne automatiquement.</p>\n<p>La reproductibilité ne rend pas toute expression mathématiquement exacte : les fonctions\nélémentaires ont des bornes d’erreur documentées et des formules équivalentes par quaternion ou\nmatrice peuvent arrondir différemment. Gardez un chemin API cohérent et des tolérances adaptées.</p>\n",
+      "text": "Contrat du calcul exact # Les API par défaut exécutent les opérations dans un ordre fixe, y compris les fonctions élémentaires et tous les niveaux SIMD. Avec des règles flottantes strictes, les mêmes entrées prises en charge donnent les mêmes bits. Le signe et la charge utile des NaN ne sont pas définis. Ce contrat ne couvre pas std::sin , les distributions aléatoires standard ni les variantes explicitement rapides décrites ci-dessous. N’activez pas -ffast-math , -Ofast , /fp:fast ou la contraction implicite des multiplications et additions. Conservez -ffp-contract=off , propagé par la cible CMake, pour GCC et Clang ; utilisez /fp:precise avec MSVC. Évitez -march=native pour les exécutables portables. Vérifiez floatEnvironmentIsStrict() dans chaque module appelant et libraryFloatEnvironmentIsStrict() pour la bibliothèque compilée. Qualifiez les appels scalaires ( cyskalyr::sin(angle) ) : après un using namespace cyskalyr global, sin est volontairement ambigu avec la bibliothèque C. Chemins exacts et rapides # Choix Utilisation cyskalyr::sin , cos , exp , log , etc. Relectures, simulation, données persistantes et empreintes cyskalyr::fast::sin , etc. Bibliothèque C de la plateforme à l’exécution ; résultats variables KernelArithmetic::Exact Calcul par lots par défaut, reproductible entre niveaux SIMD KernelArithmetic::Fused Demande explicite de FMA par appel, selon disponibilité Une fonction élémentaire rapide utilise l’implémentation exacte en expression constante : les bits à la compilation et à l’exécution peuvent donc différer. Le calcul fusionné peut différer d’Exact et du matériel sans FMA. Conservez une même politique pour un calcul reproductible. Deux étages SIMD # La couche inline choisit SSE2, NEON ou le repli scalaire à la compilation. Les noyaux sur tableaux choisissent SSE2, SSE4.2, AVX2, AVX-512 ou NEON à l’exécution, avec des unités compilées séparément. Aucun drapeau d’architecture global n’est nécessaire. selectKernels() actualise le choix après une modification de la limite CPU de CySokl. La première utilisation sélectionne automatiquement. La reproductibilité ne rend pas toute expression mathématiquement exacte : les fonctions élémentaires ont des bornes d’erreur documentées et des formules équivalentes par quaternion ou matrice peuvent arrondir différemment. Gardez un chemin API cohérent et des tolérances adaptées.",
+      "headings": [
+        {
+          "id": "exact",
+          "text": "Contrat du calcul exact",
+          "level": 2
+        },
+        {
+          "id": "fast",
+          "text": "Chemins exacts et rapides",
+          "level": 2
+        },
+        {
+          "id": "simd",
+          "text": "Deux étages SIMD",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "exact",
+          "start": 26,
+          "end": 996
+        },
+        {
+          "anchor": "fast",
+          "start": 1025,
+          "end": 1681
+        },
+        {
+          "anchor": "simd",
+          "start": 1701,
+          "end": 2375
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [],
+      "kind": "guide",
+      "revision": "6926f7796645"
+    },
+    {
+      "id": "geometry",
+      "title": "Géométrie et requêtes",
+      "description": "Utiliser formes, bornes, rayons et balayages en translation.",
+      "section": "CySkalyr",
+      "order": 70,
+      "sourceRevision": "1",
+      "parent": "overview",
+      "locale": "fr",
+      "html": "<h2 id=\"shapes\">Formes et bornes<a class=\"heading-anchor\" href=\"#/fr/geometry/shapes\" aria-label=\"Lien vers Formes et bornes\">#</a></h2><p>Les en-têtes <code>geom/</code> fournissent <code>Aabb</code>, <code>Sphere</code>, <code>Plane</code>, <code>Ray</code>, <code>Segment</code>, <code>Triangle</code>, <code>Capsule</code>,\n<code>Obb</code> et <code>Frustum</code>, avec des alias f64 selon chaque en-tête. Une <code>Aabb</code> par défaut est vide :\nson coin inférieur vaut l’infini positif et son coin supérieur l’infini négatif. C’est l’élément\nneutre d’une expansion, pas une boîte de taille nulle. Testez <code>isEmpty()</code> avant centre ou étendues.</p>\n<p>Utilisez <code>transformed</code> pour borner les formes transformées. Les bornes rigides mondiales sont\nconservatrices et incluent une petite expansion liée aux erreurs arithmétiques ; ne la retirez\npas pour retrouver une boîte serrée calculée à la main. Les <a href=\"#/fr/large-worlds/precision\">bornes relatives</a>\narrondissent aussi vers l’extérieur.</p>\n<h2 id=\"rays\">Rayons et visibilité<a class=\"heading-anchor\" href=\"#/fr/geometry/rays\" aria-label=\"Lien vers Rayons et visibilité\">#</a></h2><p><code>Intersections.h</code> fournit les lancers de rayons et tests de recouvrement ; <code>RaySlabs</code> prépare\nun rayon pour plusieurs AABB. Lisez le contrat de l’intervalle et de la normale de la surcharge\nchoisie. Son paramètre n’est une distance que si la direction est unitaire. Vérifiez le contact\navant d’utiliser ses données. <code>Triangle.h</code> inclut les points les plus proches et les coordonnées barycentriques.</p>\n<p>Construisez <code>Frustum::fromViewProjection(projection * view)</code> avec la caméra et l’origine du rendu.\n<code>Screen.h</code> fournit la projection en pixels et les rayons de sélection, qui partent du plan proche.\nPrécisez le sens Y de l’espace clip. Pour de nombreuses bornes, utilisez l’<a href=\"#/fr/batch/visibility\">élimination par lots</a>.</p>\n<h2 id=\"sweeps\">Balayages et meshlets<a class=\"heading-anchor\" href=\"#/fr/geometry/sweeps\" aria-label=\"Lien vers Balayages et meshlets\">#</a></h2><p><code>Sweeps.h</code> interroge sphères, capsules et AABB en translation. Ces balayages ne font pas tourner\nles formes. Ils ne proposent pas de boîte mobile contre un triangle ou une boîte orientée.\nAvec un rayon de forme nul, la normale de contact peut ne pas avoir de sens ; utilisez un rayon\npour lancer un point.</p>\n<p><code>NormalCone</code> décrit les normales des triangles d’un meshlet et peut éliminer un groupe entièrement\ntourné de dos, en complément des tests sphère/frustum. Ce n’est ni une hiérarchie de maillage ni\nun solveur de collision. Respectez l’<a href=\"#/fr/conventions/frame\">ordre des sommets main gauche</a>.</p>\n",
+      "text": "Formes et bornes # Les en-têtes geom/ fournissent Aabb , Sphere , Plane , Ray , Segment , Triangle , Capsule , Obb et Frustum , avec des alias f64 selon chaque en-tête. Une Aabb par défaut est vide : son coin inférieur vaut l’infini positif et son coin supérieur l’infini négatif. C’est l’élément neutre d’une expansion, pas une boîte de taille nulle. Testez isEmpty() avant centre ou étendues. Utilisez transformed pour borner les formes transformées. Les bornes rigides mondiales sont conservatrices et incluent une petite expansion liée aux erreurs arithmétiques ; ne la retirez pas pour retrouver une boîte serrée calculée à la main. Les bornes relatives arrondissent aussi vers l’extérieur. Rayons et visibilité # Intersections.h fournit les lancers de rayons et tests de recouvrement ; RaySlabs prépare un rayon pour plusieurs AABB. Lisez le contrat de l’intervalle et de la normale de la surcharge choisie. Son paramètre n’est une distance que si la direction est unitaire. Vérifiez le contact avant d’utiliser ses données. Triangle.h inclut les points les plus proches et les coordonnées barycentriques. Construisez Frustum::fromViewProjection(projection * view) avec la caméra et l’origine du rendu. Screen.h fournit la projection en pixels et les rayons de sélection, qui partent du plan proche. Précisez le sens Y de l’espace clip. Pour de nombreuses bornes, utilisez l’ élimination par lots . Balayages et meshlets # Sweeps.h interroge sphères, capsules et AABB en translation. Ces balayages ne font pas tourner les formes. Ils ne proposent pas de boîte mobile contre un triangle ou une boîte orientée. Avec un rayon de forme nul, la normale de contact peut ne pas avoir de sens ; utilisez un rayon pour lancer un point. NormalCone décrit les normales des triangles d’un meshlet et peut éliminer un groupe entièrement tourné de dos, en complément des tests sphère/frustum. Ce n’est ni une hiérarchie de maillage ni un solveur de collision. Respectez l’ ordre des sommets main gauche .",
+      "headings": [
+        {
+          "id": "shapes",
+          "text": "Formes et bornes",
+          "level": 2
+        },
+        {
+          "id": "rays",
+          "text": "Rayons et visibilité",
+          "level": 2
+        },
+        {
+          "id": "sweeps",
+          "text": "Balayages et meshlets",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "shapes",
+          "start": 19,
+          "end": 695
+        },
+        {
+          "anchor": "rays",
+          "start": 719,
+          "end": 1404
+        },
+        {
+          "anchor": "sweeps",
+          "start": 1429,
+          "end": 1996
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [
+        "#/fr/large-worlds/precision",
+        "#/fr/batch/visibility",
+        "#/fr/conventions/frame"
+      ],
+      "kind": "guide",
+      "revision": "b94938a64d01"
+    },
+    {
+      "id": "large-worlds",
+      "title": "Coordonnées de grands mondes",
+      "description": "Conserver la précision mondiale et convertir près de la caméra.",
+      "section": "CySkalyr",
+      "order": 40,
+      "sourceRevision": "1",
+      "parent": "transforms",
+      "locale": "fr",
+      "html": "<h2 id=\"precision\">Conserver la précision mondiale<a class=\"heading-anchor\" href=\"#/fr/large-worlds/precision\" aria-label=\"Lien vers Conserver la précision mondiale\">#</a></h2><p>Gardez les positions absolues en <code>DVec3</code>, les transformations d’entités en <code>DTransform</code> et les\nbornes mondiales en <code>DAabb</code> ou <code>DSphere</code>. Soustrayez l’origine en f64 avant d’arrondir la petite\ndifférence en f32. Une conversion préalable des positions absolues en f32 perd une information\nque la soustraction ne peut pas restaurer.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token keyword\">const</span> DVec3 origin <span class=\"token operator\">=</span> cameraWorldPosition<span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token keyword\">const</span> Mat3x4 model <span class=\"token operator\">=</span> <span class=\"token function\">cameraRelativeMatrix</span><span class=\"token punctuation\">(</span>entityWorldTransform<span class=\"token punctuation\">,</span> origin<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L3\" data-line=\"3\"><span class=\"token keyword\">const</span> Mat4 view <span class=\"token operator\">=</span> <span class=\"token function\">viewMatrix</span><span class=\"token punctuation\">(</span><span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">zero</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">,</span> <span class=\"token function\">Quat</span><span class=\"token punctuation\">(</span>cameraWorldRotation<span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L4\" data-line=\"4\"><span class=\"token keyword\">const</span> Aabb bounds <span class=\"token operator\">=</span> <span class=\"token function\">toCameraRelativeBounds</span><span class=\"token punctuation\">(</span>entityWorldBounds<span class=\"token punctuation\">,</span> origin<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span></code></pre></div><p><code>toCameraRelativeBounds</code> arrondit vers l’extérieur. Utilisez cette fonction pour éviter de\nréduire les volumes lors de l’élimination des objets invisibles. <code>toWorld</code> réajoute l’origine.\nUne même image doit employer la même origine pour la caméra, les objets et les bornes ;\nconservez séparément les valeurs mondiales d’origine.</p>\n<h2 id=\"origin\">Origine flottante<a class=\"heading-anchor\" href=\"#/fr/large-worlds/origin\" aria-label=\"Lien vers Origine flottante\">#</a></h2><div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"code-2-L1\" data-line=\"1\"><span class=\"token keyword\">if</span> <span class=\"token punctuation\">(</span><span class=\"token function\">needsRebase</span><span class=\"token punctuation\">(</span>cameraWorldPosition<span class=\"token punctuation\">,</span> origin<span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span> <span class=\"token punctuation\">{</span></span><span class=\"code-line\" id=\"code-2-L2\" data-line=\"2\">    <span class=\"token keyword\">const</span> DVec3 newOrigin <span class=\"token operator\">=</span> <span class=\"token function\">snapOrigin</span><span class=\"token punctuation\">(</span>cameraWorldPosition<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L3\" data-line=\"3\">    <span class=\"token keyword\">for</span> <span class=\"token punctuation\">(</span>Vec3<span class=\"token operator\">&amp;</span> p <span class=\"token operator\">:</span> cachedRelativePositions<span class=\"token punctuation\">)</span> p <span class=\"token operator\">=</span> <span class=\"token function\">rebase</span><span class=\"token punctuation\">(</span>p<span class=\"token punctuation\">,</span> origin<span class=\"token punctuation\">,</span> newOrigin<span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L4\" data-line=\"4\">    origin <span class=\"token operator\">=</span> newOrigin<span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-2-L5\" data-line=\"5\"><span class=\"token punctuation\">}</span></span></code></pre></div><p>La grille par défaut mesure 65 536 cm, soit 655,36 m. Une grille en puissance de deux conserve\ndes déplacements d’origine exactement représentables. Rebasez ensemble les valeurs relatives\nen cache ; ne soustrayez pas une nouvelle origine à des valeurs déjà relatives à l’ancienne.\nLes secteurs utilisent des coordonnées entières 64 bits et incluent leurs faces inférieures.\nFournissez la même taille de secteur à tous les systèmes concernés.</p>\n<h2 id=\"frames\">Corps ou grand repère ?<a class=\"heading-anchor\" href=\"#/fr/large-worlds/frames\" aria-label=\"Lien vers Corps ou grand repère ?\">#</a></h2><p><code>WorldRigidTransform</code> conserve la position f64 et la rotation f32 d’un corps. Utilisez\n<code>body.widened()</code> lorsqu’il devient un repère avec un long bras de levier : cette opération\nnormalise la rotation en f64. Préparez ce repère une fois hors des boucles. <code>frame * local</code> et\n<code>relativeToFrame</code> conservent les translations f64. Consultez les <a href=\"#/fr/transforms/rigid\">poses rigides</a>\net la <a href=\"#/fr/batch\">conversion par lots</a>.</p>\n",
+      "text": "Conserver la précision mondiale # Gardez les positions absolues en DVec3 , les transformations d’entités en DTransform et les bornes mondiales en DAabb ou DSphere . Soustrayez l’origine en f64 avant d’arrondir la petite différence en f32. Une conversion préalable des positions absolues en f32 perd une information que la soustraction ne peut pas restaurer. cpp Copier const DVec3 origin = cameraWorldPosition ; const Mat3x4 model = cameraRelativeMatrix ( entityWorldTransform , origin ) ; const Mat4 view = viewMatrix ( Vec3 :: zero ( ) , Quat ( cameraWorldRotation ) ) ; const Aabb bounds = toCameraRelativeBounds ( entityWorldBounds , origin ) ; toCameraRelativeBounds arrondit vers l’extérieur. Utilisez cette fonction pour éviter de réduire les volumes lors de l’élimination des objets invisibles. toWorld réajoute l’origine. Une même image doit employer la même origine pour la caméra, les objets et les bornes ; conservez séparément les valeurs mondiales d’origine. Origine flottante # cpp Copier if ( needsRebase ( cameraWorldPosition , origin ) ) { const DVec3 newOrigin = snapOrigin ( cameraWorldPosition ) ; for ( Vec3 & p : cachedRelativePositions ) p = rebase ( p , origin , newOrigin ) ; origin = newOrigin ; } La grille par défaut mesure 65 536 cm, soit 655,36 m. Une grille en puissance de deux conserve des déplacements d’origine exactement représentables. Rebasez ensemble les valeurs relatives en cache ; ne soustrayez pas une nouvelle origine à des valeurs déjà relatives à l’ancienne. Les secteurs utilisent des coordonnées entières 64 bits et incluent leurs faces inférieures. Fournissez la même taille de secteur à tous les systèmes concernés. Corps ou grand repère ? # WorldRigidTransform conserve la position f64 et la rotation f32 d’un corps. Utilisez body.widened() lorsqu’il devient un repère avec un long bras de levier : cette opération normalise la rotation en f64. Préparez ce repère une fois hors des boucles. frame * local et relativeToFrame conservent les translations f64. Consultez les poses rigides et la conversion par lots . const DVec3 origin = cameraWorldPosition; const Mat3x4 model = cameraRelativeMatrix(entityWorldTransform, origin); const Mat4 view = viewMatrix(Vec3::zero(), Quat(cameraWorldRotation)); const Aabb bounds = toCameraRelativeBounds(entityWorldBounds, origin); if (needsRebase(cameraWorldPosition, origin)) { const DVec3 newOrigin = snapOrigin(cameraWorldPosition); for (Vec3& p : cachedRelativePositions) p = rebase(p, origin, newOrigin); origin = newOrigin; }",
+      "headings": [
+        {
+          "id": "precision",
+          "text": "Conserver la précision mondiale",
+          "level": 2
+        },
+        {
+          "id": "origin",
+          "text": "Origine flottante",
+          "level": 2
+        },
+        {
+          "id": "frames",
+          "text": "Corps ou grand repère ?",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "code-2-L1",
+        "code-2-L2",
+        "code-2-L3",
+        "code-2-L4",
+        "code-2-L5"
+      ],
+      "searchSections": [
+        {
+          "anchor": "precision",
+          "start": 34,
+          "end": 972
+        },
+        {
+          "anchor": "origin",
+          "start": 993,
+          "end": 1666
+        },
+        {
+          "anchor": "frames",
+          "start": 1693,
+          "end": 2064
+        }
+      ],
+      "languages": [
+        "cpp"
+      ],
+      "code": "const DVec3 origin = cameraWorldPosition;\nconst Mat3x4 model = cameraRelativeMatrix(entityWorldTransform, origin);\nconst Mat4 view = viewMatrix(Vec3::zero(), Quat(cameraWorldRotation));\nconst Aabb bounds = toCameraRelativeBounds(entityWorldBounds, origin);\nif (needsRebase(cameraWorldPosition, origin)) {\n    const DVec3 newOrigin = snapOrigin(cameraWorldPosition);\n    for (Vec3& p : cachedRelativePositions) p = rebase(p, origin, newOrigin);\n    origin = newOrigin;\n}",
+      "assets": [],
+      "links": [
+        "#/fr/transforms/rigid",
+        "#/fr/batch"
+      ],
+      "kind": "guide",
+      "revision": "e9ded50583e5"
+    },
+    {
+      "id": "licenses",
+      "title": "Licences",
+      "description": "Conditions de CySkalyr, CySokl et du lecteur de documentation.",
+      "section": "CySkalyr",
+      "order": 110,
+      "sourceRevision": "1",
+      "parent": "overview",
+      "locale": "fr",
+      "html": "<h2 id=\"library\">CySkalyr<a class=\"heading-anchor\" href=\"#/fr/licenses/library\" aria-label=\"Lien vers CySkalyr\">#</a></h2><p>CySkalyr est distribué sous licence MIT. Copyright (c) 2026 MrMybal CyberAlien.\nConservez les mentions de copyright et d’autorisation avec les copies ou parties substantielles\ndu logiciel. Celui-ci est fourni sans garantie. Les conditions complètes figurent dans\nCySkalyr-MIT.txt.</p>\n<h2 id=\"components\">Composants<a class=\"heading-anchor\" href=\"#/fr/licenses/components\" aria-label=\"Lien vers Composants\">#</a></h2><table>\n<thead>\n<tr>\n<th>Bibliothèque / sources</th>\n<th>Licence / texte</th>\n<th>Utilisation / périmètre</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><a href=\"https://github.com/MrMybal/CySokl\" target=\"_blank\" rel=\"noopener noreferrer\">CySokl 0.2+</a></td>\n<td>Notice MIT</td>\n<td>Fondation C++ requise du même écosystème ; installée séparément, non embarquée dans les sources.</td>\n</tr>\n<tr>\n<td><a href=\"https://github.com/MrMybal/CyDoc\" target=\"_blank\" rel=\"noopener noreferrer\">CyDoc 0.2.0</a></td>\n<td>Notice MIT</td>\n<td>Lecteur de ce manuel et outils de génération ; aucune dépendance d’exécution pour CySkalyr.</td>\n</tr>\n</tbody></table>\n<p>La bibliothèque C++ n’a aucune autre dépendance de bibliothèque tierce. Les outils Markdown,\ncoloration et assemblage de CyDoc s’exécutent pendant la génération. Ce manuel n’active aucun\nmodule multimédia optionnel et son lecteur ne contient pas Three.js. Le tableau est un index ;\nles textes complets des licences font foi.</p>\n",
+      "text": "CySkalyr # CySkalyr est distribué sous licence MIT. Copyright (c) 2026 MrMybal CyberAlien. Conservez les mentions de copyright et d’autorisation avec les copies ou parties substantielles du logiciel. Celui-ci est fourni sans garantie. Les conditions complètes figurent dans CySkalyr-MIT.txt. Composants # Bibliothèque / sources Licence / texte Utilisation / périmètre CySokl 0.2+ Notice MIT Fondation C++ requise du même écosystème ; installée séparément, non embarquée dans les sources. CyDoc 0.2.0 Notice MIT Lecteur de ce manuel et outils de génération ; aucune dépendance d’exécution pour CySkalyr. La bibliothèque C++ n’a aucune autre dépendance de bibliothèque tierce. Les outils Markdown, coloration et assemblage de CyDoc s’exécutent pendant la génération. Ce manuel n’active aucun module multimédia optionnel et son lecteur ne contient pas Three.js. Le tableau est un index ; les textes complets des licences font foi.",
+      "headings": [
+        {
+          "id": "library",
+          "text": "CySkalyr",
+          "level": 2
+        },
+        {
+          "id": "components",
+          "text": "Composants",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "library",
+          "start": 11,
+          "end": 291
+        },
+        {
+          "anchor": "components",
+          "start": 305,
+          "end": 927
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [
+        "https://github.com/MrMybal/CySokl",
+        "https://github.com/MrMybal/CyDoc"
+      ],
+      "kind": "guide",
+      "revision": "34003a1b8e81"
+    },
+    {
+      "id": "overview",
+      "title": "CySkalyr",
+      "description": "Mathématiques déterministes pour l’écosystème Cyngine.",
+      "section": "CySkalyr",
+      "order": 0,
+      "sourceRevision": "1",
+      "locale": "fr",
+      "html": "<p>CySkalyr 0.10.0 est une bibliothèque mathématique C++20 pour les développeurs de moteurs.\nElle fournit vecteurs, rotations, matrices, requêtes géométriques, coordonnées de grands mondes\net opérations SIMD sur des tableaux. Sa seule dépendance de bibliothèque est CySokl 0.2 ou\nultérieur. Elle n’utilise ni allocation, ni exception, ni RTTI.</p>\n<h2 id=\"start\">Commencer<a class=\"heading-anchor\" href=\"#/fr/overview/start\" aria-label=\"Lien vers Commencer\">#</a></h2><ol>\n<li><a href=\"#/fr/quickstart\">Compiler et intégrer la bibliothèque</a>.</li>\n<li>Découvrir les <a href=\"#/fr/conventions\">conventions de coordonnées</a>.</li>\n<li>Choisir les <a href=\"#/fr/transforms\">types de transformations locales et mondiales</a>.</li>\n<li>Respecter les règles des <a href=\"#/fr/determinism\">calculs reproductibles</a> dans chaque module.</li>\n</ol>\n<p>Le repère est main gauche : +X vers l’avant, +Y vers la droite, +Z vers le haut ; une unité\nvaut un centimètre. Les matrices multiplient des vecteurs colonnes et <code>parent * local</code>\napplique d’abord la transformation locale.</p>\n<h2 id=\"tasks\">Choisir une tâche<a class=\"heading-anchor\" href=\"#/fr/overview/tasks\" aria-label=\"Lien vers Choisir une tâche\">#</a></h2><table>\n<thead>\n<tr>\n<th>Tâche</th>\n<th>Guide</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Placer objets et corps rigides</td>\n<td><a href=\"#/fr/transforms\">Transformations</a></td>\n</tr>\n<tr>\n<td>Afficher loin de l’origine</td>\n<td><a href=\"#/fr/large-worlds\">Grands mondes</a></td>\n</tr>\n<tr>\n<td>Éliminer ou transformer des tableaux</td>\n<td><a href=\"#/fr/batch\">Opérations par lots</a></td>\n</tr>\n<tr>\n<td>Lancer des rayons et interroger des formes</td>\n<td><a href=\"#/fr/geometry\">Géométrie</a></td>\n</tr>\n<tr>\n<td>Générer du contenu reproductible</td>\n<td><a href=\"#/fr/random-extras\">Aléatoire et compléments</a></td>\n</tr>\n<tr>\n<td>Trouver le bon en-tête</td>\n<td><a href=\"#/fr/api\">Carte de l’API publique</a></td>\n</tr>\n<tr>\n<td>Résoudre un problème d’intégration</td>\n<td><a href=\"#/fr/troubleshooting\">Dépannage</a></td>\n</tr>\n</tbody></table>\n<h2 id=\"version\">Version et compatibilité<a class=\"heading-anchor\" href=\"#/fr/overview/version\" aria-label=\"Lien vers Version et compatibilité\">#</a></h2><p>Pendant la série 0.x, une version mineure peut modifier API, ABI ou bits des résultats. La\nversion 0.10.0 change deux résultats introduits en 0.9.0 : les bornes rigides mondiales et la\ntransformation d’un point local f64. Consultez l’<a href=\"https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md\" target=\"_blank\" rel=\"noopener noreferrer\">historique des versions</a>\navant une mise à jour, les <a href=\"#/fr/troubleshooting/platforms\">limites des plateformes</a> et les <a href=\"#/fr/licenses\">licences</a>.</p>\n",
+      "text": "CySkalyr 0.10.0 est une bibliothèque mathématique C++20 pour les développeurs de moteurs. Elle fournit vecteurs, rotations, matrices, requêtes géométriques, coordonnées de grands mondes et opérations SIMD sur des tableaux. Sa seule dépendance de bibliothèque est CySokl 0.2 ou ultérieur. Elle n’utilise ni allocation, ni exception, ni RTTI. Commencer # Compiler et intégrer la bibliothèque . Découvrir les conventions de coordonnées . Choisir les types de transformations locales et mondiales . Respecter les règles des calculs reproductibles dans chaque module. Le repère est main gauche : +X vers l’avant, +Y vers la droite, +Z vers le haut ; une unité vaut un centimètre. Les matrices multiplient des vecteurs colonnes et parent * local applique d’abord la transformation locale. Choisir une tâche # Tâche Guide Placer objets et corps rigides Transformations Afficher loin de l’origine Grands mondes Éliminer ou transformer des tableaux Opérations par lots Lancer des rayons et interroger des formes Géométrie Générer du contenu reproductible Aléatoire et compléments Trouver le bon en-tête Carte de l’API publique Résoudre un problème d’intégration Dépannage Version et compatibilité # Pendant la série 0.x, une version mineure peut modifier API, ABI ou bits des résultats. La version 0.10.0 change deux résultats introduits en 0.9.0 : les bornes rigides mondiales et la transformation d’un point local f64. Consultez l’ historique des versions avant une mise à jour, les limites des plateformes et les licences .",
+      "headings": [
+        {
+          "id": "start",
+          "text": "Commencer",
+          "level": 2
+        },
+        {
+          "id": "tasks",
+          "text": "Choisir une tâche",
+          "level": 2
+        },
+        {
+          "id": "version",
+          "text": "Version et compatibilité",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "start",
+          "start": 353,
+          "end": 782
+        },
+        {
+          "anchor": "tasks",
+          "start": 803,
+          "end": 1162
+        },
+        {
+          "anchor": "version",
+          "start": 1190,
+          "end": 1517
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [
+        "#/fr/quickstart",
+        "#/fr/conventions",
+        "#/fr/transforms",
+        "#/fr/determinism",
+        "#/fr/transforms",
+        "#/fr/large-worlds",
+        "#/fr/batch",
+        "#/fr/geometry",
+        "#/fr/random-extras",
+        "#/fr/api",
+        "#/fr/troubleshooting",
+        "https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md",
+        "#/fr/troubleshooting/platforms",
+        "#/fr/licenses"
+      ],
+      "kind": "guide",
+      "revision": "dd1e1224cc73"
+    },
+    {
+      "id": "quickstart",
+      "title": "Compiler et intégrer",
+      "description": "Compiler CySkalyr et lier un projet CMake consommateur.",
+      "section": "CySkalyr",
+      "order": 10,
+      "sourceRevision": "1",
+      "parent": "overview",
+      "locale": "fr",
+      "html": "<h2 id=\"requirements\">Prérequis<a class=\"heading-anchor\" href=\"#/fr/quickstart/requirements\" aria-label=\"Lien vers Prérequis\">#</a></h2><p>Utilisez un compilateur C++20 et CMake 3.24+. Les scripts requièrent Python 3.10+ et emploient\nNinja lorsqu’il est disponible. Installez CySokl 0.2+ ou placez son dépôt à côté de CySkalyr.\nSous Windows, les scripts chargent au besoin l’environnement développeur de Visual Studio 2022.</p>\n<h2 id=\"build\">Compiler les sources<a class=\"heading-anchor\" href=\"#/fr/quickstart/build\" aria-label=\"Lien vers Compiler les sources\">#</a></h2><div class=\"code-block\"><div class=\"code-toolbar\"><span>sh</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-bash\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token function\">git</span> clone https://github.com/MrMybal/CySokl.git</span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token function\">git</span> clone https://github.com/MrMybal/CySkalyr.git</span><span class=\"code-line\" id=\"L3\" data-line=\"3\"><span class=\"token builtin class-name\">cd</span> CySkalyr</span><span class=\"code-line\" id=\"L4\" data-line=\"4\">python scripts/build.py --install-prefix build/install</span></code></pre></div><p>Le script trouve une installation compatible dans le dépôt voisin CySokl, ou construit la\nvariante nécessaire dans <code>build/deps/</code> de CySkalyr. Il compile en Release, lance les tests et\ninstalle la bibliothèque. Pour utiliser un paquet CySokl déjà installé, ajoutez\n<code>--cysokl-prefix</code> suivi du répertoire de son préfixe.</p>\n<p>Pour les bibliothèques partagées, utilisez <code>--shared --install-prefix build/install-shared</code>.\nLes deux bibliothèques doivent alors être partagées. Pour Android ARM64, utilisez\n<code>python scripts/build_android.py</code> avec un NDK installé ; <code>--run-tests</code> nécessite un appareil\nconnecté. Cette commande ne lance pas des tests de bureau.</p>\n<h2 id=\"cmake\">Lier votre application<a class=\"heading-anchor\" href=\"#/fr/quickstart/cmake\" aria-label=\"Lien vers Lier votre application\">#</a></h2><p>Ajoutez les deux préfixes installés au <code>CMAKE_PREFIX_PATH</code> de votre application :</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>cmake</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-cmake\"><span class=\"code-line\" id=\"code-2-L1\" data-line=\"1\"><span class=\"token keyword\">find_package</span><span class=\"token punctuation\">(</span>CySkalyr <span class=\"token number\">0.10</span> CONFIG REQUIRED<span class=\"token punctuation\">)</span></span><span class=\"code-line\" id=\"code-2-L2\" data-line=\"2\"><span class=\"token keyword\">target_link_libraries</span><span class=\"token punctuation\">(</span>app <span class=\"token namespace\">PRIVATE</span> <span class=\"token inserted class-name\">CySkalyr::CySkalyr</span><span class=\"token punctuation\">)</span></span></code></pre></div><p>La cible propage C++20, les inclusions, CySokl et l’option de contraction flottante. Déployez\nles bibliothèques partagées avec votre application selon la plateforme. Conservez une seule\ncopie de chaque bibliothèque par processus, sans mélanger variantes statiques et partagées.</p>\n<h2 id=\"first-calculation\">Premier calcul<a class=\"heading-anchor\" href=\"#/fr/quickstart/first-calculation\" aria-label=\"Lien vers Premier calcul\">#</a></h2><div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"code-3-L1\" data-line=\"1\"><span class=\"token macro property\"><span class=\"token directive-hash\">#</span><span class=\"token directive keyword\">include</span> <span class=\"token string\">&lt;cyskalyr/CySkalyr.h></span></span></span><span class=\"code-line\" id=\"code-3-L2\" data-line=\"2\"> </span><span class=\"code-line\" id=\"code-3-L3\" data-line=\"3\"><span class=\"token keyword\">int</span> <span class=\"token function\">main</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span> <span class=\"token punctuation\">{</span></span><span class=\"code-line\" id=\"code-3-L4\" data-line=\"4\">    <span class=\"token keyword\">using</span> <span class=\"token keyword\">namespace</span> cyskalyr<span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-3-L5\" data-line=\"5\">    <span class=\"token keyword\">static_assert</span><span class=\"token punctuation\">(</span><span class=\"token function\">cross</span><span class=\"token punctuation\">(</span><span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">forward</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">right</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span> <span class=\"token operator\">==</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">up</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-3-L6\" data-line=\"6\">    <span class=\"token keyword\">const</span> Quat yaw <span class=\"token operator\">=</span> <span class=\"token function\">toQuat</span><span class=\"token punctuation\">(</span><span class=\"token class-name\">Rotator</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">fromDegrees</span><span class=\"token punctuation\">(</span><span class=\"token number\">0.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">90.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-3-L7\" data-line=\"7\">    <span class=\"token keyword\">const</span> Vec3 direction <span class=\"token operator\">=</span> <span class=\"token function\">rotate</span><span class=\"token punctuation\">(</span>yaw<span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">forward</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-3-L8\" data-line=\"8\">    <span class=\"token keyword\">return</span> <span class=\"token function\">nearlyEqual</span><span class=\"token punctuation\">(</span>direction<span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">right</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">,</span> <span class=\"token number\">1.0e-6f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">)</span> <span class=\"token operator\">?</span> <span class=\"token number\">0</span> <span class=\"token operator\">:</span> <span class=\"token number\">1</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"code-3-L9\" data-line=\"9\"><span class=\"token punctuation\">}</span></span></code></pre></div><p>Ce programme renvoie zéro lorsqu’un lacet positif tourne l’avant vers la droite. Poursuivez\navec les <a href=\"#/fr/conventions\">conventions</a> et la <a href=\"#/fr/transforms/composition\">composition</a>.</p>\n",
+      "text": "Prérequis # Utilisez un compilateur C++20 et CMake 3.24+. Les scripts requièrent Python 3.10+ et emploient Ninja lorsqu’il est disponible. Installez CySokl 0.2+ ou placez son dépôt à côté de CySkalyr. Sous Windows, les scripts chargent au besoin l’environnement développeur de Visual Studio 2022. Compiler les sources # sh Copier git clone https://github.com/MrMybal/CySokl.git git clone https://github.com/MrMybal/CySkalyr.git cd CySkalyr python scripts/build.py --install-prefix build/install Le script trouve une installation compatible dans le dépôt voisin CySokl, ou construit la variante nécessaire dans build/deps/ de CySkalyr. Il compile en Release, lance les tests et installe la bibliothèque. Pour utiliser un paquet CySokl déjà installé, ajoutez --cysokl-prefix suivi du répertoire de son préfixe. Pour les bibliothèques partagées, utilisez --shared --install-prefix build/install-shared . Les deux bibliothèques doivent alors être partagées. Pour Android ARM64, utilisez python scripts/build_android.py avec un NDK installé ; --run-tests nécessite un appareil connecté. Cette commande ne lance pas des tests de bureau. Lier votre application # Ajoutez les deux préfixes installés au CMAKE_PREFIX_PATH de votre application : cmake Copier find_package ( CySkalyr 0.10 CONFIG REQUIRED ) target_link_libraries ( app PRIVATE CySkalyr::CySkalyr ) La cible propage C++20, les inclusions, CySokl et l’option de contraction flottante. Déployez les bibliothèques partagées avec votre application selon la plateforme. Conservez une seule copie de chaque bibliothèque par processus, sans mélanger variantes statiques et partagées. Premier calcul # cpp Copier # include <cyskalyr/CySkalyr.h> int main ( ) { using namespace cyskalyr ; static_assert ( cross ( Vec3 :: forward ( ) , Vec3 :: right ( ) ) == Vec3 :: up ( ) ) ; const Quat yaw = toQuat ( Rotator :: fromDegrees ( 0.0f , 90.0f , 0.0f ) ) ; const Vec3 direction = rotate ( yaw , Vec3 :: forward ( ) ) ; return nearlyEqual ( direction , Vec3 :: right ( ) , 1.0e-6f , 0.0f ) ? 0 : 1 ; } Ce programme renvoie zéro lorsqu’un lacet positif tourne l’avant vers la droite. Poursuivez avec les conventions et la composition . git clone https://github.com/MrMybal/CySokl.git git clone https://github.com/MrMybal/CySkalyr.git cd CySkalyr python scripts/build.py --install-prefix build/install find_package(CySkalyr 0.10 CONFIG REQUIRED) target_link_libraries(app PRIVATE CySkalyr::CySkalyr) #include <cyskalyr/CySkalyr.h> int main() { using namespace cyskalyr; static_assert(cross(Vec3::forward(), Vec3::right()) == Vec3::up()); const Quat yaw = toQuat(Rotator::fromDegrees(0.0f, 90.0f, 0.0f)); const Vec3 direction = rotate(yaw, Vec3::forward()); return nearlyEqual(direction, Vec3::right(), 1.0e-6f, 0.0f) ? 0 : 1; }",
+      "headings": [
+        {
+          "id": "requirements",
+          "text": "Prérequis",
+          "level": 2
+        },
+        {
+          "id": "build",
+          "text": "Compiler les sources",
+          "level": 2
+        },
+        {
+          "id": "cmake",
+          "text": "Lier votre application",
+          "level": 2
+        },
+        {
+          "id": "first-calculation",
+          "text": "Premier calcul",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "code-2-L1",
+        "code-2-L2",
+        "code-3-L1",
+        "code-3-L2",
+        "code-3-L3",
+        "code-3-L4",
+        "code-3-L5",
+        "code-3-L6",
+        "code-3-L7",
+        "code-3-L8",
+        "code-3-L9"
+      ],
+      "searchSections": [
+        {
+          "anchor": "requirements",
+          "start": 12,
+          "end": 296
+        },
+        {
+          "anchor": "build",
+          "start": 320,
+          "end": 1130
+        },
+        {
+          "anchor": "cmake",
+          "start": 1156,
+          "end": 1630
+        },
+        {
+          "anchor": "first-calculation",
+          "start": 1648,
+          "end": 2174
+        }
+      ],
+      "languages": [
+        "bash",
+        "cmake",
+        "cpp"
+      ],
+      "code": "git clone https://github.com/MrMybal/CySokl.git\ngit clone https://github.com/MrMybal/CySkalyr.git\ncd CySkalyr\npython scripts/build.py --install-prefix build/install\nfind_package(CySkalyr 0.10 CONFIG REQUIRED)\ntarget_link_libraries(app PRIVATE CySkalyr::CySkalyr)\n#include <cyskalyr/CySkalyr.h>\n\nint main() {\n    using namespace cyskalyr;\n    static_assert(cross(Vec3::forward(), Vec3::right()) == Vec3::up());\n    const Quat yaw = toQuat(Rotator::fromDegrees(0.0f, 90.0f, 0.0f));\n    const Vec3 direction = rotate(yaw, Vec3::forward());\n    return nearlyEqual(direction, Vec3::right(), 1.0e-6f, 0.0f) ? 0 : 1;\n}",
+      "assets": [],
+      "links": [
+        "#/fr/conventions",
+        "#/fr/transforms/composition"
+      ],
+      "kind": "guide",
+      "revision": "e6996b5ff713"
+    },
+    {
+      "id": "random-extras",
+      "title": "Aléatoire, couleurs et courbes",
+      "description": "Générer des échantillons reproductibles et utiliser les compléments numériques.",
+      "section": "CySkalyr",
+      "order": 80,
+      "sourceRevision": "1",
+      "parent": "overview",
+      "locale": "fr",
+      "html": "<h2 id=\"random\">Échantillons reproductibles<a class=\"heading-anchor\" href=\"#/fr/random-extras/random\" aria-label=\"Lien vers Échantillons reproductibles\">#</a></h2><p>Passez un générateur CySokl (<code>Pcg32</code> ou <code>Xoshiro256</code>) aux fonctions de <code>random/Distributions.h</code>.\nChaque générateur porte son état : fournissez une instance par thread ou système, avec une graine\nexplicite. La reproductibilité exige aussi le même ordre d’appels ; la graine seule ne rend pas\nsûr un partage concurrent.</p>\n<div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"L1\" data-line=\"1\">cysokl<span class=\"token double-colon punctuation\">::</span>Pcg32 <span class=\"token function\">rng</span><span class=\"token punctuation\">(</span><span class=\"token number\">42</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token keyword\">const</span> Vec3 direction <span class=\"token operator\">=</span> <span class=\"token function\">inCone</span><span class=\"token punctuation\">(</span>rng<span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">up</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">,</span> <span class=\"token function\">radians</span><span class=\"token punctuation\">(</span><span class=\"token number\">25.0f</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span></code></pre></div><p>Les distributions couvrent les échantillons uniformes, normaux et exponentiels, directions,\nrotations, points dans des formes, mélange et choix pondéré. <code>random/Sequences.h</code> fournit des\nhachages par compteur sans état et des suites de Halton. Les distributions standard <code>&lt;random&gt;</code>\nsont hors du contrat de reproductibilité de CySkalyr.</p>\n<h2 id=\"colors\">Couleurs et stockage<a class=\"heading-anchor\" href=\"#/fr/random-extras/colors\" aria-label=\"Lien vers Couleurs et stockage\">#</a></h2><p><code>Color</code> stocke des composantes f32 linéaires ; <code>Color8</code> stocke des octets sRGB. Utilisez les\nconversions fournies à cette frontière : valeurs linéaires et sRGB ne sont pas interchangeables.\nPour une image entière, envisagez une table précalculée au lieu d’évaluer une puissance par\ncomposante. <code>Half</code> et <code>HalfVec2/3/4</code> compactent en demi-précision ; cela réduit le stockage, pas\nl’erreur de calcul. Gardez f32 ou f64 si les calculs exigent cette précision.</p>\n<h2 id=\"curves\">Courbes et compactage<a class=\"heading-anchor\" href=\"#/fr/random-extras/curves\" aria-label=\"Lien vers Courbes et compactage\">#</a></h2><p><code>extra/Curves.h</code> fournit les fonctions de progression, Bezier, Hermite et Catmull-Rom.\n<code>extra/Packing.h</code> fournit des encodages compacts pour les données du moteur. Respectez les\nplages d’entrée et les exigences de normalisation ; conservez les valeurs originales si un\naller-retour quantifié ne suffit pas. La bibliothèque fournit des outils mathématiques,\npas une machine à états d’animation ni un système de ressources de courbes.</p>\n",
+      "text": "Échantillons reproductibles # Passez un générateur CySokl ( Pcg32 ou Xoshiro256 ) aux fonctions de random/Distributions.h . Chaque générateur porte son état : fournissez une instance par thread ou système, avec une graine explicite. La reproductibilité exige aussi le même ordre d’appels ; la graine seule ne rend pas sûr un partage concurrent. cpp Copier cysokl :: Pcg32 rng ( 42 ) ; const Vec3 direction = inCone ( rng , Vec3 :: up ( ) , radians ( 25.0f ) ) ; Les distributions couvrent les échantillons uniformes, normaux et exponentiels, directions, rotations, points dans des formes, mélange et choix pondéré. random/Sequences.h fournit des hachages par compteur sans état et des suites de Halton. Les distributions standard <random> sont hors du contrat de reproductibilité de CySkalyr. Couleurs et stockage # Color stocke des composantes f32 linéaires ; Color8 stocke des octets sRGB. Utilisez les conversions fournies à cette frontière : valeurs linéaires et sRGB ne sont pas interchangeables. Pour une image entière, envisagez une table précalculée au lieu d’évaluer une puissance par composante. Half et HalfVec2/3/4 compactent en demi-précision ; cela réduit le stockage, pas l’erreur de calcul. Gardez f32 ou f64 si les calculs exigent cette précision. Courbes et compactage # extra/Curves.h fournit les fonctions de progression, Bezier, Hermite et Catmull-Rom. extra/Packing.h fournit des encodages compacts pour les données du moteur. Respectez les plages d’entrée et les exigences de normalisation ; conservez les valeurs originales si un aller-retour quantifié ne suffit pas. La bibliothèque fournit des outils mathématiques, pas une machine à états d’animation ni un système de ressources de courbes. cysokl::Pcg32 rng(42); const Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));",
+      "headings": [
+        {
+          "id": "random",
+          "text": "Échantillons reproductibles",
+          "level": 2
+        },
+        {
+          "id": "colors",
+          "text": "Couleurs et stockage",
+          "level": 2
+        },
+        {
+          "id": "curves",
+          "text": "Courbes et compactage",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2"
+      ],
+      "searchSections": [
+        {
+          "anchor": "random",
+          "start": 30,
+          "end": 792
+        },
+        {
+          "anchor": "colors",
+          "start": 816,
+          "end": 1264
+        },
+        {
+          "anchor": "curves",
+          "start": 1289,
+          "end": 1717
+        }
+      ],
+      "languages": [
+        "cpp"
+      ],
+      "code": "cysokl::Pcg32 rng(42);\nconst Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));",
+      "assets": [],
+      "links": [],
+      "kind": "guide",
+      "revision": "9f6a3ee504c1"
+    },
+    {
+      "id": "transforms",
+      "title": "Vecteurs et transformations",
+      "description": "Choisir la précision et composer les poses locales, rigides et mondiales.",
+      "section": "CySkalyr",
+      "order": 30,
+      "sourceRevision": "1",
+      "parent": "overview",
+      "locale": "fr",
+      "html": "<h2 id=\"types\">Choisir un type<a class=\"heading-anchor\" href=\"#/fr/transforms/types\" aria-label=\"Lien vers Choisir un type\">#</a></h2><table>\n<thead>\n<tr>\n<th>Type</th>\n<th>Utilisation</th>\n</tr>\n</thead>\n<tbody><tr>\n<td><code>Vec2/3/4</code>, <code>DVec2/3/4</code></td>\n<td>Vecteurs f32 / f64</td>\n</tr>\n<tr>\n<td><code>Quat</code>, <code>DQuat</code></td>\n<td>Rotations unitaires</td>\n</tr>\n<tr>\n<td><code>Transform</code>, <code>DTransform</code></td>\n<td>Translation, rotation, échelle</td>\n</tr>\n<tr>\n<td><code>RigidTransform</code>, <code>DRigidTransform</code></td>\n<td>Translation et rotation, sans échelle</td>\n</tr>\n<tr>\n<td><code>WorldRigidTransform</code></td>\n<td>Translation f64, rotation f32, 48 octets</td>\n</tr>\n<tr>\n<td><code>Mat3</code>, <code>Mat4</code>, <code>Mat3x4</code></td>\n<td>Matrices linéaires, homogènes et affines</td>\n</tr>\n</tbody></table>\n<p>Utilisez <code>normalizeOr(v, fallback)</code> si les données peuvent être dégénérées. <code>normalize(v)</code>\ndéclenche une assertion si le vecteur ne peut pas être normalisé. <code>Quat::fromAxisAngle</code> exige\nun axe unitaire. Préférez <code>tryInverse</code> si une matrice peut être singulière et examinez le\n<code>cysokl::Result</code> avant d’utiliser sa valeur.</p>\n<h2 id=\"composition\">Composer une hiérarchie<a class=\"heading-anchor\" href=\"#/fr/transforms/composition\" aria-label=\"Lien vers Composer une hiérarchie\">#</a></h2><div class=\"code-block\"><div class=\"code-toolbar\"><span>cpp</span><button type=\"button\" data-copy-code>Copier</button></div><pre><code class=\"language-cpp\"><span class=\"code-line\" id=\"L1\" data-line=\"1\"><span class=\"token keyword\">const</span> Quat yaw <span class=\"token operator\">=</span> <span class=\"token function\">toQuat</span><span class=\"token punctuation\">(</span><span class=\"token class-name\">Rotator</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">fromDegrees</span><span class=\"token punctuation\">(</span><span class=\"token number\">0.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">90.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L2\" data-line=\"2\"><span class=\"token keyword\">const</span> Transform parent<span class=\"token punctuation\">{</span>Vec3<span class=\"token punctuation\">{</span><span class=\"token number\">1000.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">,</span> yaw<span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">one</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L3\" data-line=\"3\"><span class=\"token keyword\">const</span> Transform local<span class=\"token punctuation\">{</span>Vec3<span class=\"token punctuation\">{</span><span class=\"token number\">200.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">50.0f</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">,</span> <span class=\"token class-name\">Quat</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">identity</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">,</span> <span class=\"token class-name\">Vec3</span><span class=\"token double-colon punctuation\">::</span><span class=\"token function\">one</span><span class=\"token punctuation\">(</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L4\" data-line=\"4\"><span class=\"token keyword\">const</span> Transform world <span class=\"token operator\">=</span> parent <span class=\"token operator\">*</span> local<span class=\"token punctuation\">;</span></span><span class=\"code-line\" id=\"L5\" data-line=\"5\"><span class=\"token keyword\">const</span> Vec3 point <span class=\"token operator\">=</span> <span class=\"token function\">transformPoint</span><span class=\"token punctuation\">(</span>world<span class=\"token punctuation\">,</span> Vec3<span class=\"token punctuation\">{</span><span class=\"token number\">100.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">,</span> <span class=\"token number\">0.0f</span><span class=\"token punctuation\">}</span><span class=\"token punctuation\">)</span><span class=\"token punctuation\">;</span></span></code></pre></div><p>L’échelle s’applique d’abord, puis la rotation et la translation. Une échelle parent non uniforme\navec un enfant tourné peut produire du cisaillement : composez des matrices <code>Mat3x4</code> pour\nconserver le résultat affine. <code>inverse(Transform)</code> ne représente l’inverse qu’avec une échelle\nuniforme ; <code>inverseTransformPoint</code> effectue directement l’opération inverse si l’échelle est inversible.</p>\n<h2 id=\"rigid\">Corps rigides et repères<a class=\"heading-anchor\" href=\"#/fr/transforms/rigid\" aria-label=\"Lien vers Corps rigides et repères\">#</a></h2><p>Préférez <code>relativeTo(child, parent)</code> à <code>inverse(parent) * child</code> : les translations sont\nsoustraites avant la rotation. Les produits ne renormalisent pas les quaternions. Appelez\n<code>normalized()</code> aux endroits nécessaires à l’intégrateur, ou <code>normalizedOr(pose, fallback)</code>\npour des données de pose non fiables.</p>\n<p>Utilisez <code>WorldRigidTransform</code> pour un petit corps loin de l’origine. Un grand repère nécessite\nune rotation f64 : préparez <code>const DRigidTransform frame = body.widened();</code>, puis composez\n<code>frame * local</code> ou appelez <code>relativeToFrame(world, frame)</code> pour conserver les translations f64.\n<code>relativeTo</code> renvoie une pose locale f32. Il n’existe pas d’inverse de pose rigide mondiale :\nutilisez les opérations relatives ou l’inverse de transformation d’un point.</p>\n<p>Pour de nombreux points, préparez <code>pose.toMat3x4()</code> une fois. Le calcul scalaire d’un point et\nle calcul par lots donnent les mêmes bits ; les chemins quaternion et matrice peuvent arrondir différemment.</p>\n",
+      "text": "Choisir un type # Type Utilisation Vec2/3/4 , DVec2/3/4 Vecteurs f32 / f64 Quat , DQuat Rotations unitaires Transform , DTransform Translation, rotation, échelle RigidTransform , DRigidTransform Translation et rotation, sans échelle WorldRigidTransform Translation f64, rotation f32, 48 octets Mat3 , Mat4 , Mat3x4 Matrices linéaires, homogènes et affines Utilisez normalizeOr(v, fallback) si les données peuvent être dégénérées. normalize(v) déclenche une assertion si le vecteur ne peut pas être normalisé. Quat::fromAxisAngle exige un axe unitaire. Préférez tryInverse si une matrice peut être singulière et examinez le cysokl::Result avant d’utiliser sa valeur. Composer une hiérarchie # cpp Copier const Quat yaw = toQuat ( Rotator :: fromDegrees ( 0.0f , 90.0f , 0.0f ) ) ; const Transform parent { Vec3 { 1000.0f , 0.0f , 0.0f } , yaw , Vec3 :: one ( ) } ; const Transform local { Vec3 { 200.0f , 0.0f , 50.0f } , Quat :: identity ( ) , Vec3 :: one ( ) } ; const Transform world = parent * local ; const Vec3 point = transformPoint ( world , Vec3 { 100.0f , 0.0f , 0.0f } ) ; L’échelle s’applique d’abord, puis la rotation et la translation. Une échelle parent non uniforme avec un enfant tourné peut produire du cisaillement : composez des matrices Mat3x4 pour conserver le résultat affine. inverse(Transform) ne représente l’inverse qu’avec une échelle uniforme ; inverseTransformPoint effectue directement l’opération inverse si l’échelle est inversible. Corps rigides et repères # Préférez relativeTo(child, parent) à inverse(parent) * child : les translations sont soustraites avant la rotation. Les produits ne renormalisent pas les quaternions. Appelez normalized() aux endroits nécessaires à l’intégrateur, ou normalizedOr(pose, fallback) pour des données de pose non fiables. Utilisez WorldRigidTransform pour un petit corps loin de l’origine. Un grand repère nécessite une rotation f64 : préparez const DRigidTransform frame = body.widened(); , puis composez frame * local ou appelez relativeToFrame(world, frame) pour conserver les translations f64. relativeTo renvoie une pose locale f32. Il n’existe pas d’inverse de pose rigide mondiale : utilisez les opérations relatives ou l’inverse de transformation d’un point. Pour de nombreux points, préparez pose.toMat3x4() une fois. Le calcul scalaire d’un point et le calcul par lots donnent les mêmes bits ; les chemins quaternion et matrice peuvent arrondir différemment. const Quat yaw = toQuat(Rotator::fromDegrees(0.0f, 90.0f, 0.0f)); const Transform parent{Vec3{1000.0f, 0.0f, 0.0f}, yaw, Vec3::one()}; const Transform local{Vec3{200.0f, 0.0f, 50.0f}, Quat::identity(), Vec3::one()}; const Transform world = parent * local; const Vec3 point = transformPoint(world, Vec3{100.0f, 0.0f, 0.0f});",
+      "headings": [
+        {
+          "id": "types",
+          "text": "Choisir un type",
+          "level": 2
+        },
+        {
+          "id": "composition",
+          "text": "Composer une hiérarchie",
+          "level": 2
+        },
+        {
+          "id": "rigid",
+          "text": "Corps rigides et repères",
+          "level": 2
+        }
+      ],
+      "anchors": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5"
+      ],
+      "searchSections": [
+        {
+          "anchor": "types",
+          "start": 18,
+          "end": 665
+        },
+        {
+          "anchor": "composition",
+          "start": 692,
+          "end": 1464
+        },
+        {
+          "anchor": "rigid",
+          "start": 1492,
+          "end": 2438
+        }
+      ],
+      "languages": [
+        "cpp"
+      ],
+      "code": "const Quat yaw = toQuat(Rotator::fromDegrees(0.0f, 90.0f, 0.0f));\nconst Transform parent{Vec3{1000.0f, 0.0f, 0.0f}, yaw, Vec3::one()};\nconst Transform local{Vec3{200.0f, 0.0f, 50.0f}, Quat::identity(), Vec3::one()};\nconst Transform world = parent * local;\nconst Vec3 point = transformPoint(world, Vec3{100.0f, 0.0f, 0.0f});",
+      "assets": [],
+      "links": [],
+      "kind": "guide",
+      "revision": "acde4a49f085"
+    },
+    {
+      "id": "troubleshooting",
+      "title": "Dépannage et limites",
+      "description": "Résoudre les problèmes de compilation, précision, assertions et plateformes.",
+      "section": "CySkalyr",
+      "order": 100,
+      "sourceRevision": "1",
+      "parent": "overview",
+      "locale": "fr",
+      "html": "<h2 id=\"build\">Échec de compilation ou de liaison<a class=\"heading-anchor\" href=\"#/fr/troubleshooting/build\" aria-label=\"Lien vers Échec de compilation ou de liaison\">#</a></h2><table>\n<thead>\n<tr>\n<th>Symptôme</th>\n<th>Vérification et correction</th>\n</tr>\n</thead>\n<tbody><tr>\n<td>Paquet CySokl introuvable</td>\n<td>Indiquez <code>--cysokl-prefix</code> ou ajoutez les deux préfixes à <code>CMAKE_PREFIX_PATH</code>.</td>\n</tr>\n<tr>\n<td>Runtimes MSVC incompatibles</td>\n<td>Faites correspondre Debug/Release ; le script construit les variantes manquantes dans <code>build/deps/</code>.</td>\n</tr>\n<tr>\n<td>Configuration partagée refusée</td>\n<td>Compilez aussi CySokl en partagé ; gardez une seule variante par processus.</td>\n</tr>\n<tr>\n<td>Appel <code>sin</code> ou <code>sqrt</code> ambigu</td>\n<td>Qualifiez l’appel avec <code>cyskalyr::</code>.</td>\n</tr>\n<tr>\n<td>C4324 traité comme erreur</td>\n<td>Réordonnez les membres alignés, ou désactivez cet avertissement sur votre cible après examen.</td>\n</tr>\n<tr>\n<td>Paquets Android introuvables</td>\n<td>Précisez <code>CySkalyr_DIR</code> et <code>CySokl_DIR</code> dans leurs répertoires installés <code>lib/cmake/</code>.</td>\n</tr>\n</tbody></table>\n<h2 id=\"values\">Valeurs incorrectes ou instables<a class=\"heading-anchor\" href=\"#/fr/troubleshooting/values\" aria-label=\"Lien vers Valeurs incorrectes ou instables\">#</a></h2><p>Un vecteur nul nécessite <code>normalizeOr</code> ; la création d’un quaternion par axe exige un axe\nnormalisé. Une <code>Aabb</code> vide n’a pas de centre utile. Un mélange radians/degrés ou l’inversion\ndes arguments de <code>at(row, column)</code> peut compiler tout en produisant un résultat erroné.</p>\n<p>Si des relectures divergent, examinez les options flottantes de chaque module et évitez de\nmélanger Exact, Fused et <code>fast::</code>. En cas de tremblements loin de l’origine, conservez les\npositions mondiales en f64 et soustrayez l’origine avant la conversion f32. Consultez le\n<a href=\"#/fr/determinism\">déterminisme</a> et les <a href=\"#/fr/large-worlds\">grands mondes</a>.</p>\n<h2 id=\"platforms\">Limites des plateformes et fonctions<a class=\"heading-anchor\" href=\"#/fr/troubleshooting/platforms\" aria-label=\"Lien vers Limites des plateformes et fonctions\">#</a></h2><p>La validation existante du projet couvre Windows x64 (MSVC, clang-cl), Linux x64 (GCC, Clang)\net un appareil Android ARM64. macOS n’a pas été compilé ; Windows ARM64 a seulement subi des\nvérifications syntaxiques. Ce sont des limites de validation, pas une promesse pour tout\nappareil ou toute chaîne d’outils.</p>\n<p>Il n’existe pas de noyaux 32 bits ou SVE, de skinning ou d’opérations sur quaternions par lots.\nLes balayages déplacent sans tourner. Le calcul rapide abandonne le contrat des résultats\nexacts. Les performances varient avec CPU, compilateur, charge et disposition mémoire.</p>\n<p>Signalez un problème reproductible dans le <a href=\"https://github.com/MrMybal/CySkalyr/issues\" target=\"_blank\" rel=\"noopener noreferrer\">suivi des problèmes</a>\navec versions, compilateur, options et cas d’entrée minimal. Consultez l’<a href=\"https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md\" target=\"_blank\" rel=\"noopener noreferrer\">historique</a>\npour les changements de compatibilité.</p>\n",
+      "text": "Échec de compilation ou de liaison # Symptôme Vérification et correction Paquet CySokl introuvable Indiquez --cysokl-prefix ou ajoutez les deux préfixes à CMAKE_PREFIX_PATH . Runtimes MSVC incompatibles Faites correspondre Debug/Release ; le script construit les variantes manquantes dans build/deps/ . Configuration partagée refusée Compilez aussi CySokl en partagé ; gardez une seule variante par processus. Appel sin ou sqrt ambigu Qualifiez l’appel avec cyskalyr:: . C4324 traité comme erreur Réordonnez les membres alignés, ou désactivez cet avertissement sur votre cible après examen. Paquets Android introuvables Précisez CySkalyr_DIR et CySokl_DIR dans leurs répertoires installés lib/cmake/ . Valeurs incorrectes ou instables # Un vecteur nul nécessite normalizeOr ; la création d’un quaternion par axe exige un axe normalisé. Une Aabb vide n’a pas de centre utile. Un mélange radians/degrés ou l’inversion des arguments de at(row, column) peut compiler tout en produisant un résultat erroné. Si des relectures divergent, examinez les options flottantes de chaque module et évitez de mélanger Exact, Fused et fast:: . En cas de tremblements loin de l’origine, conservez les positions mondiales en f64 et soustrayez l’origine avant la conversion f32. Consultez le déterminisme et les grands mondes . Limites des plateformes et fonctions # La validation existante du projet couvre Windows x64 (MSVC, clang-cl), Linux x64 (GCC, Clang) et un appareil Android ARM64. macOS n’a pas été compilé ; Windows ARM64 a seulement subi des vérifications syntaxiques. Ce sont des limites de validation, pas une promesse pour tout appareil ou toute chaîne d’outils. Il n’existe pas de noyaux 32 bits ou SVE, de skinning ou d’opérations sur quaternions par lots. Les balayages déplacent sans tourner. Le calcul rapide abandonne le contrat des résultats exacts. Les performances varient avec CPU, compilateur, charge et disposition mémoire. Signalez un problème reproductible dans le suivi des problèmes avec versions, compilateur, options et cas d’entrée minimal. Consultez l’ historique pour les changements de compatibilité.",
+      "headings": [
+        {
+          "id": "build",
+          "text": "Échec de compilation ou de liaison",
+          "level": 2
+        },
+        {
+          "id": "values",
+          "text": "Valeurs incorrectes ou instables",
+          "level": 2
+        },
+        {
+          "id": "platforms",
+          "text": "Limites des plateformes et fonctions",
+          "level": 2
+        }
+      ],
+      "anchors": [],
+      "searchSections": [
+        {
+          "anchor": "build",
+          "start": 37,
+          "end": 701
+        },
+        {
+          "anchor": "values",
+          "start": 737,
+          "end": 1307
+        },
+        {
+          "anchor": "platforms",
+          "start": 1347,
+          "end": 2117
+        }
+      ],
+      "languages": [],
+      "code": "",
+      "assets": [],
+      "links": [
+        "#/fr/determinism",
+        "#/fr/large-worlds",
+        "https://github.com/MrMybal/CySkalyr/issues",
+        "https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md"
+      ],
+      "kind": "guide",
+      "revision": "3872800e028b"
+    }
+  ]
+}

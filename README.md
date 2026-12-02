@@ -1,51 +1,64 @@
-# CySkalyr
+<table width="100%">
+  <tr>
+    <td width="300" align="left" valign="top">
+      <a href="Documentation/Documentation.html#/en/overview">Local HTML manual</a><br>
+      <a href="https://github.com/MrMybal/CySkalyr">Repository</a><br><br>
+      <sub>README</sub><br>
+      <a href="README.md">English</a> · <a href="README.fr.md">Français</a>
+    </td>
+    <td width="400" align="center" valign="middle">
+      <strong>CySkalyr</strong>
+    </td>
+    <td width="300" align="right" valign="top">
+      <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.10.0</strong></a><br><strong>SOURCE DISTRIBUTION</strong></p>
+    </td>
+  </tr>
+</table>
 
-SIMD 3D/4D mathematics library of the **Cyngine** ecosystem, built on [CySokl](../CySokl) and
-nothing else.
+<h1 align="center">CySkalyr</h1>
 
-```text
-CySokl -> CySkalyr -> Cyngine Core
-```
+A C++20 SIMD 3D/4D mathematics library for engine developers in the **Cyngine** ecosystem.
+Built on [CySokl](https://github.com/MrMybal/CySokl), it supplies the shared types, conversions
+and reproducible calculations used across engine modules.
 
-*[Version française](README.fr.md)*
+> **0.10.0 · Source distribution**
+>
+> This version adds poses in an f64 frame and speeds up world rigid transforms. Two results
+> from 0.9.0 change: read the [version history](VERSION.md) before updating. The project does
+> not declare an Alpha, Beta or Stable maturity stage.
 
-- **One convention**: left-handed, Z up, +X forward, +Y right; 1 unit = 1 cm; column vectors;
-  reversed depth. See [docs/Conventions.md](docs/Conventions.md).
-- **Large worlds**: world positions in f64, rendering in f32 relative to the camera.
-- **Deterministic**: every result is specified bit for bit, on every compiler, operating system
-  and CPU, at compile time and at run time (no fast-math, no FMA contraction, its own `constexpr`
-  elementary functions).
-- **SIMD in two stages**: 128-bit inline types (SSE2 / NEON), and batch kernels dispatched at run
-  time on SSE2, SSE4.2, AVX2, AVX-512 or NEON, all returning the same bits.
-- C++20, CMake 3.24+, MIT licence. No exception, no RTTI, no allocation.
+## Using CySkalyr
 
-## A taste
+Keep world positions in f64, render in camera-relative f32, and share the same conventions
+across systems. Exact calculations are reproducible; faster alternatives are explicit choices
+at the call site.
 
 ```cpp
 #include <cyskalyr/CySkalyr.h>
-using namespace cyskalyr;
 
-// Conventions
-static_assert(cross(Vec3::forward(), Vec3::right()) == Vec3::up());       // left-handed, Z up
-const Quat turnRight = toQuat(Rotator::fromDegrees(0.0f, 90.0f, 0.0f));   // pitch, yaw, roll
-const Transform world = parent * local;                                   // applies `local` first
-
-// A camera far from the origin
-const DVec3 origin = snapOrigin(cameraWorldPosition);
-const Mat4 view = viewMatrix(toCameraRelative(cameraWorldPosition, origin), cameraRotation);
-const Mat4 projection = perspectiveReversedZ(radians(70.0f), aspect, 10.0f, ClipSpaceY::Up);
-const Frustum frustum = Frustum::fromViewProjection(projection * view);
-
-// Whole arrays, on the widest instruction set of the machine
-worldToCameraRelative(worldPositions, origin, relativePositions, count);
-const usize visible = cullAabbs(frustum, boxes, visibleBits, count);
-
-// Reproducible randomness
-cysokl::Pcg32 rng(seed);
-const Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));
+int main() {
+    using namespace cyskalyr;
+    static_assert(cross(Vec3::forward(), Vec3::right()) == Vec3::up());
+    const Quat yaw = toQuat(Rotator::fromDegrees(0.0f, 90.0f, 0.0f));
+    const Vec3 direction = rotate(yaw, Vec3::forward());
+    return nearlyEqual(direction, Vec3::right(), 1.0e-6f, 0.0f) ? 0 : 1;
+}
 ```
 
-## What is inside
+A positive yaw turns forward toward the right. The [English manual](Documentation/Documentation.html#/en/overview)
+covers integration, poses, geometry, SIMD arrays and large worlds.
+
+## Features
+
+- **One convention:** left-handed, Z up, +X forward, +Y right, one unit = one centimetre;
+  column vectors and reversed depth.
+- **Exact by default:** matching scalar/SIMD bits under strict floating-point rules; NaN sign
+  and payload excluded. `fast::` and FMA remain explicit.
+- **Two SIMD stages:** inline SSE2/NEON types and run-time array dispatch on SSE2, SSE4.2,
+  AVX2, AVX-512 or NEON.
+- **Small integration surface:** no allocation, exceptions or RTTI; CySokl is the only C++
+  library dependency.
 
 | Module | Content |
 |---|---|
@@ -59,51 +72,93 @@ const Vec3 direction = inCone(rng, Vec3::up(), radians(25.0f));
 | `random/` | uniform, normal, exponential, directions, rotations, points in shapes, shuffle, weighted choice; stateless counter hash (the same in a shader), Halton |
 | `extra/` | `Color` / `Color8` (exact sRGB), `Half` floats, easing functions and splines |
 
-## Build
+---
 
-```bash
-python scripts/build.py                          # Release build + tests (CySokl located automatically)
+## Installation
+
+This distribution provides source code. Build the library and link its installed CMake target.
+The project's existing validation covers Windows x64 (MSVC, clang-cl), Linux x64 (GCC, Clang)
+and one Android ARM64 device. macOS has never been built; Windows ARM64 has only had syntax checks.
+
+After obtaining the repository, open `Documentation/Documentation.html` in a browser. Keep the
+entire `Documentation/` folder together: reading requires neither a server nor Node.js. GitHub
+displays the HTML as source; open the reader from your local checkout.
+
+## Source, build and required libraries
+
+Requirements: a **C++20** compiler, **CMake 3.24+**, **Python 3.10+** for helper scripts and
+[CySokl 0.2+](https://github.com/MrMybal/CySokl). Ninja is used when available.
+
+```sh
+git clone https://github.com/MrMybal/CySokl.git
+git clone https://github.com/MrMybal/CySkalyr.git
+cd CySkalyr
 python scripts/build.py --install-prefix build/install
-python scripts/validate.py --wsl                 # full matrix: Windows + WSL, sanitizers, install, consumer
-python scripts/build_android.py [--run-tests]    # Android ARM64 with the NDK
 ```
 
-Or with CMake directly:
+The script finds the sibling CySokl package or builds a matching variant inside CySkalyr's
+`build/deps/`. It builds Release and runs tests before installation. Use `--cysokl-prefix`
+for an existing CySokl package.
 
-```bash
-cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<CySokl prefix>
-cmake --build build/release && ctest --test-dir build/release
-```
-
-Use it from another project:
+In your application, add both installed prefixes to `CMAKE_PREFIX_PATH`, then:
 
 ```cmake
 find_package(CySkalyr 0.10 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr)
 ```
 
-Options: `CYSKALYR_BUILD_TESTS`, `CYSKALYR_BUILD_EXAMPLES`, `CYSKALYR_BUILD_MEASUREMENTS`,
-`CYSKALYR_BUILD_SHARED`, `CYSKALYR_SANITIZE_ADDRESS`, `CYSKALYR_SANITIZE_THREAD`,
-`CYSKALYR_WARNINGS_AS_ERRORS`, `CYSKALYR_SIMD_FORCE_SCALAR`, `CYSKALYR_PROPAGATE_FP_CONTRACT`,
-`CYSKALYR_INSTALL`.
+<details>
+<summary>Build variants and options</summary>
 
-## Documentation
+```sh
+python scripts/build.py --shared --install-prefix build/install-shared
+python scripts/build.py --config Debug
+python scripts/validate.py --wsl --no-publish
+python scripts/build_android.py --run-tests
+```
 
-| Document | Subject |
-|---|---|
-| [docs/Conventions.md](docs/Conventions.md) | axes, matrices, rotations, projections, units |
-| [docs/SimdAndDeterminism.md](docs/SimdAndDeterminism.md) | why results are reproducible, the SIMD stages, tolerances |
-| [docs/LargeWorldCoordinates.md](docs/LargeWorldCoordinates.md) | f64 worlds, camera-relative rendering, floating origin |
-| [docs/Architecture.md](docs/Architecture.md) | layout, design rules, platforms |
-| [docs/ConsumerHandoff.md](docs/ConsumerHandoff.md) | the contract for Cyngine Core |
-| [docs/Validation.md](docs/Validation.md) | what is tested, measured accuracy and speed, what is not verified |
-| [docs/ExecutionPlan.md](docs/ExecutionPlan.md) | plan and state of the project (French) |
+Shared builds require shared CySokl. WSL validation needs Linux compilers; Android tests need
+the NDK and a connected device. CMake options: `CYSKALYR_BUILD_TESTS`, `CYSKALYR_BUILD_EXAMPLES`,
+`CYSKALYR_BUILD_MEASUREMENTS`, `CYSKALYR_BUILD_SHARED`, `CYSKALYR_SANITIZE_ADDRESS`,
+`CYSKALYR_SANITIZE_THREAD`, `CYSKALYR_WARNINGS_AS_ERRORS`, `CYSKALYR_SIMD_FORCE_SCALAR`,
+`CYSKALYR_PROPAGATE_FP_CONTRACT`, `CYSKALYR_INSTALL`.
 
-## Status
+Keep the strict floating-point options propagated by the target; avoid fast-math and implicit
+multiply-add contraction for reproducible results.
 
-Version 0.10.0. Verified on Windows x64 (MSVC, clang-cl) and Linux x64 (GCC, Clang), with
-sanitizers, static and shared, and on one Android ARM64 device (NEON), with the same result
-digests everywhere. Not verified: macOS (never built), Windows ARM64 beyond a syntax check.
-The exact state is in [docs/Validation.md](docs/Validation.md).
+</details>
 
-MIT licence — Copyright (c) 2026 MrMybal CyberAlien.
+---
+
+## License
+
+**CySkalyr uses the [MIT license](LICENSE).** Copyright (c) 2026 MrMybal CyberAlien.
+
+| Library · source | License · terms | Use / scope |
+| --- | --- | --- |
+| [CySokl 0.2+](https://github.com/MrMybal/CySokl) | [MIT](Documentation/DocData/assets/notices/CySokl-MIT.txt) | Required first-party C++ foundation; installed separately. |
+| [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/assets/notices/CyDoc-MIT.txt) | Manual reader and generation; independent of the C++ runtime. |
+| [marked](https://github.com/markedjs/marked) | [MIT](Documentation/DocData/assets/notices/marked-LICENSE.md) | Build-time Markdown compilation only. |
+| [PrismJS](https://github.com/PrismJS/prism) | [MIT](Documentation/DocData/assets/notices/prismjs-LICENSE) | Build-time code highlighting only. |
+| [esbuild](https://github.com/evanw/esbuild) | [MIT](Documentation/DocData/assets/notices/esbuild-LICENSE.md) | Build-time reader bundling only. |
+
+No optional media reader is enabled. Retain the complete notices; this table indexes the
+components and does not replace their license texts.
+
+## References and links
+
+- [English manual to open locally](Documentation/Documentation.html#/en/overview)
+- [Version history](VERSION.md)
+- [C++ examples](examples/)
+- [Repository](https://github.com/MrMybal/CySkalyr) · [Issue tracker](https://github.com/MrMybal/CySkalyr/issues)
+- [Technical architecture](docs/Architecture.md) · [Integration contract](docs/ConsumerHandoff.md)
+
+<details>
+<summary><strong>AI Usage</strong></summary>
+
+- [Primary guide and manual index](Documentation/DocAI.md)
+- [Build and integrate the library](.CyDocBuild/manual/en/quickstart.md)
+- [Public API map](.CyDocBuild/manual/en/api.md)
+- [Manual sources and generation](.CyDocBuild/README.md)
+
+</details>

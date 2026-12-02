@@ -16,8 +16,8 @@ numerical guarantees in [SimdAndDeterminism.md](SimdAndDeterminism.md), what is 
 | In | Out (by decision, see `ExecutionPlan.md` section 4.8) |
 |---|---|
 | Scalars, angles, deterministic elementary functions | Noise functions |
-| `Vec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, `Rotator`, integer vectors | Dual quaternions |
-| Projections, look-at, conversions to other axis conventions | 64-bit integer sector coordinates |
+| `Vec2/3/4`, `Quat`, `Mat3`, `Mat4`, `Mat3x4`, `Transform`, rigid transforms, `Rotator`, integer vectors, dual quaternions | Stateful animation systems |
+| Projections, look-at, conversions to other axis conventions, 64-bit integer sector coordinates | Scene ownership |
 | Shapes: `Aabb`, `Sphere`, `Plane`, `Ray`, `Segment`, `Triangle`, `Capsule`, `Obb`, `Frustum`, intersections | Physics, collision response |
 | Large world coordinates (f64 world, f32 camera-relative) | Scene graph, culling structures (BVH...) |
 | Batch kernels with run-time dispatch | Stateful animation (springs, curve assets) |
@@ -32,13 +32,13 @@ include/cyskalyr/
     detail/               FloatBits, DoubleDouble, MathTables (generated)
   simd/                   Simd.h, Float4.h   <- the ONLY public headers that include intrinsics
   linear/                 Forward, Vec2, Vec3, Vec4, Quat, Mat3, Mat4, Mat3x4, Transform, Rotator,
-                          Decomposition (matrix -> translation, rotation, scale)
+                          Decomposition, DualQuat, RigidTransform
   conventions/            Projection (view, reversed-depth projections), Screen (pixels, picking
                           rays), CoordinateSystems
   geom/                   Aabb, Sphere, Plane, Ray (+ Segment), Triangle (+ Capsule), Obb, Frustum,
                           Intersections (ray casts), Sweeps (moving sphere / capsule / box),
                           NormalCone (back-facing clusters of triangles)
-  lwc/                    WorldCoords, Sectors (64-bit sector coordinates)
+  lwc/                    WorldCoords, Sectors (64-bit sector coordinates), WorldRigidTransform
   batch/                  Kernels (array API; the bounding-volume queries are inline up to 64
                           boxes), Dispatch (which instruction set runs)
   random/                 Distributions, Sequences (stateless counter hash, Halton)
@@ -120,7 +120,7 @@ reasons in [SimdAndDeterminism.md](SimdAndDeterminism.md), sections 5 and 6).
 |---|---|---|
 | Windows x64 | MSVC 19.40, clang-cl 19 | built, tested, sanitizers (ASan, UBSan), static and shared |
 | Linux x64 | GCC 13 | built, tested, sanitizers (ASan, UBSan, TSan), static and shared |
-| Linux x64 | Clang | supported by the build, **not run here** (no clang++ in the WSL distribution) |
+| Linux x64 | Clang 18.1 | built and tested with libstdc++, Release and ASan + UBSan |
 | Android ARM64 | NDK Clang 18 (r27) | cross-compiled by `scripts/build_android.py`; every test and example **run on a device** (Meta Quest 3), NEON paths included |
 | Windows ARM64 | clang-cl | syntax check of every source only |
 | macOS (x64, ARM64) | AppleClang | supported by the build, **never built or run** (no machine) |

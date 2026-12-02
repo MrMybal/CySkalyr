@@ -1,9 +1,13 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-# CySkalyr's only dependency. The CySokl flavour (static / shared) must be the one CySkalyr was
+# The foundation dependency. The CySokl flavour (static / shared) must be the one CySkalyr was
 # built against: one CySokl copy per process.
 find_dependency(CySokl 0.2 CONFIG)
+
+if(@CYSKALYR_INSIGHT@)
+    find_dependency(CyInsightLib 0.1.0 CONFIG)
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/CySkalyrTargets.cmake")
 

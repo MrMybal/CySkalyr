@@ -22,7 +22,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "unexpected package flavour: CYSKALYR_SHARED is %s\n", shared ? "defined" : "not defined");
         return 1;
     }
-    if (shared && !sharedCySokl) {
+    if constexpr (shared && !sharedCySokl) {
         std::fprintf(stderr, "a shared CySkalyr must come with a shared CySokl (one copy per process)\n");
         return 1;
     }

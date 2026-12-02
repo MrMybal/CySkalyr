@@ -1,0 +1,65 @@
+cmake_minimum_required(VERSION 3.24)
+project(CySkalyrInsightExperiment LANGUAGES CXX)
+
+option(CYSKALYR_INSIGHT_TRACE "Trace both the application and CySkalyr" ON)
+include(FetchContent)
+FetchContent_Declare(CyInsightLib
+    GIT_REPOSITORY https://github.com/MrMybal/CyInsightLib.git
+    GIT_TAG fc67532b4e4d4a848820e537b594ccb003ef3895
+    GIT_SUBMODULES "")
+function(provide_cyinsightlib)
+    set(BUILD_SHARED_LIBS ON)
+    set(CYINSIGHTLIB_ENABLED ON)
+    set(CYINSIGHTLIB_BUILD_TESTS OFF)
+    set(CYINSIGHTLIB_BUILD_EXAMPLE OFF)
+    set(CYINSIGHTLIB_INSTALL OFF)
+    FetchContent_MakeAvailable(CyInsightLib)
+endfunction()
+provide_cyinsightlib()
+# The upstream helper is directory-scoped. Apply it to the application as well:
+# otherwise a French MSVC /showIncludes prefix can leave Ninja with zero headers.
+FetchContent_GetProperties(CyInsightLib SOURCE_DIR insight_source)
+include("${insight_source}/cmake/MsvcNinja.cmake")
+
+# One application-owned switch; the library itself never downloads a dependency.
+set(CYSKALYR_INSIGHT ${CYSKALYR_INSIGHT_TRACE})
+set(CYSKALYR_INSTALL OFF)
+enable_testing()
+find_package(CySokl 0.2 CONFIG REQUIRED)
+add_subdirectory(../.. cyskalyr)
+find_package(Threads REQUIRED)
+add_library(InsightPolicy INTERFACE)
+target_link_libraries(InsightPolicy INTERFACE CyInsightLib::Headers)
+if(CYSKALYR_INSIGHT_TRACE)
+    target_link_libraries(InsightPolicy INTERFACE CyInsightLib::CyInsightLib CyInsightLib::Trace)
+else()
+    target_compile_definitions(InsightPolicy INTERFACE CYINSIGHTLIB_ENABLED=0)
+endif()
+
+add_executable(cyskalyr_insight main.cpp)
+target_link_libraries(cyskalyr_insight PRIVATE CySkalyr::CySkalyr InsightPolicy Threads::Threads)
+target_compile_features(cyskalyr_insight PRIVATE cxx_std_20)
+target_compile_definitions(cyskalyr_insight PRIVATE CYSKALYR_EXPERIMENT_TRACE=$<BOOL:${CYSKALYR_INSIGHT_TRACE}>)
+if(MSVC)
+    target_compile_options(cyskalyr_insight PRIVATE /W4 /WX /permissive- /utf-8 /wd4324)
+else()
+    target_compile_options(cyskalyr_insight PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+endif()
+if(WIN32)
+    foreach(runtime CySkalyr::CySkalyr CySokl::CySokl CyInsightLib::CyInsightLib)
+        get_target_property(runtime_type ${runtime} TYPE)
+        if(runtime_type STREQUAL "SHARED_LIBRARY" AND
+           (CYSKALYR_INSIGHT_TRACE OR NOT runtime STREQUAL "CyInsightLib::CyInsightLib"))
+            add_custom_command(TARGET cyskalyr_insight POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_FILE:${runtime}> $<TARGET_FILE_DIR:cyskalyr_insight>)
+        endif()
+    endforeach()
+endif()
+add_test(NAME insight_capture COMMAND cyskalyr_insight --file capture.cytrace)
+if(CYSKALYR_INSIGHT_TRACE)
+    add_test(NAME insight_background COMMAND cyskalyr_insight --background --file background.cytrace)
+    add_test(NAME insight_live_only COMMAND cyskalyr_insight --live-only)
+    add_test(NAME insight_no_session COMMAND cyskalyr_insight --inactive)
+    add_test(NAME insight_failed_start COMMAND cyskalyr_insight --expect-start-failure)
+endif()

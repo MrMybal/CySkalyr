@@ -19,6 +19,8 @@ project(CySkalyr
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
+option(CYSKALYR_INSIGHT "Instrument compiled batch entry points with a shared CyInsightLib runtime" OFF)
+
 option(CYSKALYR_BUILD_TESTS "Build CySkalyr contract and regression tests" OFF)
 option(CYSKALYR_BUILD_MEASUREMENTS "Build the CySkalyr performance measurement program" OFF)
 option(CYSKALYR_BUILD_EXAMPLES "Build the CySkalyr example programs" OFF)
@@ -227,6 +229,7 @@ target_include_directories(cyskalyr
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_link_libraries(cyskalyr PUBLIC CySokl::CySokl)
+include(cmake/CyInsight.cmake)
 if(CYSKALYR_PROPAGATE_FP_CONTRACT)
     # The inline functions of the public headers are compiled by the consumer: without this flag
     # GCC / Clang fuse a * b + c into an FMA wherever the target has one (always on ARM64), and the
@@ -256,6 +259,10 @@ if(CYSKALYR_BUILD_TESTS)
     endif()
     if(WIN32 AND _cyskalyr_cysokl_type STREQUAL "SHARED_LIBRARY")
         list(APPEND _cyskalyr_test_path_dirs "$<TARGET_FILE_DIR:CySokl::CySokl>")
+    endif()
+
+    if(WIN32 AND CYSKALYR_INSIGHT)
+        list(APPEND _cyskalyr_test_path_dirs "$<TARGET_FILE_DIR:CyInsightLib::CyInsightLib>")
     endif()
 
     # cyskalyr_register_test(<name> <target>): adds the CTest entry of an existing executable.

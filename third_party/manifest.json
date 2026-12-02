@@ -11,5 +11,15 @@
     "lockfile": ".CyDocBuild/package-lock.json",
     "runtime": "Documentation/DocData/viewer.js",
     "optional_media_modules": []
-  }
+  },
+  "optional_development": [
+    {
+      "name": "CyInsightLib",
+      "version": "0.1.0",
+      "revision": "fc67532b4e4d4a848820e537b594ccb003ef3895",
+      "license": "MIT",
+      "source": "https://github.com/MrMybal/CyInsightLib",
+      "scope": "Optional CYSKALYR_INSIGHT instrumentation. The application supplies one shared runtime. Normal builds do not find or fetch it; examples/insight can fetch the pinned source."
+    }
+  ]
 }

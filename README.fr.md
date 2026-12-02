@@ -57,8 +57,8 @@ explique l’intégration, les poses, la géométrie, les tableaux SIMD et les g
   flottantes strictes ; signe et charge utile des NaN exclus. `fast::` et FMA restent explicites.
 - **Deux étages SIMD** : types inline SSE2/NEON et noyaux par lots sélectionnés à l’exécution
   sur SSE2, SSE4.2, AVX2, AVX-512 ou NEON.
-- **Intégration légère** : ni allocation, ni exception, ni RTTI ; CySokl est la seule
-  dépendance de bibliothèque C++.
+- **Intégration légère** : ni allocation, ni exception, ni RTTI dans les calculs normaux ;
+  CySokl est la seule dépendance C++ requise. Le traçage CyInsightLib est optionnel.
 
 | Module | Contenu |
 |---|---|
@@ -122,7 +122,8 @@ Le partagé exige CySokl partagé. La validation WSL nécessite les compilateurs
 Android nécessitent le NDK et un appareil connecté. Options CMake : `CYSKALYR_BUILD_TESTS`,
 `CYSKALYR_BUILD_EXAMPLES`, `CYSKALYR_BUILD_MEASUREMENTS`, `CYSKALYR_BUILD_SHARED`,
 `CYSKALYR_SANITIZE_ADDRESS`, `CYSKALYR_SANITIZE_THREAD`, `CYSKALYR_WARNINGS_AS_ERRORS`,
-`CYSKALYR_SIMD_FORCE_SCALAR`, `CYSKALYR_PROPAGATE_FP_CONTRACT`, `CYSKALYR_INSTALL`.
+`CYSKALYR_SIMD_FORCE_SCALAR`, `CYSKALYR_PROPAGATE_FP_CONTRACT`, `CYSKALYR_INSTALL`,
+`CYSKALYR_TRACE`, `CYSKALYR_TRACE_FETCH`.
 
 Conservez les options flottantes strictes propagées par la cible ; évitez fast-math et la
 contraction implicite des multiplications-additions pour les résultats reproductibles.
@@ -131,6 +132,22 @@ contraction implicite des multiplications-additions pour les résultats reproduc
 
 ---
 
+## Déboguer avec CyInsightLib
+
+```sh
+python scripts/build.py --trace --build-dir build/trace --install-prefix build/install-trace
+```
+
+Le traçage est désactivé par défaut. ON réutilise un runtime partagé CyInsightLib commun,
+recherche un paquet 0.1.0 installé ou récupère la révision d’intégration figée. Utilisez
+`--cyinsight-prefix <préfixe> --no-trace-fetch` pour un SDK installé hors ligne, ou
+`--cyinsight-source <sources>` pour des sources locales. L’application possède la session ;
+CySkalyr émet les portées des opérations par lots et leur nombre d’éléments. Lancez
+`cyskalyr_example_CyInsightCapture` depuis le répertoire de compilation (ajoutez `.exe` sous Windows)
+pour créer une capture. Le [guide de traçage](.CyDocBuild/manual/fr/tracing.md) et le
+[manuel local](Documentation/Documentation.html#/fr/tracing) décrivent le partage du runtime,
+son déploiement et la lecture via CLI/MCP.
+
 ## Licence
 
 **CySkalyr utilise la [licence MIT](LICENSE).** Copyright (c) 2026 MrMybal CyberAlien.
@@ -138,6 +155,7 @@ contraction implicite des multiplications-additions pour les résultats reproduc
 | Bibliothèque · sources | Licence · texte | Utilisation / périmètre |
 | --- | --- | --- |
 | [CySokl 0.2+](https://github.com/MrMybal/CySokl) | [MIT](Documentation/DocData/assets/notices/CySokl-MIT.txt) | Fondation C++ requise du même écosystème ; installée séparément. |
+| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](Documentation/DocData/assets/notices/CyInsightLib-MIT.txt) | Runtime partagé optionnel lorsque `CYSKALYR_TRACE=ON`. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/assets/notices/CyDoc-MIT.txt) | Lecteur et génération du manuel ; indépendant du runtime C++. |
 | [marked](https://github.com/markedjs/marked) | [MIT](Documentation/DocData/assets/notices/marked-LICENSE.md) | Compilation Markdown du manuel uniquement. |
 | [PrismJS](https://github.com/PrismJS/prism) | [MIT](Documentation/DocData/assets/notices/prismjs-LICENSE) | Coloration du code à la génération uniquement. |

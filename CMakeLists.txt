@@ -16,10 +16,17 @@ project(CySkalyr
     LANGUAGES CXX
 )
 
+include(cmake/MsvcNinja.cmake)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-option(CYSKALYR_INSIGHT "Instrument compiled batch entry points with a shared CyInsightLib runtime" OFF)
+# Accept the previous experiment's switch when the canonical option is not set.
+if(DEFINED CYSKALYR_INSIGHT AND NOT DEFINED CYSKALYR_TRACE)
+    set(CYSKALYR_TRACE "${CYSKALYR_INSIGHT}" CACHE BOOL "Enable CyInsightLib instrumentation")
+    message(DEPRECATION "Use CYSKALYR_TRACE instead of the experimental CYSKALYR_INSIGHT switch")
+endif()
+option(CYSKALYR_TRACE "Instrument compiled batch operations with the application's shared CyInsightLib runtime" OFF)
+option(CYSKALYR_TRACE_FETCH "Fetch pinned CyInsightLib when tracing needs it and no target/package is available" ON)
 
 option(CYSKALYR_BUILD_TESTS "Build CySkalyr contract and regression tests" OFF)
 option(CYSKALYR_BUILD_MEASUREMENTS "Build the CySkalyr performance measurement program" OFF)
@@ -229,7 +236,8 @@ target_include_directories(cyskalyr
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_link_libraries(cyskalyr PUBLIC CySokl::CySokl)
-include(cmake/CyInsight.cmake)
+include(cmake/CySkalyrTrace.cmake)
+target_compile_definitions(cyskalyr PUBLIC CYSKALYR_TRACE_ENABLED=$<BOOL:${CYSKALYR_TRACE}>)
 if(CYSKALYR_PROPAGATE_FP_CONTRACT)
     # The inline functions of the public headers are compiled by the consumer: without this flag
     # GCC / Clang fuse a * b + c into an FMA wherever the target has one (always on ARM64), and the
@@ -261,16 +269,16 @@ if(CYSKALYR_BUILD_TESTS)
         list(APPEND _cyskalyr_test_path_dirs "$<TARGET_FILE_DIR:CySokl::CySokl>")
     endif()
 
-    if(WIN32 AND CYSKALYR_INSIGHT)
+    if(WIN32 AND TARGET CyInsightLib::CyInsightLib)
         list(APPEND _cyskalyr_test_path_dirs "$<TARGET_FILE_DIR:CyInsightLib::CyInsightLib>")
     endif()
 
     # cyskalyr_register_test(<name> <target>): adds the CTest entry of an existing executable.
     function(cyskalyr_register_test name target)
         if(CYSKALYR_TSAN_LAUNCHER)
-            add_test(NAME ${name} COMMAND ${CYSKALYR_TSAN_LAUNCHER} $<TARGET_FILE:${target}>)
+            add_test(NAME ${name} COMMAND ${CYSKALYR_TSAN_LAUNCHER} $<TARGET_FILE:${target}> ${ARGN})
         else()
-            add_test(NAME ${name} COMMAND ${target})
+            add_test(NAME ${name} COMMAND ${target} ${ARGN})
         endif()
         set_tests_properties(${name} PROPERTIES TIMEOUT 600)
         set(_modifications)
@@ -308,6 +316,26 @@ if(CYSKALYR_BUILD_TESTS)
     if(NOT WIN32)
         find_package(Threads REQUIRED)
         target_link_libraries(cyskalyr_kernel_parity_regression PRIVATE Threads::Threads)
+    endif()
+
+    # Disabled instrumentation is usable without CyInsightLib headers or a runtime.
+    add_executable(cyskalyr_trace_disabled tests/TraceDisabled.cpp)
+    cyskalyr_apply_compiler_flags(cyskalyr_trace_disabled NO_EXCEPTIONS)
+    target_compile_definitions(cyskalyr_trace_disabled PRIVATE CYSKALYR_TRACE_ENABLED=0)
+    cyskalyr_register_test(cyskalyr_trace_disabled cyskalyr_trace_disabled)
+    if(CYSKALYR_TRACE)
+        add_executable(cyskalyr_trace_integration examples/insight/main.cpp)
+        cyskalyr_apply_compiler_flags(cyskalyr_trace_integration)
+        target_link_libraries(cyskalyr_trace_integration PRIVATE CySkalyr::CySkalyr
+            CyInsightLib::CyInsightLib CyInsightLib::Trace)
+        find_package(Threads REQUIRED)
+        target_link_libraries(cyskalyr_trace_integration PRIVATE Threads::Threads)
+        cyskalyr_register_test(cyskalyr_trace_capture cyskalyr_trace_integration --file integration.cytrace)
+        cyskalyr_register_test(cyskalyr_trace_background cyskalyr_trace_integration --background --file background.cytrace)
+        cyskalyr_register_test(cyskalyr_trace_live_only cyskalyr_trace_integration --live-only)
+        cyskalyr_register_test(cyskalyr_trace_no_session cyskalyr_trace_integration --inactive)
+        cyskalyr_register_test(cyskalyr_trace_failed_start cyskalyr_trace_integration --expect-start-failure)
+        cyskalyr_deploy_trace_runtime(cyskalyr_trace_integration)
     endif()
 
     # The public API must work without exceptions and without RTTI.
@@ -384,10 +412,17 @@ if(CYSKALYR_BUILD_MEASUREMENTS)
 endif()
 
 if(CYSKALYR_BUILD_EXAMPLES)
-    foreach(_example IN ITEMS CameraAndCulling TransformsAndConventions DeterministicRandomAndCurves)
+    foreach(_example IN ITEMS CameraAndCulling TransformsAndConventions DeterministicRandomAndCurves CyInsightCapture)
         add_executable(cyskalyr_example_${_example} examples/${_example}.cpp)
         cyskalyr_apply_compiler_flags(cyskalyr_example_${_example})
         target_link_libraries(cyskalyr_example_${_example} PRIVATE CySkalyr::CySkalyr)
+        if(_example STREQUAL "CyInsightCapture")
+            if(CYSKALYR_TRACE)
+                find_package(Threads REQUIRED)
+                target_link_libraries(cyskalyr_example_${_example} PRIVATE CyInsightLib::CyInsightLib Threads::Threads)
+            endif()
+            cyskalyr_deploy_trace_runtime(cyskalyr_example_${_example})
+        endif()
         if(CYSKALYR_BUILD_TESTS)
             # Examples double as smoke tests.
             cyskalyr_register_test(cyskalyr_example_${_example} cyskalyr_example_${_example})

@@ -2,6 +2,7 @@
 #   cmake -S tests/consumer -B build/consumer -DCMAKE_PREFIX_PATH="<cyskalyr prefix>;<cysokl prefix>"
 cmake_minimum_required(VERSION 3.24)
 project(CySkalyrConsumer LANGUAGES CXX)
+include(../../cmake/MsvcNinja.cmake)
 
 find_package(CySkalyr 0.10 CONFIG REQUIRED) # finds CySokl 0.2 through find_dependency
 if(NOT TARGET CySkalyr::CySkalyr OR NOT TARGET CySokl::CySokl)

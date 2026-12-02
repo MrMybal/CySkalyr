@@ -32,6 +32,8 @@ namespace {
 using cysokl::CpuBackend;
 using kernels::KernelTable;
 
+CYSKALYR_TRACE_VALUE_DEFINE(kBatchElements, "CySkalyr/BatchElements", "elements", UInt64);
+
 // The kernels see the public types as plain arrays of their components.
 static_assert(sizeof(Vec3) == 3 * sizeof(f32) && sizeof(Vec4) == 4 * sizeof(f32) && sizeof(DVec3) == 3 * sizeof(f64));
 static_assert(sizeof(Mat3x4) == 12 * sizeof(f32) && sizeof(Mat4) == 16 * sizeof(f32));
@@ -197,26 +199,30 @@ bool fusedKernelsAvailable() noexcept {
 // Points and directions
 // ---------------------------------------------------------------------------------------------------
 void transformPoints(const Mat3x4& m, const Vec3* in, Vec3* out, usize count, KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/transformPoints/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/transformPoints/Mat3x4.AoS");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "transformPoints: null array");
     active(arithmetic).transformPoints(floats(&m), floats(in), floats(out), count);
 }
 
 void transformVectors(const Mat3x4& m, const Vec3* in, Vec3* out, usize count, KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/transformVectors/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/transformVectors/Mat3x4.AoS");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "transformVectors: null array");
     active(arithmetic).transformVectors(floats(&m), floats(in), floats(out), count);
 }
 
 void transformPoints(const Mat4& m, const Vec3* in, Vec3* out, usize count, KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/transformPoints/2");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/transformPoints/Mat4.AoS");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "transformPoints: null array");
     const Rows rows = rowsOf(m);
     active(arithmetic).transformPoints(rows.m, floats(in), floats(out), count);
 }
 
 void transformVectors(const Mat4& m, const Vec3* in, Vec3* out, usize count, KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/transformVectors/2");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/transformVectors/Mat4.AoS");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "transformVectors: null array");
     const Rows rows = rowsOf(m);
     active(arithmetic).transformVectors(rows.m, floats(in), floats(out), count);
@@ -224,7 +230,8 @@ void transformVectors(const Mat4& m, const Vec3* in, Vec3* out, usize count, Ker
 
 void transformPoints(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& out, usize count,
                      KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/transformPoints/3");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/transformPoints/Mat3x4.SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (in.x != nullptr && in.y != nullptr && in.z != nullptr && out.x != nullptr &&
                                  out.y != nullptr && out.z != nullptr),
                   "transformPoints: null array");
@@ -233,7 +240,8 @@ void transformPoints(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& out
 
 void transformVectors(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& out, usize count,
                       KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/transformVectors/3");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/transformVectors/Mat3x4.SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (in.x != nullptr && in.y != nullptr && in.z != nullptr && out.x != nullptr &&
                                  out.y != nullptr && out.z != nullptr),
                   "transformVectors: null array");
@@ -241,13 +249,15 @@ void transformVectors(const Mat3x4& m, const ConstVec3Soa& in, const Vec3Soa& ou
 }
 
 void transformPointsToClip(const Mat4& m, const Vec3* in, Vec4* out, usize count, KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/transformPointsToClip/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/transformPointsToClip/Mat4.AoS");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "transformPointsToClip: null array");
     active(arithmetic).transformPointsToClip(floats(&m), floats(in), reinterpret_cast<f32*>(out), count);
 }
 
 void translatePoints(const ConstVec3Soa& in, const Vec3& offset, const Vec3Soa& out, usize count) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/translatePoints/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/translatePoints/SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (in.x != nullptr && in.y != nullptr && in.z != nullptr && out.x != nullptr &&
                                  out.y != nullptr && out.z != nullptr),
                   "translatePoints: null array");
@@ -259,40 +269,46 @@ void translatePoints(const ConstVec3Soa& in, const Vec3& offset, const Vec3Soa& 
 // Matrix products
 // ---------------------------------------------------------------------------------------------------
 void multiply(const Mat4* a, const Mat4* b, Mat4* out, usize count, KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/multiply/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/multiply/Mat4.ArrayArray");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (a != nullptr && b != nullptr && out != nullptr), "multiply: null array");
     active(arithmetic).multiplyMat4(floats(a), 16, floats(b), 16, floats(out), count);
 }
 
 void multiply(const Mat4& a, const Mat4* b, Mat4* out, usize count, KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/multiply/2");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/multiply/Mat4.FixedArray");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (b != nullptr && out != nullptr), "multiply: null array");
     const Mat4 fixed = a; // `a` may be an element of `out`
     active(arithmetic).multiplyMat4(floats(&fixed), 0, floats(b), 16, floats(out), count);
 }
 
 void multiply(const Mat4* a, const Mat4& b, Mat4* out, usize count, KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/multiply/3");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/multiply/Mat4.ArrayFixed");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (a != nullptr && out != nullptr), "multiply: null array");
     const Mat4 fixed = b;
     active(arithmetic).multiplyMat4(floats(a), 16, floats(&fixed), 0, floats(out), count);
 }
 
 void multiply(const Mat3x4* a, const Mat3x4* b, Mat3x4* out, usize count, KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/multiply/4");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/multiply/Mat3x4.ArrayArray");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (a != nullptr && b != nullptr && out != nullptr), "multiply: null array");
     active(arithmetic).multiplyMat3x4(floats(a), 12, floats(b), 12, floats(out), count);
 }
 
 void multiply(const Mat3x4& a, const Mat3x4* b, Mat3x4* out, usize count, KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/multiply/5");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/multiply/Mat3x4.FixedArray");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (b != nullptr && out != nullptr), "multiply: null array");
     const Mat3x4 fixed = a;
     active(arithmetic).multiplyMat3x4(floats(&fixed), 0, floats(b), 12, floats(out), count);
 }
 
 void multiply(const Mat3x4* a, const Mat3x4& b, Mat3x4* out, usize count, KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/multiply/6");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/multiply/Mat3x4.ArrayFixed");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (a != nullptr && out != nullptr), "multiply: null array");
     const Mat3x4 fixed = b;
     active(arithmetic).multiplyMat3x4(floats(a), 12, floats(&fixed), 0, floats(out), count);
@@ -302,14 +318,16 @@ void multiply(const Mat3x4* a, const Mat3x4& b, Mat3x4* out, usize count, Kernel
 // Large world coordinates
 // ---------------------------------------------------------------------------------------------------
 void worldToCameraRelative(const DVec3* world, const DVec3& origin, Vec3* out, usize count) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/worldToCameraRelative/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/worldToCameraRelative/AoS");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (world != nullptr && out != nullptr), "worldToCameraRelative: null array");
     const f64 fixed[3] = {origin.x, origin.y, origin.z};
     active().worldToCameraRelative(reinterpret_cast<const f64*>(world), fixed, floats(out), count);
 }
 
 void worldToCameraRelative(const ConstDVec3Soa& world, const DVec3& origin, const Vec3Soa& out, usize count) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/worldToCameraRelative/2");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/worldToCameraRelative/SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (world.x != nullptr && world.y != nullptr && world.z != nullptr && out.x != nullptr &&
                                  out.y != nullptr && out.z != nullptr),
                   "worldToCameraRelative: null array");
@@ -322,7 +340,8 @@ void worldToCameraRelative(const ConstDVec3Soa& world, const DVec3& origin, cons
 // ---------------------------------------------------------------------------------------------------
 usize cullAabbs(const Frustum& frustum, const ConstAabbSoa& boxes, u64* visibleBits, usize count,
                 KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/cullAabbs/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/cullAabbs/SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (boxes.centerX != nullptr && boxes.centerY != nullptr && boxes.centerZ != nullptr &&
                                  boxes.extentX != nullptr && boxes.extentY != nullptr && boxes.extentZ != nullptr &&
                                  visibleBits != nullptr),
@@ -335,7 +354,8 @@ usize cullAabbs(const Frustum& frustum, const ConstAabbSoa& boxes, u64* visibleB
 
 usize cullSpheres(const Frustum& frustum, const ConstSphereSoa& spheres, u64* visibleBits, usize count,
                   KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/cullSpheres/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/cullSpheres/SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (spheres.centerX != nullptr && spheres.centerY != nullptr &&
                                  spheres.centerZ != nullptr && spheres.radius != nullptr && visibleBits != nullptr),
                   "cullSpheres: null array");
@@ -348,7 +368,8 @@ usize cullSpheres(const Frustum& frustum, const ConstSphereSoa& spheres, u64* vi
 usize cullSpheresAndCones(const Frustum& frustum, const ConstSphereSoa& spheres, const ConstConeSoa& cones,
                           const Vec3& viewpoint, u64* visibleBits, usize count,
                           KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/cullSpheresAndCones/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/cullSpheresAndCones/SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (spheres.centerX != nullptr && spheres.centerY != nullptr &&
                                  spheres.centerZ != nullptr && spheres.radius != nullptr && cones.axisX != nullptr &&
                                  cones.axisY != nullptr && cones.axisZ != nullptr && cones.cutoff != nullptr &&
@@ -364,7 +385,8 @@ usize cullSpheresAndCones(const Frustum& frustum, const ConstSphereSoa& spheres,
 
 usize cullSpheres(const Frustum& frustum, const ConstFloat4Records& spheres, u64* visibleBits, usize count,
                   KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/cullSpheres/2");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/cullSpheres/Records");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (spheres.first != nullptr && visibleBits != nullptr), "cullSpheres: null array");
     CY_ASSERT_MSG(spheres.stride % alignof(f32) == 0, "cullSpheres: the stride must be a multiple of 4 bytes");
     const Planes planes = planesOf(frustum);
@@ -375,7 +397,8 @@ usize cullSpheres(const Frustum& frustum, const ConstFloat4Records& spheres, u64
 usize cullSpheresAndCones(const Frustum& frustum, const ConstFloat4Records& spheres, const ConstFloat4Records& cones,
                           const Vec3& viewpoint, u64* visibleBits, usize count,
                           KernelArithmetic arithmetic) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/cullSpheresAndCones/2");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/cullSpheresAndCones/Records");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (spheres.first != nullptr && cones.first != nullptr && visibleBits != nullptr),
                   "cullSpheresAndCones: null array");
     CY_ASSERT_MSG(spheres.stride % alignof(f32) == 0 && cones.stride % alignof(f32) == 0,
@@ -391,7 +414,8 @@ usize cullSpheresAndCones(const Frustum& frustum, const ConstFloat4Records& sphe
 // Bounds of a cloud of points
 // ---------------------------------------------------------------------------------------------------
 Aabb boundsOfPoints(const ConstVec3Soa& points, usize count) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/boundsOfPoints/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/boundsOfPoints/SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (points.x != nullptr && points.y != nullptr && points.z != nullptr),
                   "boundsOfPoints: null array");
     // Lower x, y, z then upper x, y, z; the last value carries +infinity into the kernel.
@@ -401,7 +425,8 @@ Aabb boundsOfPoints(const ConstVec3Soa& points, usize count) noexcept {
 }
 
 f32 maxDistanceSquared(const ConstVec3Soa& points, usize count, const Vec3& center) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/maxDistanceSquared/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/maxDistanceSquared/SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (points.x != nullptr && points.y != nullptr && points.z != nullptr),
                   "maxDistanceSquared: null array");
     const f32 fixed[3] = {center.x, center.y, center.z};
@@ -410,7 +435,8 @@ f32 maxDistanceSquared(const ConstVec3Soa& points, usize count, const Vec3& cent
 
 void boundsOfPointRanges(const ConstVec3Soa& points, const u32* offsets, const u32* counts, usize rangeCount,
                          Aabb* outBoxes, f32* outRadiusSquared) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/boundsOfPointRanges/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/boundsOfPointRanges/SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, rangeCount);
     CY_ASSERT_MSG(rangeCount == 0 || (offsets != nullptr && counts != nullptr && outBoxes != nullptr &&
                                       outRadiusSquared != nullptr),
                   "boundsOfPointRanges: null array");
@@ -428,7 +454,8 @@ namespace detail {
 
 usize intersectAabbsKernel(const RaySlabs& slabs, f32 maxDistance, const ConstBoundsSoa& boxes, f32* entryOut,
                            u64* hitBits, usize count) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/intersectAabbsKernel/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/intersectAabbsKernel/SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (hasArrays(boxes) && entryOut != nullptr && hitBits != nullptr),
                   "intersectAabbs: null array");
     // Origin, inverse direction, maximum distance, and the entry stored for a box that is missed.
@@ -446,7 +473,8 @@ usize intersectAabbsKernel(const RaySlabs& slabs, f32 maxDistance, const ConstBo
 }
 
 usize overlapAabbsKernel(const Aabb& query, const ConstBoundsSoa& boxes, u64* overlapBits, usize count) noexcept {
-    CYSKALYR_INSIGHT_SCOPE("CySkalyr/overlapAabbsKernel/1");
+    CYSKALYR_TRACE_SCOPE("CySkalyr/overlapAabbsKernel/SoA");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
     CY_ASSERT_MSG(count == 0 || (hasArrays(boxes) && overlapBits != nullptr), "overlapAabbs: null array");
     if (query.isEmpty()) { // overlaps() is false for an empty box, whatever the other one
         for (usize word = 0; word < visibilityWordCount(count); ++word) {

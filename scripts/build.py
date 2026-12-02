@@ -7,7 +7,7 @@ Examples:
     python scripts/build.py --install-prefix build/install    # also installs CySkalyr::CySkalyr
     python scripts/build.py --shared                          # shared library (needs a shared CySokl)
 
-CySokl (the only dependency) is located automatically:
+CySokl (the required dependency) is located automatically:
   1. --cysokl-prefix / CYSOKL_PREFIX: an installed CySokl package, used as is;
   2. otherwise the pre-installed prefixes of the sibling checkout (../CySokl/build/install,
      install-shared, install-linux, install-linux-shared) when they match the configuration;
@@ -17,7 +17,8 @@ CySokl (the only dependency) is located automatically:
 
 On Windows the Visual Studio developer environment (cl, clang-cl, CMake, Ninja shipped with
 VS 2022) is loaded automatically when the compiler is not already on PATH.
-Zero network access: nothing is downloaded at any point.
+The default build has no network access. Explicit --trace may fetch the pinned CyInsightLib
+unless a parent target, installed package, or --cyinsight-source is supplied.
 """
 
 from __future__ import annotations
@@ -138,7 +139,8 @@ def _host_tag() -> str:
 def _source_fingerprint(source: Path) -> str:
     digest = hashlib.sha256()
     files = [source / "CMakeLists.txt", *sorted((source / "cmake").rglob("*")),
-             *sorted((source / "include").rglob("*.h")), *sorted((source / "src").rglob("*.cpp"))]
+             *sorted((source / "include").rglob("*.h")),
+             *sorted(p for p in (source / "src").rglob("*") if p.suffix in {".cpp", ".h", ".inl"})]
     for path in files:
         if path.is_file():
             digest.update(path.relative_to(source).as_posix().encode())
@@ -212,10 +214,16 @@ def cysokl_prefix(env: dict[str, str], *, config: str, compiler: str | None = No
 def configure_build(build_dir: Path, config: str, env: dict[str, str], *, cysokl: Path, compiler: str | None = None,
                     tests: bool = True, examples: bool = True, measurements: bool = False,
                     asan: bool = False, tsan: bool = False, werror: bool = True, shared: bool = False,
-                    force_scalar: bool = False, extra: list[str] | None = None) -> None:
+                    force_scalar: bool = False, trace: bool = False, cyinsight_source: str | None = None,
+                    cyinsight_prefix: str | None = None, trace_fetch: bool = True, extra: list[str] | None = None) -> None:
     cmake = tool("cmake", env)
+    prefixes = [cysokl.as_posix()]
+    if cyinsight_prefix:
+        prefixes.append(Path(cyinsight_prefix).resolve().as_posix())
     cmd = [cmake, "-S", str(ROOT), "-B", str(build_dir), f"-DCMAKE_BUILD_TYPE={config}",
-           f"-DCMAKE_PREFIX_PATH={cysokl.as_posix()}",
+           f"-DCMAKE_PREFIX_PATH={';'.join(prefixes)}",
+           f"-DCYSKALYR_TRACE={'ON' if trace else 'OFF'}",
+           f"-DCYSKALYR_TRACE_FETCH={'ON' if trace_fetch else 'OFF'}",
            f"-DCYSKALYR_BUILD_TESTS={'ON' if tests else 'OFF'}",
            f"-DCYSKALYR_BUILD_EXAMPLES={'ON' if examples else 'OFF'}",
            f"-DCYSKALYR_BUILD_MEASUREMENTS={'ON' if measurements else 'OFF'}",
@@ -226,6 +234,8 @@ def configure_build(build_dir: Path, config: str, env: dict[str, str], *, cysokl
            f"-DCYSKALYR_SIMD_FORCE_SCALAR={'ON' if force_scalar else 'OFF'}", *generator_args(env)]
     if compiler:
         cmd.append(f"-DCMAKE_CXX_COMPILER={compiler}")
+    if cyinsight_source:
+        cmd.append(f"-DFETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB={Path(cyinsight_source).resolve().as_posix()}")
     cmd += extra or []
     run(cmd, env)
     run([cmake, "--build", str(build_dir), "--config", config, "--parallel"], env)
@@ -336,6 +346,10 @@ def main() -> int:
     parser.add_argument("--no-werror", action="store_true")
     parser.add_argument("--shared", action="store_true", help="build CySkalyr (and use CySokl) as shared libraries")
     parser.add_argument("--force-scalar", action="store_true", help="scalar fallback of the inline SIMD layer")
+    parser.add_argument("--trace", action="store_true", help="enable optional CyInsightLib tracing")
+    parser.add_argument("--cyinsight-source", default=None, help="use a local CyInsightLib checkout with --trace")
+    parser.add_argument("--cyinsight-prefix", default=None, help="use an installed shared CyInsightLib package")
+    parser.add_argument("--no-trace-fetch", action="store_true", help="require a supplied trace target/package; never fetch")
     parser.add_argument("--install-prefix", default=None)
     parser.add_argument("--cysokl-prefix", default=None, help="installed CySokl package to use as is")
     parser.add_argument("--cysokl-source", default=None, help="CySokl checkout (default: ../CySokl)")
@@ -348,7 +362,9 @@ def main() -> int:
     build_dir = ROOT / (args.build_dir or f"build/{args.config.lower()}")
     configure_build(build_dir, args.config, env, cysokl=cysokl, compiler=args.compiler, tests=not args.no_tests,
                     measurements=args.measurements, asan=args.asan, tsan=args.tsan, werror=not args.no_werror,
-                    shared=args.shared, force_scalar=args.force_scalar)
+                    shared=args.shared, force_scalar=args.force_scalar, trace=args.trace,
+                    cyinsight_source=args.cyinsight_source, cyinsight_prefix=args.cyinsight_prefix,
+                    trace_fetch=not args.no_trace_fetch)
     if not args.no_tests:
         run_tests(build_dir, args.config, env)
     if args.install_prefix:

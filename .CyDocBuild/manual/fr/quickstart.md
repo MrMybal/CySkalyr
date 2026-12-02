@@ -4,7 +4,7 @@ title: Compiler et intégrer
 description: Compiler CySkalyr et lier un projet CMake consommateur.
 section: CySkalyr
 order: 10
-sourceRevision: 1
+sourceRevision: 2
 parent: overview
 ---
 
@@ -32,6 +32,9 @@ Pour les bibliothèques partagées, utilisez `--shared --install-prefix build/in
 Les deux bibliothèques doivent alors être partagées. Pour Android ARM64, utilisez
 `python scripts/build_android.py` avec un NDK installé ; `--run-tests` nécessite un appareil
 connecté. Cette commande ne lance pas des tests de bureau.
+
+Pour mesurer l’application et ses opérations par lots, activez l’intégration optionnelle
+de [traçage CyInsightLib](doc:tracing).
 
 ## Lier votre application {#cmake}
 

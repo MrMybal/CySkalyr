@@ -4,7 +4,7 @@ title: Build and integrate
 description: Build CySkalyr and link a CMake consumer.
 section: CySkalyr
 order: 10
-revision: 1
+revision: 2
 parent: overview
 ---
 
@@ -30,6 +30,8 @@ For an existing CySokl package, add `--cysokl-prefix` followed by its prefix dir
 For shared libraries use `--shared --install-prefix build/install-shared`. Both libraries
 must be shared in that configuration. For Android ARM64, use `python scripts/build_android.py`
 with an NDK installation; `--run-tests` needs a connected device. It is not a desktop test run.
+
+For application and batch timing, enable the optional [CyInsightLib tracing integration](doc:tracing).
 
 ## Link your application {#cmake}
 

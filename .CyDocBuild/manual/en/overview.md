@@ -4,12 +4,13 @@ title: CySkalyr
 description: Deterministic mathematics for the Cyngine ecosystem.
 section: CySkalyr
 order: 0
-revision: 1
+revision: 2
 ---
 
 CySkalyr 0.10.0 is a C++20 mathematics library for engine developers. It supplies vectors,
 rotations, matrices, geometric queries, large world coordinates and SIMD array operations.
-Its only library dependency is CySokl 0.2 or later. It uses no allocation, exceptions or RTTI.
+Its required library dependency is CySokl 0.2 or later. Normal math builds use no allocation,
+exceptions or RTTI. Optional [CyInsightLib tracing](doc:tracing) records compiled batch operations.
 
 ## Start here {#start}
 
@@ -28,6 +29,7 @@ Matrices multiply column vectors and `parent * local` applies the local transfor
 | Place objects and rigid bodies | [Transforms](doc:transforms) |
 | Render far from the origin | [Large worlds](doc:large-worlds) |
 | Cull or transform arrays | [Batch operations](doc:batch) |
+| Profile application and batch calls | [CyInsightLib tracing](doc:tracing) |
 | Cast rays and query shapes | [Geometry](doc:geometry) |
 | Generate repeatable content | [Randomness and extras](doc:random-extras) |
 | Find the right header | [Public API map](doc:api) |

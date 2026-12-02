@@ -1,4 +1,4 @@
-// CySkalyr - application-owned CyInsightLib integration exercise.
+// CySkalyr - application-owned CyInsightLib integration and capture.
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #include <cyskalyr/CySkalyr.h>
 #include <CyInsightLib/Macros.hpp>
@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-static_assert(CYSKALYR_EXPERIMENT_TRACE == CYINSIGHTLIB_ENABLED,
+static_assert(CYSKALYR_TRACE_ENABLED == CYINSIGHTLIB_ENABLED,
               "Use one trace mode for the application and the shared runtime package");
 
 namespace {
@@ -66,7 +66,7 @@ bool containsLibraryAndApp(const cyi::Snapshot& snapshot) {
     bool app = false, library = false;
     for (const auto& scope : snapshot.latest_scopes) {
         app = app || scope.name == "CySkalyrApp/Frame";
-        library = library || scope.name == "CySkalyr/transformPoints/1";
+        library = library || scope.name == "CySkalyr/transformPoints/Mat3x4.AoS";
     }
     return app && library;
 }
@@ -75,7 +75,7 @@ struct Capture : cyi::TraceVisitor {
     std::map<std::string, u64> scopeCounts;
     std::map<std::pair<std::uint32_t, u64>, cyi::TraceEvent> scopes;
     std::vector<std::string> threads;
-    u64 batches = 0, logs = 0, metadata = 0, digest = 0;
+    u64 batches = 0, logs = 0, metadata = 0, digest = 0, batchSizes = 0;
     bool ok = true;
     void Site(const cyi::SiteInfo& site) override { sites.emplace(site.id, site); }
     void Event(const cyi::TraceEvent& event) override {
@@ -86,14 +86,19 @@ struct Capture : cyi::TraceVisitor {
             scopes.emplace(std::make_pair(event.thread, event.scope), event);
         } else if (event.kind == cyi::Kind::ThreadName) {
             threads.push_back(event.text);
-        } else if (event.kind == cyi::Kind::CounterAdd) {
+        } else if (event.kind == cyi::Kind::CounterAdd && sites.at(event.site).name == "CySkalyrApp/batches") {
             ++batches;
             ok = ok && event.value.AsSigned() == 1;
-        } else if (event.kind == cyi::Kind::Log) {
+        } else if (event.kind == cyi::Kind::Log && sites.at(event.site).name == "CySkalyrApp") {
             ++logs;
             ok = ok && !event.text.empty();
         } else if (event.kind == cyi::Kind::Value) {
-            digest = event.value.AsUnsigned();
+            const auto& name = sites.at(event.site).name;
+            if (name == "CySkalyrApp/digest") digest = event.value.AsUnsigned();
+            if (name == "CySkalyr/BatchElements") {
+                ++batchSizes;
+                ok = ok && event.value.AsUnsigned() == kPoints;
+            }
         } else if (event.kind == cyi::Kind::Custom) {
             ++metadata;
             const std::string text(event.payload.begin(), event.payload.end());
@@ -102,12 +107,12 @@ struct Capture : cyi::TraceVisitor {
     }
     bool verify(u64 expectedDigest) const {
         const u64 expected = kFrames * kProducers;
-        for (const auto* name : {"CySkalyr/transformPoints/1", "CySkalyr/worldToCameraRelative/1",
-                                 "CySkalyr/boundsOfPoints/1"}) {
+        for (const auto* name : {"CySkalyr/transformPoints/Mat3x4.AoS", "CySkalyr/worldToCameraRelative/AoS",
+                                 "CySkalyr/boundsOfPoints/SoA"}) {
             auto it = scopeCounts.find(name);
             if (it == scopeCounts.end() || it->second != expected) return false;
         }
-        if (!ok || batches != expected || logs != 2 || metadata != 1 || digest != expectedDigest ||
+        if (!ok || batches != expected || batchSizes != 3 * expected || logs != 2 || metadata != 1 || digest != expectedDigest ||
             threads.size() != kProducers) return false;
         for (const auto& [key, event] : scopes) {
             if (event.parent == 0) continue;

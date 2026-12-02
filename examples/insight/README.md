@@ -1,4 +1,4 @@
-# CyInsightLib integration experiment
+# CyInsightLib capture application
 
 This standalone application exercises CySkalyr and CyInsightLib 0.1.0 at revision
 `fc67532b4e4d4a848820e537b594ccb003ef3895`, following the upstream
@@ -6,10 +6,11 @@ This standalone application exercises CySkalyr and CyInsightLib 0.1.0 at revisio
 CyInsightLib is MIT licensed and remains an external dependency.
 
 The application owns the only session, chooses the file and joins its producers before stopping.
-CySkalyr only emits scopes at its 26 compiled batch entry points. Public inline/constexpr math
-and public headers are unchanged. `CYSKALYR_INSIGHT` defaults to OFF in the library; normal builds
-neither fetch nor require CyInsightLib. The experiment's `CYSKALYR_INSIGHT_TRACE` switch controls
-both the application and library. A shared runtime is required for instrumented DLLs.
+CySkalyr emits scopes at its 26 compiled batch entry points and samples each call's element
+count. Public inline/constexpr math is uninstrumented. `CYSKALYR_TRACE` defaults to OFF in the
+library; normal builds neither fetch nor require CyInsightLib. This application defaults the
+same switch to ON for both application and library. A shared runtime is required across modules.
+The small example `../CyInsightCapture.cpp` is also included in the normal library build.
 
 ## Run the matrix
 
@@ -32,13 +33,15 @@ For an existing offline checkout of the exact revision:
 python scripts/test_insight.py --cyinsight-source build/deps/cyinsightlib
 ```
 
-The checkout above is the location used in this experiment, not a required global location.
+The checkout above is an example location, not a required global location.
 `--compiler clang-cl` selects another compiler. `--quick` runs only the integration scenarios.
+Use `--cysokl-prefix` and `--cysokl-shared-prefix` to reuse installed static/shared foundations
+without building from a sibling checkout. `--build-root` isolates logs and captures.
 
 ## Build the standalone example directly
 
 ```sh
-cmake -S examples/insight -B build/insight/example -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=../CySokl/build/install -DCYSKALYR_INSIGHT_TRACE=ON
+cmake -S examples/insight -B build/insight/example -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=../CySokl/build/install -DCYSKALYR_TRACE=ON
 cmake --build build/insight/example
 ctest --test-dir build/insight/example --output-on-failure
 ```
@@ -73,18 +76,30 @@ the last scenario must remain absent. Read/Pump operations stay outside measured
 ## Consume an installed instrumented library
 
 Build/install one shared CyInsightLib package, then configure CySkalyr with
-`CYSKALYR_INSIGHT=ON` and both installed prefixes in `CMAKE_PREFIX_PATH`. The exported CySkalyr
-package conditionally discovers CyInsightLib for static-link consumers. Deploy its DLL/.so with
+`CYSKALYR_TRACE=ON` and both installed prefixes in `CMAKE_PREFIX_PATH`. Alternatively,
+`python scripts/build.py --trace` can fetch and install the pinned shared SDK. Set
+`CYSKALYR_TRACE_FETCH=OFF` / `--no-trace-fetch` to require an existing common runtime.
+The exported CySkalyr package conditionally discovers CyInsightLib. Deploy its DLL/.so with
 the application, use the same compatible runtime everywhere, and let the application manage
 the session. OFF installed packages do not discover or require CyInsightLib.
+
+Test a fresh instrumented installation with this same application:
+
+```sh
+python scripts/test_insight.py --cyskalyr-prefix build/install-trace --cysokl-prefix <static-prefix> --configurations static-on --build-root build/insight/installed
+```
+
+The prefix must also contain the SDK, or expose it through `CMAKE_PREFIX_PATH`. Select
+`shared-on` with `--cysokl-shared-prefix` for shared packages, or `static-off` for an uninstrumented
+package. Direct CMake consumers can set `CYSKALYR_INSIGHT_INSTALLED=ON` on this example.
 
 ## Current findings
 
 See [the experiment report](../../docs/CyInsightExperiment.md). In particular, the current
 CyInsights CLI/MCP `open_trace` validator rejects `.cytrace` even though its importer supports
 it. A successful CyInsightLib read-back must not be presented as a successful CLI/MCP import.
-The MSVC/Ninja workaround in this CMake root applies the upstream include-prefix helper to the
-application as well as the dependency; it is not a new public CyInsightLib API.
+The local MSVC/Ninja include-prefix helper applies to the application as well as the dependency
+so that localized compiler output still records header dependencies.
 
 ## Verify CyInsights through its CLI
 

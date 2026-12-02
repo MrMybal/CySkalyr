@@ -4,13 +4,14 @@ title: CySkalyr
 description: Mathématiques déterministes pour l’écosystème Cyngine.
 section: CySkalyr
 order: 0
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 CySkalyr 0.10.0 est une bibliothèque mathématique C++20 pour les développeurs de moteurs.
 Elle fournit vecteurs, rotations, matrices, requêtes géométriques, coordonnées de grands mondes
-et opérations SIMD sur des tableaux. Sa seule dépendance de bibliothèque est CySokl 0.2 ou
-ultérieur. Elle n’utilise ni allocation, ni exception, ni RTTI.
+et opérations SIMD sur des tableaux. Sa dépendance de bibliothèque requise est CySokl 0.2 ou
+ultérieur. Les calculs normaux n’utilisent ni allocation, ni exception, ni RTTI. Le
+[traçage CyInsightLib](doc:tracing) optionnel enregistre les opérations compilées par lots.
 
 ## Commencer {#start}
 
@@ -30,6 +31,7 @@ applique d’abord la transformation locale.
 | Placer objets et corps rigides | [Transformations](doc:transforms) |
 | Afficher loin de l’origine | [Grands mondes](doc:large-worlds) |
 | Éliminer ou transformer des tableaux | [Opérations par lots](doc:batch) |
+| Mesurer l’application et ses appels par lots | [Traçage CyInsightLib](doc:tracing) |
 | Lancer des rayons et interroger des formes | [Géométrie](doc:geometry) |
 | Générer du contenu reproductible | [Aléatoire et compléments](doc:random-extras) |
 | Trouver le bon en-tête | [Carte de l’API publique](doc:api) |

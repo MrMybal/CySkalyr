@@ -57,8 +57,8 @@ covers integration, poses, geometry, SIMD arrays and large worlds.
   and payload excluded. `fast::` and FMA remain explicit.
 - **Two SIMD stages:** inline SSE2/NEON types and run-time array dispatch on SSE2, SSE4.2,
   AVX2, AVX-512 or NEON.
-- **Small integration surface:** no allocation, exceptions or RTTI; CySokl is the only C++
-  library dependency.
+- **Small integration surface:** no allocation, exceptions or RTTI in normal math builds;
+  CySokl is the only required C++ library dependency. CyInsightLib tracing is optional.
 
 | Module | Content |
 |---|---|
@@ -121,7 +121,7 @@ Shared builds require shared CySokl. WSL validation needs Linux compilers; Andro
 the NDK and a connected device. CMake options: `CYSKALYR_BUILD_TESTS`, `CYSKALYR_BUILD_EXAMPLES`,
 `CYSKALYR_BUILD_MEASUREMENTS`, `CYSKALYR_BUILD_SHARED`, `CYSKALYR_SANITIZE_ADDRESS`,
 `CYSKALYR_SANITIZE_THREAD`, `CYSKALYR_WARNINGS_AS_ERRORS`, `CYSKALYR_SIMD_FORCE_SCALAR`,
-`CYSKALYR_PROPAGATE_FP_CONTRACT`, `CYSKALYR_INSTALL`.
+`CYSKALYR_PROPAGATE_FP_CONTRACT`, `CYSKALYR_INSTALL`, `CYSKALYR_TRACE`, `CYSKALYR_TRACE_FETCH`.
 
 Keep the strict floating-point options propagated by the target; avoid fast-math and implicit
 multiply-add contraction for reproducible results.
@@ -130,6 +130,21 @@ multiply-add contraction for reproducible results.
 
 ---
 
+## Debug with CyInsightLib
+
+```sh
+python scripts/build.py --trace --build-dir build/trace --install-prefix build/install-trace
+```
+
+Tracing defaults to OFF. ON reuses a common shared CyInsightLib runtime, finds an installed
+0.1.0 package or fetches the pinned integration revision. Use
+`--cyinsight-prefix <prefix> --no-trace-fetch` for an installed offline SDK, or
+`--cyinsight-source <checkout>` for local sources. The application owns the session;
+CySkalyr emits batch scopes and element counts. Run `cyskalyr_example_CyInsightCapture`
+from the build directory (add `.exe` on Windows) for a capture.
+See the [tracing guide](.CyDocBuild/manual/en/tracing.md) or the
+[local manual](Documentation/Documentation.html#/en/tracing) for runtime sharing, deployment and CLI/MCP reading.
+
 ## License
 
 **CySkalyr uses the [MIT license](LICENSE).** Copyright (c) 2026 MrMybal CyberAlien.
@@ -137,6 +152,7 @@ multiply-add contraction for reproducible results.
 | Library · source | License · terms | Use / scope |
 | --- | --- | --- |
 | [CySokl 0.2+](https://github.com/MrMybal/CySokl) | [MIT](Documentation/DocData/assets/notices/CySokl-MIT.txt) | Required first-party C++ foundation; installed separately. |
+| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](Documentation/DocData/assets/notices/CyInsightLib-MIT.txt) | Optional shared runtime when `CYSKALYR_TRACE=ON`. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/assets/notices/CyDoc-MIT.txt) | Manual reader and generation; independent of the C++ runtime. |
 | [marked](https://github.com/markedjs/marked) | [MIT](Documentation/DocData/assets/notices/marked-LICENSE.md) | Build-time Markdown compilation only. |
 | [PrismJS](https://github.com/PrismJS/prism) | [MIT](Documentation/DocData/assets/notices/prismjs-LICENSE) | Build-time code highlighting only. |

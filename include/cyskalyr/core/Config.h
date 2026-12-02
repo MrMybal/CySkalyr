@@ -43,6 +43,12 @@
 #define CYSKALYR_SIMD_FORCE_SCALAR 0
 #endif
 
+/// The compiled library's profiling mode, exported by CySkalyr::CySkalyr.
+/// Inline/constexpr mathematics remain uninstrumented in both modes.
+#ifndef CYSKALYR_TRACE_ENABLED
+#define CYSKALYR_TRACE_ENABLED 0
+#endif
+
 namespace cyskalyr {
 
 // i8..u64, f32, f64, usize... are CySokl's aliases: cyskalyr::f32 is cysokl::f32.

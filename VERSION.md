@@ -6,6 +6,14 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## Unreleased
+
+- Optional `CYSKALYR_TRACE` / `scripts/build.py --trace` integration with a single shared
+  CyInsightLib 0.1.0 runtime. Batch entry scopes distinguish overloads and publish element counts;
+  the application owns capture sessions. Disabled builds require no tracing SDK.
+- Capture example, static/shared integration checks and bilingual tracing guide generated
+  with CyDoc 0.2.0. Math APIs and numerical results remain unchanged.
+
 ## 0.10.0 — world poses at their former cost, poses in a frame
 
 Requires CySokl 0.2. What Cyphys measured when it put the rigid poses of 0.9.0 in its hot paths.

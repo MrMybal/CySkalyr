@@ -8,6 +8,19 @@ a breaking change.
 
 ## Unreleased
 
+- **Jalon 17: elementary functions over arrays** (`batch/ArrayMath.h`). `cyskalyr::sin`, `cos`,
+  `sinCos`, `exp`, `exp2`, `log`, `log2` on an array of f32, dispatched like the other batch
+  kernels:
+  - exact (`cyskalyr::sin(in, out, count)`): each element gets the bits of the f32 function of
+    `core/Math.h`, on every tier (the scalar algorithm evaluated in f64 lanes). Measured with
+    AVX-512 (Ryzen 9 7900X, clang-cl): 1.2 to 1.8 ns per element, 3 to 8 times the loop over the
+    scalar function; AVX2 2 to 5 times;
+  - fast (`cyskalyr::fast::sin(in, out, count)`): f32 lanes, short polynomials, a fused
+    multiply-add where the CPU has one; within a documented number of ulps, results may differ
+    between tiers. 0.16 to 0.48 ns per element with AVX-512, comparable to Eigen;
+  - elements outside a kernel's domain (NaN, infinities, large arguments) are computed by the
+    scalar function; outputs may be the inputs. New test `cyskalyr_array_math_regression`, new
+    measurement section `arrays`.
 - Optional `CYSKALYR_TRACE` / `scripts/build.py --trace` integration with a single shared
   CyInsightLib 0.1.0 runtime. Batch entry scopes distinguish overloads and publish element counts;
   the application owns capture sessions. Disabled builds require no tracing SDK.

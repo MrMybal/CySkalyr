@@ -10,7 +10,8 @@
 //   WideF  kLanes f32 values (1, 4, 8 or 16): one value per element of a separate array.
 //   WideA  kLanesA f32 values (1, 4 or 8): one value per element of an interleaved array.
 //   QuadsF kQuads groups of 4 f32 (1 or 2 groups): one group per matrix row or column.
-//   WideD  kLanesD f64 values (1, 2, 4 or 8), narrowed to as many f32.
+//   WideD  kLanesD f64 values (1, 2, 4 or 8), narrowed to as many f32; with MaskD, also the
+//          evaluation lanes of the exact elementary functions (ArrayMath.inl).
 //
 // Isolation rule: a translation unit built with AVX flags must not instantiate any inline
 // function that another translation unit could also emit (the linker keeps one copy, possibly
@@ -257,6 +258,99 @@ CYSKALYR_KERNEL_INLINE WideD subD(WideD a, WideD b) noexcept {
 /// Rounds kLanesD doubles to float (to nearest) and stores them.
 CYSKALYR_KERNEL_INLINE void storeNarrowD(float* p, WideD v) noexcept {
     *p = static_cast<float>(v);
+}
+
+// f64 lanes for the elementary functions (ArrayMath): IEEE operations, comparisons, selections and
+// the bit manipulations of an exponent field. MaskD is one bit per lane in bitsMD.
+using MaskD = unsigned;
+/// kLanesD floats, widened to f64 (exactly).
+CYSKALYR_KERNEL_INLINE WideD loadWidenD(const float* p) noexcept {
+    return static_cast<double>(*p);
+}
+CYSKALYR_KERNEL_INLINE WideD addD(WideD a, WideD b) noexcept {
+    return a + b;
+}
+CYSKALYR_KERNEL_INLINE WideD mulD(WideD a, WideD b) noexcept {
+    return a * b;
+}
+CYSKALYR_KERNEL_INLINE WideD divD(WideD a, WideD b) noexcept {
+    return a / b;
+}
+CYSKALYR_KERNEL_INLINE unsigned long long bitsOfD(double v) noexcept {
+    return __builtin_bit_cast(unsigned long long, v);
+}
+CYSKALYR_KERNEL_INLINE double fromBitsD(unsigned long long v) noexcept {
+    return __builtin_bit_cast(double, v);
+}
+CYSKALYR_KERNEL_INLINE WideD andD(WideD a, WideD b) noexcept {
+    return fromBitsD(bitsOfD(a) & bitsOfD(b));
+}
+CYSKALYR_KERNEL_INLINE WideD orD(WideD a, WideD b) noexcept {
+    return fromBitsD(bitsOfD(a) | bitsOfD(b));
+}
+CYSKALYR_KERNEL_INLINE WideD xorD(WideD a, WideD b) noexcept {
+    return fromBitsD(bitsOfD(a) ^ bitsOfD(b));
+}
+/// The 64-bit pattern shifted left / right (logically) by 52 bits.
+CYSKALYR_KERNEL_INLINE WideD shiftLeft52D(WideD a) noexcept {
+    return fromBitsD(bitsOfD(a) << 52);
+}
+CYSKALYR_KERNEL_INLINE WideD shiftRight52D(WideD a) noexcept {
+    return fromBitsD(bitsOfD(a) >> 52);
+}
+/// Rounded toward zero, for |a| < 2^31 (the conversion to a 32-bit integer and back).
+CYSKALYR_KERNEL_INLINE WideD truncD(WideD a) noexcept {
+    return static_cast<double>(static_cast<int>(a));
+}
+/// Ordered comparisons: false when either is NaN.
+CYSKALYR_KERNEL_INLINE MaskD cmpLtD(WideD a, WideD b) noexcept {
+    return a < b ? 1u : 0u;
+}
+CYSKALYR_KERNEL_INLINE MaskD cmpLeD(WideD a, WideD b) noexcept {
+    return a <= b ? 1u : 0u;
+}
+CYSKALYR_KERNEL_INLINE MaskD cmpEqD(WideD a, WideD b) noexcept {
+    return a == b ? 1u : 0u;
+}
+CYSKALYR_KERNEL_INLINE MaskD andMD(MaskD a, MaskD b) noexcept {
+    return a & b;
+}
+/// `a` in the lanes of the mask, `b` in the others.
+CYSKALYR_KERNEL_INLINE WideD selectD(MaskD m, WideD a, WideD b) noexcept {
+    return m != 0 ? a : b;
+}
+/// One bit per lane, lane 0 in bit 0.
+CYSKALYR_KERNEL_INLINE unsigned bitsMD(MaskD m) noexcept {
+    return m;
+}
+
+// f32 bit manipulations for the fast elementary functions (ArrayMath.inl): the exponent field of
+// a float, read and written as an integer.
+CYSKALYR_KERNEL_INLINE unsigned bitsOfF(float v) noexcept {
+    return __builtin_bit_cast(unsigned, v);
+}
+CYSKALYR_KERNEL_INLINE float fromBitsF(unsigned v) noexcept {
+    return __builtin_bit_cast(float, v);
+}
+CYSKALYR_KERNEL_INLINE WideF andF(WideF a, WideF b) noexcept {
+    return fromBitsF(bitsOfF(a) & bitsOfF(b));
+}
+CYSKALYR_KERNEL_INLINE WideF orF(WideF a, WideF b) noexcept {
+    return fromBitsF(bitsOfF(a) | bitsOfF(b));
+}
+CYSKALYR_KERNEL_INLINE WideF xorF(WideF a, WideF b) noexcept {
+    return fromBitsF(bitsOfF(a) ^ bitsOfF(b));
+}
+/// The 32-bit patterns added as integers (modulo 2^32).
+CYSKALYR_KERNEL_INLINE WideF addBitsF(WideF a, WideF b) noexcept {
+    return fromBitsF(bitsOfF(a) + bitsOfF(b));
+}
+/// The 32-bit pattern shifted left / right (logically) by 23 bits.
+CYSKALYR_KERNEL_INLINE WideF shiftLeft23F(WideF a) noexcept {
+    return fromBitsF(bitsOfF(a) << 23);
+}
+CYSKALYR_KERNEL_INLINE WideF shiftRight23F(WideF a) noexcept {
+    return fromBitsF(bitsOfF(a) >> 23);
 }
 
 // ===================================================================================================
@@ -695,6 +789,243 @@ CYSKALYR_KERNEL_INLINE void storeNarrowD(float* p, WideD v) noexcept {
 #endif
 }
 
+// f64 lanes for the elementary functions (ArrayMath): IEEE operations, comparisons, selections and
+// the bit manipulations of an exponent field. The bitwise operations go through the integer
+// instructions (the AVX-512 f64 ones need AVX512DQ; the integer ones are AVX512F).
+#if CYSKALYR_KERNEL_ISA_AVX512
+using MaskD = __mmask8;
+using WideDBits = __m512i;
+#elif CYSKALYR_KERNEL_ISA_AVX2
+using MaskD = __m256d;
+using WideDBits = __m256i;
+#else
+using MaskD = __m128d;
+using WideDBits = __m128i;
+#endif
+/// kLanesD floats, widened to f64 (exactly).
+CYSKALYR_KERNEL_INLINE WideD loadWidenD(const float* p) noexcept {
+#if CYSKALYR_KERNEL_ISA_AVX512
+    return _mm512_cvtps_pd(_mm256_loadu_ps(p));
+#elif CYSKALYR_KERNEL_ISA_AVX2
+    return _mm256_cvtps_pd(_mm_loadu_ps(p));
+#else
+    // _mm_loadl_epi64 takes an unaligned pointer (GCC's _mm_load_sd dereferences a double*: UBSan
+    // reports two floats at an address that is not a multiple of 8).
+    return _mm_cvtps_pd(_mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(p))));
+#endif
+}
+CYSKALYR_KERNEL_INLINE WideD addD(WideD a, WideD b) noexcept {
+    return CYSKALYR_KERNEL_MM(add_pd)(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD mulD(WideD a, WideD b) noexcept {
+    return CYSKALYR_KERNEL_MM(mul_pd)(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD divD(WideD a, WideD b) noexcept {
+    return CYSKALYR_KERNEL_MM(div_pd)(a, b);
+}
+#if CYSKALYR_KERNEL_ISA_AVX512
+CYSKALYR_KERNEL_INLINE WideDBits bitsOfD(WideD v) noexcept {
+    return _mm512_castpd_si512(v);
+}
+CYSKALYR_KERNEL_INLINE WideD fromBitsD(WideDBits v) noexcept {
+    return _mm512_castsi512_pd(v);
+}
+CYSKALYR_KERNEL_INLINE WideD andD(WideD a, WideD b) noexcept {
+    return fromBitsD(_mm512_and_si512(bitsOfD(a), bitsOfD(b)));
+}
+CYSKALYR_KERNEL_INLINE WideD orD(WideD a, WideD b) noexcept {
+    return fromBitsD(_mm512_or_si512(bitsOfD(a), bitsOfD(b)));
+}
+CYSKALYR_KERNEL_INLINE WideD xorD(WideD a, WideD b) noexcept {
+    return fromBitsD(_mm512_xor_si512(bitsOfD(a), bitsOfD(b)));
+}
+#elif CYSKALYR_KERNEL_ISA_AVX2
+CYSKALYR_KERNEL_INLINE WideDBits bitsOfD(WideD v) noexcept {
+    return _mm256_castpd_si256(v);
+}
+CYSKALYR_KERNEL_INLINE WideD fromBitsD(WideDBits v) noexcept {
+    return _mm256_castsi256_pd(v);
+}
+CYSKALYR_KERNEL_INLINE WideD andD(WideD a, WideD b) noexcept {
+    return _mm256_and_pd(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD orD(WideD a, WideD b) noexcept {
+    return _mm256_or_pd(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD xorD(WideD a, WideD b) noexcept {
+    return _mm256_xor_pd(a, b);
+}
+#else
+CYSKALYR_KERNEL_INLINE WideDBits bitsOfD(WideD v) noexcept {
+    return _mm_castpd_si128(v);
+}
+CYSKALYR_KERNEL_INLINE WideD fromBitsD(WideDBits v) noexcept {
+    return _mm_castsi128_pd(v);
+}
+CYSKALYR_KERNEL_INLINE WideD andD(WideD a, WideD b) noexcept {
+    return _mm_and_pd(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD orD(WideD a, WideD b) noexcept {
+    return _mm_or_pd(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD xorD(WideD a, WideD b) noexcept {
+    return _mm_xor_pd(a, b);
+}
+#endif
+/// The 64-bit pattern shifted left / right (logically) by 52 bits.
+CYSKALYR_KERNEL_INLINE WideD shiftLeft52D(WideD a) noexcept {
+#if CYSKALYR_KERNEL_ISA_AVX512
+    return fromBitsD(_mm512_slli_epi64(bitsOfD(a), 52));
+#elif CYSKALYR_KERNEL_ISA_AVX2
+    return fromBitsD(_mm256_slli_epi64(bitsOfD(a), 52));
+#else
+    return fromBitsD(_mm_slli_epi64(bitsOfD(a), 52));
+#endif
+}
+CYSKALYR_KERNEL_INLINE WideD shiftRight52D(WideD a) noexcept {
+#if CYSKALYR_KERNEL_ISA_AVX512
+    return fromBitsD(_mm512_srli_epi64(bitsOfD(a), 52));
+#elif CYSKALYR_KERNEL_ISA_AVX2
+    return fromBitsD(_mm256_srli_epi64(bitsOfD(a), 52));
+#else
+    return fromBitsD(_mm_srli_epi64(bitsOfD(a), 52));
+#endif
+}
+/// Rounded toward zero, for |a| < 2^31 (what a conversion to a 32-bit integer and back gives).
+CYSKALYR_KERNEL_INLINE WideD truncD(WideD a) noexcept {
+#if CYSKALYR_KERNEL_ISA_AVX512
+    // Not _mm512_roundscale_pd: unoptimised GCC expands it to a macro whose mask argument fails
+    // -Wsign-conversion.
+    return _mm512_cvtepi32_pd(_mm512_cvttpd_epi32(a));
+#elif CYSKALYR_KERNEL_ISA_AVX2
+    return _mm256_round_pd(a, _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC);
+#else
+    return _mm_cvtepi32_pd(_mm_cvttpd_epi32(a));
+#endif
+}
+/// Ordered comparisons: false when either is NaN.
+#if CYSKALYR_KERNEL_ISA_AVX512
+CYSKALYR_KERNEL_INLINE MaskD cmpLtD(WideD a, WideD b) noexcept {
+    return _mm512_cmp_pd_mask(a, b, _CMP_LT_OQ);
+}
+CYSKALYR_KERNEL_INLINE MaskD cmpLeD(WideD a, WideD b) noexcept {
+    return _mm512_cmp_pd_mask(a, b, _CMP_LE_OQ);
+}
+CYSKALYR_KERNEL_INLINE MaskD cmpEqD(WideD a, WideD b) noexcept {
+    return _mm512_cmp_pd_mask(a, b, _CMP_EQ_OQ);
+}
+CYSKALYR_KERNEL_INLINE MaskD andMD(MaskD a, MaskD b) noexcept {
+    return static_cast<MaskD>(static_cast<unsigned>(a) & static_cast<unsigned>(b));
+}
+CYSKALYR_KERNEL_INLINE WideD selectD(MaskD m, WideD a, WideD b) noexcept {
+    return _mm512_mask_blend_pd(m, b, a);
+}
+CYSKALYR_KERNEL_INLINE unsigned bitsMD(MaskD m) noexcept {
+    return static_cast<unsigned>(m);
+}
+#elif CYSKALYR_KERNEL_ISA_AVX2
+CYSKALYR_KERNEL_INLINE MaskD cmpLtD(WideD a, WideD b) noexcept {
+    return _mm256_cmp_pd(a, b, _CMP_LT_OQ);
+}
+CYSKALYR_KERNEL_INLINE MaskD cmpLeD(WideD a, WideD b) noexcept {
+    return _mm256_cmp_pd(a, b, _CMP_LE_OQ);
+}
+CYSKALYR_KERNEL_INLINE MaskD cmpEqD(WideD a, WideD b) noexcept {
+    return _mm256_cmp_pd(a, b, _CMP_EQ_OQ);
+}
+CYSKALYR_KERNEL_INLINE MaskD andMD(MaskD a, MaskD b) noexcept {
+    return _mm256_and_pd(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD selectD(MaskD m, WideD a, WideD b) noexcept {
+    return _mm256_blendv_pd(b, a, m);
+}
+CYSKALYR_KERNEL_INLINE unsigned bitsMD(MaskD m) noexcept {
+    return static_cast<unsigned>(_mm256_movemask_pd(m));
+}
+#else
+CYSKALYR_KERNEL_INLINE MaskD cmpLtD(WideD a, WideD b) noexcept {
+    return _mm_cmplt_pd(a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskD cmpLeD(WideD a, WideD b) noexcept {
+    return _mm_cmple_pd(a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskD cmpEqD(WideD a, WideD b) noexcept {
+    return _mm_cmpeq_pd(a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskD andMD(MaskD a, MaskD b) noexcept {
+    return _mm_and_pd(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD selectD(MaskD m, WideD a, WideD b) noexcept {
+    return _mm_or_pd(_mm_and_pd(m, a), _mm_andnot_pd(m, b));
+}
+CYSKALYR_KERNEL_INLINE unsigned bitsMD(MaskD m) noexcept {
+    return static_cast<unsigned>(_mm_movemask_pd(m));
+}
+#endif
+
+// f32 bit manipulations for the fast elementary functions (ArrayMath.inl): the exponent field of
+// a float, read and written as an integer (integer instructions: AVX512F has no f32 bitwise ones).
+#if CYSKALYR_KERNEL_ISA_AVX512
+CYSKALYR_KERNEL_INLINE __m512i bitsOfF(WideF v) noexcept {
+    return _mm512_castps_si512(v);
+}
+CYSKALYR_KERNEL_INLINE WideF fromBitsF(__m512i v) noexcept {
+    return _mm512_castsi512_ps(v);
+}
+CYSKALYR_KERNEL_INLINE WideF andF(WideF a, WideF b) noexcept {
+    return fromBitsF(_mm512_and_si512(bitsOfF(a), bitsOfF(b)));
+}
+CYSKALYR_KERNEL_INLINE WideF orF(WideF a, WideF b) noexcept {
+    return fromBitsF(_mm512_or_si512(bitsOfF(a), bitsOfF(b)));
+}
+CYSKALYR_KERNEL_INLINE WideF xorF(WideF a, WideF b) noexcept {
+    return fromBitsF(_mm512_xor_si512(bitsOfF(a), bitsOfF(b)));
+}
+#elif CYSKALYR_KERNEL_ISA_AVX2
+CYSKALYR_KERNEL_INLINE __m256i bitsOfF(WideF v) noexcept {
+    return _mm256_castps_si256(v);
+}
+CYSKALYR_KERNEL_INLINE WideF fromBitsF(__m256i v) noexcept {
+    return _mm256_castsi256_ps(v);
+}
+CYSKALYR_KERNEL_INLINE WideF andF(WideF a, WideF b) noexcept {
+    return _mm256_and_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF orF(WideF a, WideF b) noexcept {
+    return _mm256_or_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF xorF(WideF a, WideF b) noexcept {
+    return _mm256_xor_ps(a, b);
+}
+#else
+CYSKALYR_KERNEL_INLINE __m128i bitsOfF(WideF v) noexcept {
+    return _mm_castps_si128(v);
+}
+CYSKALYR_KERNEL_INLINE WideF fromBitsF(__m128i v) noexcept {
+    return _mm_castsi128_ps(v);
+}
+CYSKALYR_KERNEL_INLINE WideF andF(WideF a, WideF b) noexcept {
+    return _mm_and_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF orF(WideF a, WideF b) noexcept {
+    return _mm_or_ps(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideF xorF(WideF a, WideF b) noexcept {
+    return _mm_xor_ps(a, b);
+}
+#endif
+/// The 32-bit patterns added as integers (modulo 2^32).
+CYSKALYR_KERNEL_INLINE WideF addBitsF(WideF a, WideF b) noexcept {
+    return fromBitsF(CYSKALYR_KERNEL_MM(add_epi32)(bitsOfF(a), bitsOfF(b)));
+}
+/// The 32-bit pattern shifted left / right (logically) by 23 bits.
+CYSKALYR_KERNEL_INLINE WideF shiftLeft23F(WideF a) noexcept {
+    return fromBitsF(CYSKALYR_KERNEL_MM(slli_epi32)(bitsOfF(a), 23));
+}
+CYSKALYR_KERNEL_INLINE WideF shiftRight23F(WideF a) noexcept {
+    return fromBitsF(CYSKALYR_KERNEL_MM(srli_epi32)(bitsOfF(a), 23));
+}
+
 // ===================================================================================================
 #elif CYSKALYR_KERNEL_ISA_NEON
 // ===================================================================================================
@@ -882,6 +1213,85 @@ CYSKALYR_KERNEL_INLINE WideD subD(WideD a, WideD b) noexcept {
 }
 CYSKALYR_KERNEL_INLINE void storeNarrowD(float* p, WideD v) noexcept {
     vst1_f32(p, vcvt_f32_f64(v));
+}
+
+// f64 lanes for the elementary functions (ArrayMath): IEEE operations, comparisons, selections and
+// the bit manipulations of an exponent field.
+using MaskD = uint64x2_t;
+/// kLanesD floats, widened to f64 (exactly).
+CYSKALYR_KERNEL_INLINE WideD loadWidenD(const float* p) noexcept {
+    return vcvt_f64_f32(vld1_f32(p));
+}
+CYSKALYR_KERNEL_INLINE WideD addD(WideD a, WideD b) noexcept {
+    return vaddq_f64(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD mulD(WideD a, WideD b) noexcept {
+    return vmulq_f64(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD divD(WideD a, WideD b) noexcept {
+    return vdivq_f64(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD andD(WideD a, WideD b) noexcept {
+    return vreinterpretq_f64_u64(vandq_u64(vreinterpretq_u64_f64(a), vreinterpretq_u64_f64(b)));
+}
+CYSKALYR_KERNEL_INLINE WideD orD(WideD a, WideD b) noexcept {
+    return vreinterpretq_f64_u64(vorrq_u64(vreinterpretq_u64_f64(a), vreinterpretq_u64_f64(b)));
+}
+CYSKALYR_KERNEL_INLINE WideD xorD(WideD a, WideD b) noexcept {
+    return vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(a), vreinterpretq_u64_f64(b)));
+}
+/// The 64-bit pattern shifted left / right (logically) by 52 bits.
+CYSKALYR_KERNEL_INLINE WideD shiftLeft52D(WideD a) noexcept {
+    return vreinterpretq_f64_u64(vshlq_n_u64(vreinterpretq_u64_f64(a), 52));
+}
+CYSKALYR_KERNEL_INLINE WideD shiftRight52D(WideD a) noexcept {
+    return vreinterpretq_f64_u64(vshrq_n_u64(vreinterpretq_u64_f64(a), 52));
+}
+/// Rounded toward zero, for |a| < 2^31 (what a conversion to a 32-bit integer and back gives).
+CYSKALYR_KERNEL_INLINE WideD truncD(WideD a) noexcept {
+    return vrndq_f64(a);
+}
+/// Ordered comparisons: false when either is NaN.
+CYSKALYR_KERNEL_INLINE MaskD cmpLtD(WideD a, WideD b) noexcept {
+    return vcltq_f64(a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskD cmpLeD(WideD a, WideD b) noexcept {
+    return vcleq_f64(a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskD cmpEqD(WideD a, WideD b) noexcept {
+    return vceqq_f64(a, b);
+}
+CYSKALYR_KERNEL_INLINE MaskD andMD(MaskD a, MaskD b) noexcept {
+    return vandq_u64(a, b);
+}
+CYSKALYR_KERNEL_INLINE WideD selectD(MaskD m, WideD a, WideD b) noexcept {
+    return vbslq_f64(m, a, b);
+}
+CYSKALYR_KERNEL_INLINE unsigned bitsMD(MaskD m) noexcept {
+    return static_cast<unsigned>(vgetq_lane_u64(m, 0) & 1u) | (static_cast<unsigned>(vgetq_lane_u64(m, 1) & 1u) << 1);
+}
+
+// f32 bit manipulations for the fast elementary functions (ArrayMath.inl): the exponent field of
+// a float, read and written as an integer.
+CYSKALYR_KERNEL_INLINE WideF andF(WideF a, WideF b) noexcept {
+    return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b)));
+}
+CYSKALYR_KERNEL_INLINE WideF orF(WideF a, WideF b) noexcept {
+    return vreinterpretq_f32_u32(vorrq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b)));
+}
+CYSKALYR_KERNEL_INLINE WideF xorF(WideF a, WideF b) noexcept {
+    return vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b)));
+}
+/// The 32-bit patterns added as integers (modulo 2^32).
+CYSKALYR_KERNEL_INLINE WideF addBitsF(WideF a, WideF b) noexcept {
+    return vreinterpretq_f32_u32(vaddq_u32(vreinterpretq_u32_f32(a), vreinterpretq_u32_f32(b)));
+}
+/// The 32-bit pattern shifted left / right (logically) by 23 bits.
+CYSKALYR_KERNEL_INLINE WideF shiftLeft23F(WideF a) noexcept {
+    return vreinterpretq_f32_u32(vshlq_n_u32(vreinterpretq_u32_f32(a), 23));
+}
+CYSKALYR_KERNEL_INLINE WideF shiftRight23F(WideF a) noexcept {
+    return vreinterpretq_f32_u32(vshrq_n_u32(vreinterpretq_u32_f32(a), 23));
 }
 
 #else

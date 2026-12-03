@@ -21,6 +21,27 @@
 
 namespace cyskalyr::kernels {
 
+/// The constants of the exact f32 elementary functions (core/detail/MathTables.h), filled by
+/// Dispatch.cpp: the kernel units include no public header (ArrayMath.inl).
+struct ElementaryConstants {
+    double twoOverPi;
+    double pio2[3]; ///< pi/2 in three pieces (kPio2_1 .. kPio2_3)
+    double sinCoefficients[6];
+    double cosCoefficients[6];
+    double invLn2;
+    double ln2Hi;
+    double ln2Lo;
+    double expCoefficients[12];
+    double logCoefficients[13];
+    double ln2PairHi;
+    double ln2PairLo;
+    double invLn2PairHi;
+};
+
+/// The scalar function an array kernel hands the elements outside its domain to.
+using UnaryF32 = float (*)(float) noexcept;
+using SinCosF32 = void (*)(float x, float* sine, float* cosine) noexcept;
+
 struct KernelTable {
     /// out_i = (m_i0*x + m_i1*y) + (m_i2*z + m_i3). `out` may be `in`.
     void (*transformPoints)(const float* mat3x4, const float* in, float* out, std::size_t count) noexcept;
@@ -98,6 +119,32 @@ struct KernelTable {
     void (*cullSphereAndConeRecords)(const float* planes, const float* spheres, std::size_t sphereStride,
                                      const float* cones, std::size_t coneStride, const float* viewpoint,
                                      std::uint64_t* visibleBits, std::size_t count) noexcept;
+    /// out[i] = f(in[i]) with the bits of the f32 function of core/Math.h; `scalar` is that
+    /// function, called for the elements outside the kernel's domain. `out` may be `in`.
+    void (*sinArray)(const ElementaryConstants& c, const float* in, float* out, std::size_t count,
+                     UnaryF32 scalar) noexcept;
+    void (*cosArray)(const ElementaryConstants& c, const float* in, float* out, std::size_t count,
+                     UnaryF32 scalar) noexcept;
+    void (*sinCosArray)(const ElementaryConstants& c, const float* in, float* sines, float* cosines,
+                        std::size_t count, SinCosF32 scalar) noexcept;
+    void (*expArray)(const ElementaryConstants& c, const float* in, float* out, std::size_t count,
+                     UnaryF32 scalar) noexcept;
+    void (*exp2Array)(const ElementaryConstants& c, const float* in, float* out, std::size_t count,
+                      UnaryF32 scalar) noexcept;
+    void (*logArray)(const ElementaryConstants& c, const float* in, float* out, std::size_t count,
+                     UnaryF32 scalar) noexcept;
+    void (*log2Array)(const ElementaryConstants& c, const float* in, float* out, std::size_t count,
+                      UnaryF32 scalar) noexcept;
+    /// The fast variants (cyskalyr::fast:: over arrays): a few ulps, f32 lanes, a fused multiply-add
+    /// in the fused units; `scalar` is the cyskalyr::fast function.
+    void (*fastSinArray)(const float* in, float* out, std::size_t count, UnaryF32 scalar) noexcept;
+    void (*fastCosArray)(const float* in, float* out, std::size_t count, UnaryF32 scalar) noexcept;
+    void (*fastSinCosArray)(const float* in, float* sines, float* cosines, std::size_t count,
+                            SinCosF32 scalar) noexcept;
+    void (*fastExpArray)(const float* in, float* out, std::size_t count, UnaryF32 scalar) noexcept;
+    void (*fastExp2Array)(const float* in, float* out, std::size_t count, UnaryF32 scalar) noexcept;
+    void (*fastLogArray)(const float* in, float* out, std::size_t count, UnaryF32 scalar) noexcept;
+    void (*fastLog2Array)(const float* in, float* out, std::size_t count, UnaryF32 scalar) noexcept;
 };
 
 // One accessor per translation unit of src/kernels/. Only those of the target architecture exist.

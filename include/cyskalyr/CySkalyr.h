@@ -50,6 +50,7 @@
 #include "cyskalyr/lwc/WorldCoords.h"
 #include "cyskalyr/lwc/WorldRigidTransform.h"
 
+#include "cyskalyr/batch/ArrayMath.h"
 #include "cyskalyr/batch/Dispatch.h"
 #include "cyskalyr/batch/Kernels.h"
 

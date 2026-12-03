@@ -317,6 +317,7 @@ if(CYSKALYR_BUILD_TESTS)
 
     cyskalyr_add_test(cyskalyr_random_and_extras_regression tests/RandomAndExtrasRegression.cpp)
     cyskalyr_add_test(cyskalyr_kernel_parity_regression tests/KernelParityRegression.cpp)
+    cyskalyr_add_test(cyskalyr_array_math_regression tests/ArrayMathRegression.cpp)
     if(NOT WIN32)
         find_package(Threads REQUIRED)
         target_link_libraries(cyskalyr_kernel_parity_regression PRIVATE Threads::Threads)

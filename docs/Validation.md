@@ -67,6 +67,7 @@ install + consumer step.
 | `cyskalyr_migration_tools_regression` | 10 | box helpers against the same quantities written from centres and half extents, and a grid of cells in which every point has exactly one owner; `overlaps(triangle, box)` against the distance between the two (closest-point functions of Jalon 7), 40 000 pairs with the grazing ones set aside, degenerate triangles; `intersect(segment, box | triangle)` and `raySlabs(segment)` against the ray queries; `rotationVector` / `fromRotationVector` round trips and their agreement with `integrateRotation`; dual quaternions against the rotation and translation they were built from, products, blends that preserve lengths; sectors that tile the world up to 7e13 cm; every code of the normalised formats, octahedral vectors within 6.4e-5 rad in 32 bits; `CounterRng` independent of the order of the draws, Halton stratification; `kOpenXrFrame`; a cross-platform digest; (Jalon 13) `sectorOf` against its definition written with the C library, sizes that are not powers of two included |
 | `cyskalyr_random_and_extras_regression` | 5 | random distributions: ranges, then mean, variance and higher moments within five standard errors on 400 000 samples (uniform, normal, exponential), directions uniform over the circle, the sphere (ten equal-area bands, eight octants), the hemisphere, the cone (uniform in solid angle) and the cosine-weighted hemisphere, rotations uniform over the 3-sphere, points uniform in boxes, balls, triangles and segments, the 24 orders of a four-element shuffle equally often, weighted choice; digests of 2 000 rounds of every distribution for `Pcg32` and `Xoshiro256`; compile time equals run time. `Half`: all 65 536 values exact and round-tripping, float to half against an independent reference on every 1021st of the 2^32 floats and around every tie (all 2^32 with `CYSKALYR_TEST_EXHAUSTIVE=1`). Colours: sRGB curves against their definition in f64, monotonic, inverse of each other, **all 256 byte values round-trip**, HSV, premultiplication. Easing: the 30 functions exact at 0 and 1, relations between In / Out / InOut, monotonic families, continuity, f32 against f64. Splines: Bezier against De Casteljau, derivatives against finite differences, Hermite and Catmull-Rom end conditions |
 | `cyskalyr_example_*` (3) | 6 | the programs of `examples/` return 0 only if their own checks pass (kernel against one-element function on 10 000 boxes, conventions, a cross-platform digest) |
+| `cyskalyr_array_math_regression` | 17 | the elementary functions over arrays (`batch/ArrayMath.h`) on **every tier the machine can run**: the exact ones against the f32 functions of `core/Math.h`, **0 ulp**, on 5.4 million inputs per function (every 1021st bit pattern of the f32 range, dense random values at the kernels' thresholds and domain edges, special values and their neighbours, integers and multiples of pi/2); the fast ones within their documented bound of the f64 functions on the same inputs, and equal to the scalar `cyskalyr::fast` function outside their domain; every length from 0 to 67 at four offsets, canaries after the outputs, in place; a fast result does not depend on the lane or the length |
 | `cyskalyr_kernel_parity_regression` | 4 | every batch kernel on **every tier the machine can run**, forced in turn with `cysokl::setMaxCpuBackend`, against the one-element functions: 0 ulp, for every length from 0 to 67 plus 127 to 4099, five offsets, in place or not, on data with zeros of both signs, denormals, huge values, infinities and NaN; culling with points placed on the frustum planes; canaries after every output and exact-size inputs; digests of the expected results; dispatch follows CySokl; four threads running kernels while the tier is switched **Jalon 7:** the same kernels with `KernelArithmetic::Fused` against their fused formulas written with `std::fma` (0 ulp on the tiers that have a fused multiply-add, the exact results on the others), a digest, and a bound on the distance to the exact results **Jalon 8:** `intersectAabbs` and `overlapAabbs` against `intersect(RaySlabs, Aabb)` and `overlaps(Aabb, Aabb)`, 0 ulp, for every length, through the public functions (inline up to 64 boxes) **and** through the kernel of every tier; rays parallel to faces they start on, arbitrary and special values, empty boxes, boxes touching the query box; canaries after the entry distances and the masks **Jalon 9:** `cullSpheresAndCones` against `overlaps(frustum, sphere) && !facesAway(...)` in exact mode and against the same formula written with `std::fma` in fused mode, with clusters placed exactly on the edge of their cone; `boundsOfPoints` and `maxDistanceSquared` against a loop, with NaN, infinities and zeros of both signs in the data **Jalon 10:** `translatePoints` against the addition, in place or not; (Jalon 12) `boundsOfPointRanges` against a reference written without the library and against the two single-cloud functions; (Jalon 14) the two culling kernels on records of four floats in three layouts, the visibility mask as bytes and as a list, and the bounds of clouds that hold a signalling NaN or infinities of both signs |
 | `cyskalyr_kernel_symbols` | 4 | object files of `src/kernels/`: each exports only its table accessor; no fused multiply-add instruction; 256-bit registers only in the AVX2 / AVX-512 units, 512-bit only in the AVX-512 unit **Jalon 7:** fused multiply-add instructions required in the three fused units (`Kernels*Fma.cpp`), still forbidden in the exact ones |
 | `cyskalyr_no_exceptions_smoke` | 0 to 7 | the public API compiled with `-fno-exceptions -fno-rtti` / `/EHs-c- /GR-` |
@@ -1408,6 +1409,93 @@ shared, the range of the passes is given.
   under Linux (no measurement program is built in those configurations); whether other loops
   that widen f32 values to f64 at each turn (a `Mat3` to a `DMat3`: 6.2 ns with GCC against 2.1
   with Clang) meet the same vectoriser; Windows ARM64 beyond syntax; macOS.
+
+## Jalon 17 — 2026-12-03 (unreleased)
+
+The elementary functions over arrays of `batch/ArrayMath.h`: `sin`, `cos`, `sinCos`, `exp`,
+`exp2`, `log`, `log2` on f32 arrays, exact (the bits of the scalar function, on every tier) and
+`cyskalyr::fast::` (f32 polynomials, a bound in ulps). No earlier result changes.
+
+`python scripts/validate.py --wsl --no-publish`, then `python scripts/build_android.py --run-tests
+--measure --no-publish`: **every step passes** (17 configurations on Windows and Linux with 20
+tests each, install and consumer, 20 of 20 programs on the Android ARM64 device).
+
+| What | Reference | Result |
+|---|---|---|
+| exact functions, every tier forced | the scalar function, on 5.4 million inputs per function (every bit pattern by steps of 1021, dense ranges around 0, the multiples of π/2 and the limits of the domain, special values) | the same bits on every tier, NaN for NaN |
+| exact and fast, every length 0 to 70, every alignment, in place | the same function on whole arrays | the same bits; `sinCos` refuses the same array for the sines and the cosines |
+| fast functions, out of their domain | the scalar `cyskalyr::fast` function | the same bits (those lanes are computed by it) |
+| fast functions, in their domain | the exact function, in ulps of f32 | inside the bound on the test inputs: 1.5 ulp, 2 for `log2` |
+
+Every f32 of the domain, measured once on x86-64 outside the tests (the largest error in ulps
+against the f64 function rounded to f32):
+
+| | domain | without FMA | with FMA |
+|---|---|---|---|
+| `fast::sin` | \|x\| ≤ 8192 | 1.255 | 1.255 |
+| `fast::cos` | \|x\| ≤ 8192 | 1.247 | 1.248 |
+| `fast::exp` | \|x\| ≤ 86 | 0.990 | 1.010 |
+| `fast::exp2` | \|x\| ≤ 124 | 1.227 | 0.952 |
+| `fast::log` | FLT_MIN to FLT_MAX | 0.893 | 0.879 |
+| `fast::log2` | FLT_MIN to FLT_MAX | 1.941 | 1.029 |
+
+### Speed
+
+ns per element, 4096 elements per call. x86-64: AMD Ryzen 9 7900X with MSVC; ARM64: the Android
+device. "Loop" is the scalar function called on each element (for `fast::`, the C library).
+
+| | loop x86-64 | AVX2 | AVX-512 | loop ARM64 | NEON |
+|---|---|---|---|---|---|
+| `sin` | 13.3 | 1.65 | 1.52 | 17.3 | 10.9 |
+| `sinCos` | 13.7 | 2.01 | 1.78 | 19.4 | 11.8 |
+| `exp` | 10.7 | 1.83 | 1.35 | 23.6 | 11.3 |
+| `log` | 10.1 | 2.03 | 1.30 | 28.6 | 12.6 |
+| `log2` | 9.9 | 2.09 | 1.34 | 28.7 | 12.9 |
+| `fast::sin` | 3.16 | 0.61 | 0.45 | 10.4 | 5.2 |
+| `fast::sinCos` | 5.57 | 0.72 | 0.53 | 9.0 | 5.5 |
+| `fast::exp` | 1.93 | 0.26 | 0.18 | 4.5 | 2.2 |
+| `fast::exp2` | 29.6 | 0.20 | 0.12 | 4.2 | 1.6 |
+| `fast::log` | 2.60 | 0.48 | 0.28 | 4.5 | 3.5 |
+| `fast::log2` | 14.8 | 0.47 | 0.28 | 4.5 | 3.7 |
+
+`benchmarks/versus` (clang-cl, AVX-512, on a development package, ns per value): exact `sin`
+1.26, `exp` 1.39, `log` 1.38; `fast::sin` 0.35, `fast::exp` 0.18, `fast::log` 0.29; Eigen 0.28,
+0.20, 0.43; the deterministic `sin` of Jolt 0.82.
+
+### Findings worth knowing
+
+- **The exact functions are exact because they run the scalar algorithm in f64 lanes.** Each
+  element goes through the same operations as `cyskalyr::sin`, so its bits are those of the
+  scalar function by construction; the cost is that an AVX-512 register holds eight elements
+  and not sixteen. On the scalar tier one f64 lane was slower than the scalar function itself,
+  so that tier calls it.
+- **MSVC 19.4x produced a wrong sign in AVX-512 without `/EH`.** After the comparison that set
+  one `__mmask8`, the compiler copied another mask register over it (`kmovb k2, k1`), and the
+  sine of the elements in the tail of an array took the sign of another quadrant. Bisected to
+  `/EHs-c-` alone on a small program; the same code with `/EHsc` is correct. The kernels now keep
+  the quadrant as 0 or 1 values in f64 registers, not as masks held across several operations.
+- **The fast functions on the scalar tier are slower than the C library** (x0.3 to x0.6 on both
+  machines): the polynomials are written for lanes. That tier is chosen only on a processor
+  without SSE2 or NEON.
+- **`exp2f` and `log2f` of the Microsoft C library cost 29.6 and 14.8 ns**, against 1.9 and 2.6
+  for `expf` and `logf`; the array functions do not depend on them.
+- **The last two steps of the reduction by π/2 need TwoSum in f32.** Without it, `fast::sin`
+  reached 2.34 ulp near the multiples of π/2; grouping the two last pieces made it 3.7 near 0.
+- **Two sanitizer findings in the new kernels**, both fixed: GCC refused the AVX-512
+  `roundscale` intrinsic under `-Wsign-conversion` in unoptimised builds (truncation goes through
+  a conversion to int32 and back, exact on the range used), and UBSan reported the load of two
+  floats through a `double*` aligned on 4 bytes (now a 64-bit integer load).
+
+### What is verified, and what is not
+
+- Verified: everything above on MSVC, clang-cl, GCC, Clang (Linux) and NDK Clang, every exact
+  tier forced, with the SIMD layer and with the scalar fallback, under ASan, UBSan and TSan,
+  static and shared, through the installed package, and on the Android device (4 test cases,
+  14 243 checks).
+- Not verified: the exhaustive accuracy on ARM64 (measured on x86-64 only; the tests check the
+  bound on their inputs on the device); the speed with clang-cl and Clang under Linux beyond
+  `benchmarks/versus`; `benchmarks/versus/RESULTS.md` against a published package; Windows ARM64
+  beyond syntax; macOS.
 
 ## Exhaustive f32 sweep — 2026-11-29
 

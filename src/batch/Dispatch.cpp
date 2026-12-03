@@ -6,7 +6,11 @@
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #include "cyskalyr/batch/Dispatch.h"
 
+#include "cyskalyr/batch/ArrayMath.h"
 #include "cyskalyr/batch/Kernels.h"
+#include "cyskalyr/core/FastMath.h"
+#include "cyskalyr/core/Math.h"
+#include "cyskalyr/core/detail/MathTables.h"
 
 #include "../kernels/KernelTable.h"
 #include "../core/Insight.h"
@@ -163,6 +167,83 @@ struct Planes {
         planes.p[4 * i + 3] = frustum.planes[i].d;
     }
     return planes;
+}
+
+// The constants of the exact f32 elementary functions, for the array kernels (ArrayMath.inl).
+[[nodiscard]] constexpr kernels::ElementaryConstants makeElementaryConstants() noexcept {
+    namespace t = detail::tables;
+    kernels::ElementaryConstants c{};
+    c.twoOverPi = t::kTwoOverPiF64;
+    c.pio2[0] = t::kPio2_1;
+    c.pio2[1] = t::kPio2_2;
+    c.pio2[2] = t::kPio2_3;
+    for (usize i = 0; i < 6; ++i) {
+        c.sinCoefficients[i] = t::kSinCoefficients[i];
+        c.cosCoefficients[i] = t::kCosCoefficients[i];
+    }
+    c.invLn2 = t::kInvLn2F64;
+    c.ln2Hi = t::kLn2Hi;
+    c.ln2Lo = t::kLn2Lo;
+    for (usize i = 0; i < 12; ++i) {
+        c.expCoefficients[i] = t::kExpCoefficients[i];
+    }
+    for (usize i = 0; i < 13; ++i) {
+        c.logCoefficients[i] = t::kLogCoefficients[i];
+    }
+    c.ln2PairHi = t::kLn2PairHi;
+    c.ln2PairLo = t::kLn2PairLo;
+    c.invLn2PairHi = t::kInvLn2PairHi;
+    return c;
+}
+
+constexpr kernels::ElementaryConstants kElementary = makeElementaryConstants();
+
+// The scalar functions the array kernels hand their out-of-domain elements to.
+f32 scalarSin(f32 x) noexcept {
+    return cyskalyr::sin(x);
+}
+f32 scalarCos(f32 x) noexcept {
+    return cyskalyr::cos(x);
+}
+void scalarSinCos(f32 x, f32* sine, f32* cosine) noexcept {
+    const SinCos<f32> result = cyskalyr::sinCos(x);
+    *sine = result.sin;
+    *cosine = result.cos;
+}
+f32 scalarExp(f32 x) noexcept {
+    return cyskalyr::exp(x);
+}
+f32 scalarExp2(f32 x) noexcept {
+    return cyskalyr::exp2(x);
+}
+f32 scalarLog(f32 x) noexcept {
+    return cyskalyr::log(x);
+}
+f32 scalarLog2(f32 x) noexcept {
+    return cyskalyr::log2(x);
+}
+f32 fastSin(f32 x) noexcept {
+    return fast::sin(x);
+}
+f32 fastCos(f32 x) noexcept {
+    return fast::cos(x);
+}
+void fastSinCos(f32 x, f32* sine, f32* cosine) noexcept {
+    const SinCos<f32> result = fast::sinCos(x);
+    *sine = result.sin;
+    *cosine = result.cos;
+}
+f32 fastExp(f32 x) noexcept {
+    return fast::exp(x);
+}
+f32 fastExp2(f32 x) noexcept {
+    return fast::exp2(x);
+}
+f32 fastLog(f32 x) noexcept {
+    return fast::log(x);
+}
+f32 fastLog2(f32 x) noexcept {
+    return fast::log2(x);
 }
 
 [[nodiscard]] usize countBits(const u64* bits, usize count) noexcept {
@@ -445,6 +526,111 @@ void boundsOfPointRanges(const ConstVec3Soa& points, const u32* offsets, const u
     const f32 infinity = Constants<f32>::infinity;
     active().boundsOfPointRanges(points.x, points.y, points.z, offsets, counts, rangeCount, &infinity,
                                  reinterpret_cast<f32*>(outBoxes), outRadiusSquared);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Elementary functions over arrays
+// ---------------------------------------------------------------------------------------------------
+void sin(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/sin/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "sin: null array");
+    active().sinArray(kElementary, in, out, count, &scalarSin);
+}
+
+void cos(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/cos/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "cos: null array");
+    active().cosArray(kElementary, in, out, count, &scalarCos);
+}
+
+void sinCos(const f32* in, f32* sines, f32* cosines, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/sinCos/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && sines != nullptr && cosines != nullptr), "sinCos: null array");
+    CY_ASSERT_MSG(count == 0 || sines != cosines, "sinCos: sines and cosines must be different arrays");
+    active().sinCosArray(kElementary, in, sines, cosines, count, &scalarSinCos);
+}
+
+void exp(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/exp/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "exp: null array");
+    active().expArray(kElementary, in, out, count, &scalarExp);
+}
+
+void exp2(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/exp2/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "exp2: null array");
+    active().exp2Array(kElementary, in, out, count, &scalarExp2);
+}
+
+void log(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/log/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "log: null array");
+    active().logArray(kElementary, in, out, count, &scalarLog);
+}
+
+void log2(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/log2/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "log2: null array");
+    active().log2Array(kElementary, in, out, count, &scalarLog2);
+}
+
+// The fast variants run in the fused units where the CPU has them (a fused multiply-add per step).
+void fast::sin(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/fast::sin/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "fast::sin: null array");
+    active(KernelArithmetic::Fused).fastSinArray(in, out, count, &fastSin);
+}
+
+void fast::cos(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/fast::cos/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "fast::cos: null array");
+    active(KernelArithmetic::Fused).fastCosArray(in, out, count, &fastCos);
+}
+
+void fast::sinCos(const f32* in, f32* sines, f32* cosines, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/fast::sinCos/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && sines != nullptr && cosines != nullptr),
+                  "fast::sinCos: null array");
+    CY_ASSERT_MSG(count == 0 || sines != cosines, "fast::sinCos: sines and cosines must be different arrays");
+    active(KernelArithmetic::Fused).fastSinCosArray(in, sines, cosines, count, &fastSinCos);
+}
+
+void fast::exp(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/fast::exp/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "fast::exp: null array");
+    active(KernelArithmetic::Fused).fastExpArray(in, out, count, &fastExp);
+}
+
+void fast::exp2(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/fast::exp2/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "fast::exp2: null array");
+    active(KernelArithmetic::Fused).fastExp2Array(in, out, count, &fastExp2);
+}
+
+void fast::log(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/fast::log/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "fast::log: null array");
+    active(KernelArithmetic::Fused).fastLogArray(in, out, count, &fastLog);
+}
+
+void fast::log2(const f32* in, f32* out, usize count) noexcept {
+    CYSKALYR_TRACE_SCOPE("CySkalyr/fast::log2/Array");
+    CYSKALYR_TRACE_VALUE_SET(kBatchElements, count);
+    CY_ASSERT_MSG(count == 0 || (in != nullptr && out != nullptr), "fast::log2: null array");
+    active(KernelArithmetic::Fused).fastLog2Array(in, out, count, &fastLog2);
 }
 
 // ---------------------------------------------------------------------------------------------------

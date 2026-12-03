@@ -4,7 +4,7 @@ title: Opérations par lots
 description: Transformer des tableaux, convertir les positions et utiliser les masques de visibilité.
 section: CySkalyr
 order: 60
-sourceRevision: 1
+sourceRevision: 2
 parent: overview
 ---
 
@@ -46,3 +46,21 @@ rester valides et exempts d’accès concurrents incompatibles. Utilisez le [cal
 pour les résultats persistants ou rejoués. Les performances dépendent de la taille et du placement
 en mémoire ; alignez si possible les grands tampons par composante sur 64 octets. Pour quelques
 éléments, une opération inline peut éviter le coût de sélection indirecte.
+
+## Fonctions élémentaires sur des tableaux {#array-math}
+
+Incluez `cyskalyr/batch/ArrayMath.h` pour appliquer `sin`, `cos`, `sinCos`, `exp`, `exp2`, `log`
+ou `log2` à un tableau de `f32` :
+
+```cpp
+cyskalyr::sinCos(angles, sines, cosines, count);  // exact
+cyskalyr::fast::exp(levels, gains, count);        // rapide
+```
+
+Les surcharges exactes donnent à chaque élément les mêmes bits que la fonction scalaire, sur
+toutes les machines : une boucle sur `cyskalyr::sin(x)` peut devenir un seul appel sans changer
+les résultats. Les surcharges `cyskalyr::fast` sont plus rapides et précises à quelques ulps,
+mais leurs bits peuvent varier d’une machine à l’autre : réservez-les aux résultats qui ne sont
+pas reproduits ailleurs. Les éléments tels que NaN, les infinis ou les très grands angles
+reçoivent le résultat de la fonction scalaire. Une sortie peut être le tableau d’entrée ;
+`sines` et `cosines` doivent être des tableaux distincts.

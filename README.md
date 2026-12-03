@@ -68,7 +68,7 @@ covers integration, poses, geometry, SIMD arrays and large worlds.
 | `conventions/` | view matrices, reversed-depth projections, pixels and picking rays, conversions to glTF / Unity / Blender / Unreal frames |
 | `geom/` | `Aabb`, `Sphere`, `Plane`, `Ray`, `Segment`, `Triangle`, `Capsule`, `Obb`, `Frustum`, ray casts (also with a ray prepared for many boxes), closest points, swept sphere / capsule / box, cone of normals of a meshlet |
 | `lwc/` | world f64 to camera f32, conservative bounds, floating origin, 64-bit sector coordinates, `WorldRigidTransform` (the pose of a rigid body: f64 position, f32 rotation) |
-| `batch/` | array kernels (transforms, matrix products, camera-relative positions, frustum culling with or without a cone of normals, bounds of a cloud of points, one ray or one box against many boxes) with run-time dispatch; fused multiply-add on request, per call |
+| `batch/` | array kernels (transforms, matrix products, camera-relative positions, frustum culling with or without a cone of normals, bounds of a cloud of points, one ray or one box against many boxes) with run-time dispatch; fused multiply-add on request, per call; `sin` `cos` `sinCos` `exp` `exp2` `log` `log2` over arrays of f32, exact (the bits of the scalar functions) or `fast::` (a few ulps) |
 | `random/` | uniform, normal, exponential, directions, rotations, points in shapes, shuffle, weighted choice; stateless counter hash (the same in a shader), Halton |
 | `extra/` | `Color` / `Color8` (exact sRGB), `Half` floats, easing functions and splines |
 

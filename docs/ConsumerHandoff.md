@@ -119,6 +119,7 @@ picks one:
 |---|---|---|
 | Elementary functions | `cyskalyr::sin(x)` ... (`core/Math.h`) | `cyskalyr::fast::sin(x)` ... (`core/FastMath.h`) |
 | Batch kernels | `KernelArithmetic::Exact` | `KernelArithmetic::Fused` |
+| Elementary functions over arrays | `cyskalyr::sin(in, out, count)` ... (`batch/ArrayMath.h`) | `cyskalyr::fast::sin(in, out, count)` ... |
 | Same bits on every machine | yes | no (the C library, or a fused multiply-add) |
 | Same at compile time and run time | yes | no for `fast::` (a constant gets the exact value) |
 | Cost | 1.2 to 8 times the fast one (elementary functions) | the speed of the platform |
@@ -187,6 +188,24 @@ transformPoints(model, localPositions, worldPositions, count);
   the renderer, not of the engine. `fusedKernelsAvailable()` is worth logging next to
   `activeKernelBackend()`. Contract and measured gain:
   [SimdAndDeterminism.md](SimdAndDeterminism.md), section 7.
+
+### Elementary functions over arrays
+
+```cpp
+#include <cyskalyr/batch/ArrayMath.h>
+cyskalyr::sinCos(angles, sines, cosines, count);    // the bits of cyskalyr::sinCos, element by element
+cyskalyr::fast::exp(levels, gains, count);          // a few ulps, for what is only heard or drawn
+```
+
+- `sin`, `cos`, `sinCos`, `exp`, `exp2`, `log`, `log2` on f32 arrays, with the same dispatch as
+  the kernels above. The exact ones give each element the bits of the scalar function: a loop
+  over `cyskalyr::sin(x)` can become one call without changing any result (3 to 8 times faster
+  with AVX-512, 2 to 5 with AVX2).
+- The `fast::` ones run in f32 lanes with a fused multiply-add where the CPU has one: a few ulps
+  (bounds in `batch/ArrayMath.h`), and results that may differ between machines. Same rule as
+  `fast::` and `Fused`: never in what another machine must reproduce.
+- Out-of-domain elements (NaN, infinities, large angles, results that overflow) get the scalar
+  function's result; outputs may be the inputs.
 
 ### Picking and screen positions
 

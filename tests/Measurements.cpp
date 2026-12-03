@@ -367,6 +367,91 @@ void measureElementaryFunctions() {
         "pow", positive64, [](f64 v) { return cyskalyr::pow(v, 2.4); }, [](f64 v) { return cyskalyr::fast::pow(v, 2.4); });
 }
 
+/// The array functions (batch/ArrayMath.h) against the loop over the scalar function they reproduce.
+void measureArrayFunctions() {
+    header("Elementary functions over arrays (batch/ArrayMath.h): same bits as the scalar loop");
+    constexpr usize kCount = 4096;
+    cysokl::Pcg32 rng(17);
+    std::vector<f32> angles(kCount), small(kCount), positive(kCount), out(kCount), out2(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        angles[i] = rng.rangeFloat(-20.0f, 20.0f);
+        small[i] = rng.rangeFloat(-10.0f, 10.0f);
+        positive[i] = rng.rangeFloat(0.01f, 100.0f);
+    }
+    std::printf("  ns per element, %zu elements per call; (xN) = speed-up over the loop of the scalar function\n",
+                kCount);
+    const auto unary = [&](const char* name, const std::vector<f32>& in, auto scalar, auto array) {
+        compare(
+            name, kCount,
+            [&] {
+                for (usize i = 0; i < kCount; ++i) {
+                    out[i] = scalar(in[i]);
+                }
+                sink(out[kCount - 1]);
+            },
+            [&] {
+                array(in.data(), out.data(), kCount);
+                sink(out[kCount - 1]);
+            });
+    };
+    unary("sin", angles, [](f32 v) { return cyskalyr::sin(v); },
+          [](const f32* i, f32* o, usize n) { cyskalyr::sin(i, o, n); });
+    unary("cos", angles, [](f32 v) { return cyskalyr::cos(v); },
+          [](const f32* i, f32* o, usize n) { cyskalyr::cos(i, o, n); });
+    compare(
+        "sinCos", kCount,
+        [&] {
+            for (usize i = 0; i < kCount; ++i) {
+                const SinCos<f32> sc = cyskalyr::sinCos(angles[i]);
+                out[i] = sc.sin;
+                out2[i] = sc.cos;
+            }
+            sink(out[kCount - 1] + out2[kCount - 1]);
+        },
+        [&] {
+            cyskalyr::sinCos(angles.data(), out.data(), out2.data(), kCount);
+            sink(out[kCount - 1] + out2[kCount - 1]);
+        });
+    unary("exp", small, [](f32 v) { return cyskalyr::exp(v); },
+          [](const f32* i, f32* o, usize n) { cyskalyr::exp(i, o, n); });
+    unary("exp2", small, [](f32 v) { return cyskalyr::exp2(v); },
+          [](const f32* i, f32* o, usize n) { cyskalyr::exp2(i, o, n); });
+    unary("log", positive, [](f32 v) { return cyskalyr::log(v); },
+          [](const f32* i, f32* o, usize n) { cyskalyr::log(i, o, n); });
+    unary("log2", positive, [](f32 v) { return cyskalyr::log2(v); },
+          [](const f32* i, f32* o, usize n) { cyskalyr::log2(i, o, n); });
+
+    header("Fast elementary functions over arrays (cyskalyr::fast::, a few ulps)");
+    std::printf("  ns per element; loop = the scalar cyskalyr::fast function (the C library), and the fused\n"
+                "  multiply-add on the tiers that have one\n");
+    unary("fast::sin", angles, [](f32 v) { return fast::sin(v); },
+          [](const f32* i, f32* o, usize n) { fast::sin(i, o, n); });
+    unary("fast::cos", angles, [](f32 v) { return fast::cos(v); },
+          [](const f32* i, f32* o, usize n) { fast::cos(i, o, n); });
+    compare(
+        "fast::sinCos", kCount,
+        [&] {
+            for (usize i = 0; i < kCount; ++i) {
+                const SinCos<f32> sc = fast::sinCos(angles[i]);
+                out[i] = sc.sin;
+                out2[i] = sc.cos;
+            }
+            sink(out[kCount - 1] + out2[kCount - 1]);
+        },
+        [&] {
+            fast::sinCos(angles.data(), out.data(), out2.data(), kCount);
+            sink(out[kCount - 1] + out2[kCount - 1]);
+        });
+    unary("fast::exp", small, [](f32 v) { return fast::exp(v); },
+          [](const f32* i, f32* o, usize n) { fast::exp(i, o, n); });
+    unary("fast::exp2", small, [](f32 v) { return fast::exp2(v); },
+          [](const f32* i, f32* o, usize n) { fast::exp2(i, o, n); });
+    unary("fast::log", positive, [](f32 v) { return fast::log(v); },
+          [](const f32* i, f32* o, usize n) { fast::log(i, o, n); });
+    unary("fast::log2", positive, [](f32 v) { return fast::log2(v); },
+          [](const f32* i, f32* o, usize n) { fast::log2(i, o, n); });
+}
+
 void measureInlineTypes() {
     header("Inline types (128-bit SIMD where available)");
     std::printf("  inline backend: %s\n", simd::toString(simd::kInlineBackend));
@@ -1276,7 +1361,7 @@ int run(int argc, char** argv) {
     };
     const Section sections[] = {
         {"kernels", &measureKernels},        {"fused", &measureFusedArithmetic},
-        {"layout", &measureLayoutSensitivity}, {"elementary", &measureElementaryFunctions},
+        {"layout", &measureLayoutSensitivity}, {"elementary", &measureElementaryFunctions}, {"arrays", &measureArrayFunctions},
         {"inline", &measureInlineTypes},     {"engine", &measureEngineTools},
         {"physics", &measurePhysicsTools},   {"clusters", &measureClusterTools},
         {"rounding", &measureIntegerRounding}, {"records", &measureRecordCulling},

@@ -433,6 +433,26 @@ choisit, appel par appel :
   interface, formes de debug, ce qui n'est qu'affiché).
 * Toute fonction coûteuse ajoutée par la suite (bruit, noyaux d'animation…) suivra la même règle.
 
+### 4.13 Fonctions élémentaires sur des tableaux ✅ (ajout du jalon 17)
+Demande du 2026-12-03, après le comparatif `benchmarks/versus` : sur un tableau, `sin`, `exp` ou
+`log` exacts coûtaient 4 à 15 fois les bibliothèques qui calculent 4, 8 ou 16 valeurs à la fois.
+Les deux choix ci-dessous ont été laissés à l'agent (« je ne sais pas ce qui est le mieux ») et
+retenus sur sa recommandation.
+* **Forme** : des surcharges du nom scalaire, avec la même règle exact / rapide que 4.12 :
+  `cyskalyr::sin(in, out, count)` et `cyskalyr::fast::sin(in, out, count)`, déclarées dans
+  `batch/ArrayMath.h`. `sinCos(in, sines, cosines, count)` rend les deux d'une seule réduction.
+* **Exact** : chaque élément reçoit **les bits de la fonction scalaire** (`cyskalyr::sin(f32)`),
+  sur tous les paliers et à la compilation comme à l'exécution. Les fonctions f32 sont déjà
+  calculées en f64 avec `+ − ×` (et une division pour `log`) : le noyau fait les mêmes opérations
+  dans des voies f64 (2, 4 ou 8). Les éléments hors du domaine du noyau (|x| > 2^20 pour sin et
+  cos, NaN, infinis, débordements) sont confiés à la fonction scalaire elle-même.
+* **Rapide** : des polynômes en f32 (4, 8 ou 16 voies), avec FMA là où le palier l'a ; à quelques
+  valeurs représentables de l'exacte, mêmes valeurs spéciales ; les bits peuvent varier d'un
+  palier à l'autre (convention 4.12).
+* Tableaux : toute longueur, tout alignement, `out` peut être `in` ; pas d'autre recouvrement.
+* **Périmètre du jalon 17** : `sin`, `cos`, `sinCos`, `exp`, `exp2`, `log`, `log2`, en f32.
+  `tan`, `atan`, `atan2` et `pow` viendront après mesure ; f64 sur demande.
+
 ## 5. Spécifications techniques clés
 
 ### 5.1 `constexpr`
@@ -891,6 +911,27 @@ Ce que Cyphys a mesuré en mettant les poses rigides de la 0.9.0 dans ses chemin
   calculée entièrement en f64 ; le repère préparé une fois donne les bits du repère préparé à
   chaque appel ; aller-retour à 10 000 km ; `normalizedOr`), `RotationAndMatrixRegression.cpp`
   (`normalizedOr`), `Measurements.cpp` (section `poses`).
+
+### Jalon 17 — Fonctions élémentaires sur des tableaux (en cours)
+Demande du 2026-12-03 (convention 4.13). Le comparatif `benchmarks/versus` mesurait, pour 1024
+valeurs en AVX-512 : `sin` exact 3,9 ns par valeur contre 0,80 pour Jolt déterministe, `exp`
+exact 7,8 ns ; en rapide, 2,8 et 1,6 ns contre 0,24 et 0,17 pour Eigen. Un prototype en voies f64
+a donné 0,94 ns pour `sin` et 1,32 ns pour `exp`, avec les bits des fonctions scalaires sur
+50 millions d'entrées.
+* [x] `Wide.h` : opérations f64 (et masques) sur chaque palier ; opérations sur les bits f32 pour les
+  noyaux rapides.
+* [x] Noyaux exacts `sin`, `cos`, `sinCos`, `exp`, `exp2`, `log`, `log2` (voies f64), repli
+  scalaire par pointeur de fonction (utilisable sur place). Le palier scalaire appelle directement
+  la fonction scalaire (une seule voie f64 était plus lente qu'elle).
+* [x] Noyaux rapides (voies f32, FMA dans les unités fusionnées) : réduction de Cody-Waite exacte
+  par construction, deux dernières soustractions compensées (TwoSum), polynômes de Cephes.
+  Contrat : au plus 1,5 ulp, 2 ulp pour `log2` sans FMA ; mesuré sur chaque f32 du domaine.
+* [x] `batch/ArrayMath.h`, entrées dans `Dispatch.cpp`.
+* [x] **Validation** : chaque palier forcé donne les bits de la fonction scalaire (balayage de
+  tous les motifs de bits par pas, valeurs spéciales, queues, sur place) ; les versions rapides
+  restent dans leur borne et gardent les valeurs spéciales ; mesures ; `benchmarks/versus`
+  rejoué (fait sur un paquet de développement en clang-cl AVX-512, `RESULTS.md` à rejouer après
+  publication).
 
 ---
 

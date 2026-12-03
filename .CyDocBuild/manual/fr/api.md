@@ -4,7 +4,7 @@ title: Carte de l’API publique
 description: Trouver les en-têtes publics, erreurs, versions et règles de possession.
 section: CySkalyr
 order: 90
-sourceRevision: 1
+sourceRevision: 2
 parent: overview
 ---
 
@@ -22,7 +22,7 @@ fondation proviennent de CySokl.
 | `conventions/` | `Projection.h`, `Screen.h`, `CoordinateSystems.h` |
 | `geom/` | En-têtes des formes, `Intersections.h`, `Sweeps.h`, `NormalCone.h` |
 | `lwc/` | `WorldCoords.h`, `Sectors.h`, `WorldRigidTransform.h` |
-| `batch/` | `Kernels.h`, `Dispatch.h` |
+| `batch/` | `Kernels.h`, `ArrayMath.h`, `Dispatch.h` |
 | `random/` | `Distributions.h`, `Sequences.h` |
 | `extra/` | `Color.h`, `Half.h`, `Curves.h`, `Packing.h` |
 

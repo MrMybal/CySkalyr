@@ -4,7 +4,7 @@ title: Public API map
 description: Find public headers, errors, versions and ownership rules.
 section: CySkalyr
 order: 90
-revision: 1
+revision: 2
 parent: overview
 ---
 
@@ -22,7 +22,7 @@ come from CySokl.
 | `conventions/` | `Projection.h`, `Screen.h`, `CoordinateSystems.h` |
 | `geom/` | Shape headers, `Intersections.h`, `Sweeps.h`, `NormalCone.h` |
 | `lwc/` | `WorldCoords.h`, `Sectors.h`, `WorldRigidTransform.h` |
-| `batch/` | `Kernels.h`, `Dispatch.h` |
+| `batch/` | `Kernels.h`, `ArrayMath.h`, `Dispatch.h` |
 | `random/` | `Distributions.h`, `Sequences.h` |
 | `extra/` | `Color.h`, `Half.h`, `Curves.h`, `Packing.h` |
 

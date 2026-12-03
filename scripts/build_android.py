@@ -41,7 +41,8 @@ TEST_BINARIES = [
     "cyskalyr_engine_tools_regression",
     "cyskalyr_physics_tools_regression",
     "cyskalyr_migration_tools_regression",
-    "cyskalyr_random_and_extras_regression", "cyskalyr_kernel_parity_regression", "cyskalyr_no_exceptions_smoke",
+    "cyskalyr_random_and_extras_regression", "cyskalyr_kernel_parity_regression", "cyskalyr_array_math_regression",
+    "cyskalyr_no_exceptions_smoke",
     "cyskalyr_example_CameraAndCulling", "cyskalyr_example_TransformsAndConventions",
     "cyskalyr_example_DeterministicRandomAndCurves",
 ]
@@ -117,7 +118,9 @@ def build_consumer(staging: Path, cysokl_config_dir: Path, toolchain_args: list[
     if consumer_build.exists():
         shutil.rmtree(consumer_build)
     package_dir = next(staging.rglob("CySkalyrConfig.cmake")).parent
-    assert not list(staging.rglob("*cysokl*")), "CySokl must not be copied into the CySkalyr package"
+    # The manual's licence notices (share/doc/.../CySokl-MIT.txt) name CySokl; they are not a copy.
+    copied = [p for p in staging.rglob("*cysokl*") if p.relative_to(staging).parts[:2] != ("share", "doc")]
+    assert not copied, f"CySokl must not be copied into the CySkalyr package: {copied}"
     cmake = cy.tool("cmake", env)
     # The NDK toolchain restricts find_package to the sysroot: both packages are named directly.
     cy.run([cmake, "-S", str(ROOT / "tests" / "consumer"), "-B", str(consumer_build), "-DCMAKE_BUILD_TYPE=Release",

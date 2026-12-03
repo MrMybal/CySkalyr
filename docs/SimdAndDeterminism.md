@@ -122,6 +122,23 @@ is the exact function.
   default, fast where the caller says so, never implicitly. No build option turns it on globally.
 - `sqrt` has no fast variant: the exact one is already the hardware instruction.
 
+### Over arrays (`batch/ArrayMath.h`)
+
+`sin`, `cos`, `sinCos`, `exp`, `exp2`, `log`, `log2` also take arrays of f32, in both families.
+
+- **Exact**: the f32 functions compute in f64 with additions, subtractions, multiplications (and
+  one division for the logarithms) before one rounding to f32. Those operations are the same in
+  a SIMD lane: the kernels evaluate the scalar algorithm in 2, 4 or 8 f64 lanes, in the same order,
+  and each element gets the bits of the scalar function on every tier (no fused multiply-add,
+  not even in the fused units). Elements outside a kernel's domain (|x| > 2^20 for the
+  trigonometric functions, NaN, infinities, results that over- or underflow) are computed by the
+  scalar function itself.
+- **Fast** (`cyskalyr::fast::`): f32 lanes (4, 8 or 16), short polynomials (Cephes), the
+  argument reduction exact by construction (Cody-Waite pieces whose products with the quotient
+  are exact, the last two subtractions compensated), and a fused multiply-add in the fused units.
+  The bound in ulps is measured on every f32 of each kernel's domain, with and without the fused
+  multiply-add; outside the domain, the scalar `cyskalyr::fast` function (the C library).
+
 ## 4. Tolerances
 
 | Family | Tolerance | How it is verified |

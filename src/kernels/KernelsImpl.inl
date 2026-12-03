@@ -932,12 +932,21 @@ void translatePointsSoa(const float* x, const float* y, const float* z, const fl
     translateStream(z, offset[2], outZ, count);
 }
 
+// ---------------------------------------------------------------------------------------------------
+// Elementary functions over arrays
+// ---------------------------------------------------------------------------------------------------
+#include "ArrayMath.inl"
+
 constexpr KernelTable kTable = {
     &transformPoints,          &transformVectors, &transformPointsSoa, &transformVectorsSoa,
     &transformPointsToClip,    &multiplyMat4,     &multiplyMat3x4,     &worldToCameraRelative,
     &worldToCameraRelativeSoa, &cullAabbs,        &cullSpheres,        &intersectAabbs,
     &overlapAabbs,             &cullSpheresAndCones, &boundsOfPoints,  &maxDistanceSquared,
     &translatePointsSoa,       &boundsOfPointRanges, &cullSphereRecords, &cullSphereAndConeRecords,
+    &sinArray,                 &cosArray,         &sinCosArray,        &expArray,
+    &exp2Array,                &logArray,         &log2Array,          &fastSinArray,
+    &fastCosArray,             &fastSinCosArray,  &fastExpArray,       &fastExp2Array,
+    &fastLogArray,             &fastLog2Array,
 };
 
 } // namespace

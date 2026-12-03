@@ -242,10 +242,14 @@ if(CYSKALYR_PROPAGATE_FP_CONTRACT)
     # The inline functions of the public headers are compiled by the consumer: without this flag
     # GCC / Clang fuse a * b + c into an FMA wherever the target has one (always on ARM64), and the
     # results stop being identical across machines. It is the only option CySkalyr propagates.
-    target_compile_options(cyskalyr INTERFACE
-        $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:GNU,AppleClang>>:-ffp-contract=off>
-        $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:Clang>,$<NOT:$<BOOL:${MSVC}>>>:-ffp-contract=off>
-        $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:Clang>,$<BOOL:${MSVC}>>:/clang:-ffp-contract=off>)
+    # The spelling depends on the consumer's compiler driver (cmake/CySkalyrFpContract.cmake): it is
+    # set here for the build tree only, and by the installed CySkalyrConfig.cmake in the consumer's
+    # own project for the installed package.
+    include(cmake/CySkalyrFpContract.cmake)
+    cyskalyr_fp_contract_options(_cyskalyr_fp_contract)
+    foreach(_option IN LISTS _cyskalyr_fp_contract)
+        target_compile_options(cyskalyr INTERFACE $<BUILD_INTERFACE:${_option}>)
+    endforeach()
 endif()
 set_target_properties(cyskalyr PROPERTIES
     EXPORT_NAME CySkalyr
@@ -460,6 +464,7 @@ if(CYSKALYR_INSTALL)
     install(FILES
         "${CMAKE_CURRENT_BINARY_DIR}/CySkalyrConfig.cmake"
         "${CMAKE_CURRENT_BINARY_DIR}/CySkalyrConfigVersion.cmake"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CySkalyrFpContract.cmake"
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/CySkalyr
     )
     install(FILES LICENSE README.md README.fr.md VERSION.md DESTINATION ${CMAKE_INSTALL_DOCDIR} OPTIONAL)

@@ -150,7 +150,13 @@ run.
   purely arithmetic helpers cannot (like any hand-written `nan + 1`).
 - **clang-cl contracts by default**: with `/arch:AVX2`, clang-cl fuses `a * b + c` even under
   `/fp:precise`, and ignores `-ffp-contract=off` unless it is spelled `/clang:-ffp-contract=off`
-  (the form CySkalyr uses and propagates). MSVC's `/fp:precise` does not contract.
+  (the form CySkalyr uses and propagates). MSVC's `/fp:precise` does not contract. The
+  spelling depends on the *consumer's* compiler, so the installed `CySkalyrConfig.cmake` chooses
+  it in the consumer's project (`cmake/CySkalyrFpContract.cmake`). Up to 0.10.0 it was chosen when
+  CySkalyr was configured, and a clang-cl consumer of a package built by another compiler received
+  `-ffp-contract=off`, ignored it and contracted under `/arch:AVX2` (found by
+  `benchmarks/versus`). `scripts/validate.py` now configures the consumer with every compiler
+  of the host, checks the option in its compile command and runs it built for AVX2 + FMA.
 - **clang-cl and RTTI**: `/GR-` only removes the RTTI data; `/clang:-fno-rtti` is needed to
   disable the feature.
 - **The C library is not always right**: MSVC's f64 `pow` is off by up to 36 000 ulps when the

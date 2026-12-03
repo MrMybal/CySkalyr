@@ -49,7 +49,8 @@ Installed tree:
 
 `CySkalyr::CySkalyr` propagates: the include directory, `cxx_std_20`, `CySokl::CySokl`, the
 definition `CYSKALYR_SHARED` when built shared, and **one compile option**:
-`-ffp-contract=off` for GCC / Clang (`/clang:-ffp-contract=off` for clang-cl). See section 3.
+`-ffp-contract=off` for GCC / Clang (`/clang:-ffp-contract=off` for clang-cl), chosen for your
+compiler when your project calls `find_package(CySkalyr)`. See section 3.
 
 ### One copy per process
 

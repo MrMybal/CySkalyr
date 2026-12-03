@@ -13,6 +13,15 @@ a breaking change.
   the application owns capture sessions. Disabled builds require no tracing SDK.
 - Capture example, static/shared integration checks and bilingual tracing guide generated
   with CyDoc 0.2.0. Math APIs and numerical results remain unchanged.
+- **Package fix: no FMA contraction for clang-cl consumers.** The no-contraction option was
+  spelled for the compiler that configured CySkalyr (`${MSVC}` expanded into the exported
+  target), so a clang-cl consumer of a package built by clang++, GCC or MSVC received
+  `-ffp-contract=off`, which clang-cl ignores: under `/arch:AVX2` it fused `a * b + c` in the
+  inline functions (`dot`, `cross`, `normalize`, `inverse`...), whose bits then differed from
+  every other build. The installed `CySkalyrConfig.cmake` now spells the option for the
+  consumer's compiler (`cmake/CySkalyrFpContract.cmake`, installed with it), and
+  `scripts/validate.py` checks the consumer with every compiler of the host, built for AVX2 + FMA.
+  Found by the comparison benchmark `benchmarks/versus`.
 
 ## 0.10.0 — world poses at their former cost, poses in a frame
 

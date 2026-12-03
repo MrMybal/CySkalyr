@@ -31,8 +31,9 @@ Exceptions, by design:
 ### What the consumer must do
 
 The inline functions of the public headers are compiled with the **consumer's** flags.
-`CySkalyr::CySkalyr` propagates `-ffp-contract=off` to GCC and Clang (the only option it
-propagates; disable with `CYSKALYR_PROPAGATE_FP_CONTRACT=OFF`). Do not compile code that calls
+`CySkalyr::CySkalyr` propagates `-ffp-contract=off` to GCC and Clang, `/clang:-ffp-contract=off`
+to clang-cl (the only option it propagates; disable with `CYSKALYR_PROPAGATE_FP_CONTRACT=OFF`).
+The spelling is chosen for the consumer's compiler by the installed `CySkalyrConfig.cmake`. Do not compile code that calls
 CySkalyr with fast-math. `cyskalyr::floatEnvironmentIsStrict()` (in `core/Approx.h`) probes the
 flags of the translation unit that calls it; `cyskalyr::libraryFloatEnvironmentIsStrict()` does
 the same for the compiled library. Both are checked by the tests and by the package consumer test.

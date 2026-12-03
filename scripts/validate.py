@@ -189,6 +189,58 @@ def run_config(cfg: dict, env: dict[str, str]) -> None:
         cy.run([str(exe), "--quick"], env)
 
 
+def cpu_runs_avx2_fma() -> bool:
+    """True when this machine runs code built for x86-64-v3 (AVX2 + FMA)."""
+    if platform.machine().lower() not in ("amd64", "x86_64"):
+        return False
+    if platform.system() == "Windows":
+        import ctypes
+        return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))  # PF_AVX2_INSTRUCTIONS_AVAILABLE
+    if platform.system() == "Linux":
+        flags = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace").split()
+        return "avx2" in flags and "fma" in flags
+    return False
+
+
+def consume_with_every_compiler(env: dict[str, str], prefix: Path, cysokl: Path) -> None:
+    """The no-contraction option of the package is spelled for the CONSUMER's compiler driver:
+    configures the consumer with each compiler of this host, checks the option in its compile
+    command, and, where the CPU allows, builds it for AVX2 + FMA and runs it (its
+    floatEnvironmentIsStrict() check fails if the option was lost)."""
+    host = platform.system().lower()
+    if host == "windows":
+        compilers = {"cl": None, "clang-cl": "/clang:-ffp-contract=off", "clang++": "-ffp-contract=off"}
+        fma_flags = {"cl": "/arch:AVX2", "clang-cl": "/arch:AVX2", "clang++": "-march=x86-64-v3"}
+    else:
+        compilers = {"g++": "-ffp-contract=off", "clang++": "-ffp-contract=off"}
+        fma_flags = {"g++": "-march=x86-64-v3", "clang++": "-march=x86-64-v3"}
+    run_fma = cpu_runs_avx2_fma()
+    cmake = cy.tool("cmake", env)
+    for compiler, expected in compilers.items():
+        if not cy.has_tool(compiler, env):
+            continue
+        build_dir = ROOT / "build" / "validate" / f"consumer-{compiler.replace('+', 'x')}-{host}"
+        if build_dir.exists():
+            shutil.rmtree(build_dir)
+        cmd = [cmake, "-S", str(ROOT / "tests" / "consumer"), "-B", str(build_dir),
+               f"-DCMAKE_PREFIX_PATH={prefix.as_posix()};{cysokl.as_posix()}", "-DCMAKE_BUILD_TYPE=Release",
+               f"-DCMAKE_CXX_COMPILER={compiler}", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", *cy.generator_args(env)]
+        if run_fma:
+            cmd.append(f"-DCMAKE_CXX_FLAGS={fma_flags[compiler]}")
+        cy.run(cmd, env)
+        commands = json.loads((build_dir / "compile_commands.json").read_text(encoding="utf-8"))
+        line = next(c["command"] for c in commands if c["file"].endswith("main.cpp"))
+        found = [flag for flag in ("/clang:-ffp-contract=off", "-ffp-contract=off")
+                 if re.search(r"(^|\s)" + re.escape(flag) + r"(\s|$)", line)]
+        assert found == ([expected] if expected else []), \
+            f"{compiler}: expected {expected or 'no -ffp-contract option'}, compile command has {found}:\n{line}"
+        if run_fma:
+            cy.run([cmake, "--build", str(build_dir), "--config", "Release"], env)
+            exe = next(p for p in build_dir.rglob("cyskalyr_consumer*") if p.suffix in ("", ".exe") and p.is_file())
+            cy.run([str(exe), "--expect-static"], env)
+        cy.log(f"consumer built by {compiler}: {expected or 'no option'}" + (" (AVX2 + FMA, run)" if run_fma else ""))
+
+
 def install_and_consume(env: dict[str, str], prefix: Path, shared: bool = False) -> None:
     """Installs the package into `prefix` (a staging directory, emptied first) and builds the
     consumer project against it."""
@@ -205,7 +257,9 @@ def install_and_consume(env: dict[str, str], prefix: Path, shared: bool = False)
     assert config is not None, "CySkalyrConfig.cmake not installed"
     assert (prefix / "include" / "cyskalyr" / "CySkalyr.h").exists(), "headers not installed"
     assert not list((prefix / "include").rglob("*.cpp")), "sources leaked into the install tree"
-    assert not list(prefix.rglob("cysokl*")), "CySokl must not be copied into the CySkalyr package"
+    # The manual's licence notices (share/doc/.../CySokl-MIT.txt) name CySokl; they are not a copy.
+    copied = [p for p in prefix.rglob("cysokl*") if p.relative_to(prefix).parts[:2] != ("share", "doc")]
+    assert not copied, f"CySokl must not be copied into the CySkalyr package: {copied}"
     if shared:
         libs = [p for p in prefix.rglob("*")
                 if p.is_file() and re.search(r"cyskalyr\w*\.(dll|so(\.[0-9]+)*|dylib)$", p.name)]
@@ -232,6 +286,8 @@ def install_and_consume(env: dict[str, str], prefix: Path, shared: bool = False)
         key = cy.path_key(run_env)
         run_env[key] = os.pathsep.join([str(prefix / "bin"), str(cysokl / "bin"), run_env.get(key, "")])
     cy.run([str(exe), "--expect-shared" if shared else "--expect-static"], run_env)
+    if not shared:
+        consume_with_every_compiler(env, prefix, cysokl)
     cy.log(f"installed package OK: {config.parent}")
 
 

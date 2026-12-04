@@ -58,7 +58,7 @@ compilé pour le socle SSE2 obtient le repli `a * b + c`. Deux usages :
 ## Fichiers et options de noyaux : rien ne change
 
 Depuis `2c30d13`, aucun fichier de noyau n'a été ajouté, renommé ou retiré, et aucune option n'a
-changé. La table de la fiche est exacte pour `17a21f2` comme pour la révision à importer.
+changé. La table de la fiche est exacte pour `c59c98b` comme pour la révision à importer.
 
 Une précision : `src/kernels/KernelsScalar.cpp` manque à la table. Il se compile avec les options
 du module, sur toutes les plateformes. `src/kernels/KernelTable.h`, `Wide.h`, `KernelsImpl.inl`

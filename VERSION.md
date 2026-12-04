@@ -6,7 +6,14 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
-## Unreleased
+## 0.11.0 — functions over arrays, faster with the same bits, Cyngine's build conditions
+
+Requires CySokl 0.3. **No result of 0.10.0 changes**: every exact function gives the same bits
+(the regression digests are those of 0.10.0, and 29 groups of functions were compared with
+0.10.0 on two million inputs each, with Clang 23, clang-cl 23 and GCC 13, for SSE2 and for
+AVX2 + FMA). New: elementary functions over arrays (`batch/ArrayMath.h`), more
+`cyskalyr::fast` variants. The shared library exports new symbols: its SOVERSION is 0.11. A
+consumer that asks for `find_package(CySkalyr 0.6)` to `0.10` accepts 0.11.0.
 
 - **Jalon 21: Cyngine's build conditions.** **No result
   changes** (the same bits as `2c30d13`, the revision Cyngine copied, on 29 groups of functions

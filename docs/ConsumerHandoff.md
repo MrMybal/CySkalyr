@@ -1,6 +1,6 @@
 # Consumer handoff — Cyngine Core
 
-Contract offered by **CySkalyr 0.10.0** to the layer built on top of it. Everything listed here is
+Contract offered by **CySkalyr 0.11.0** to the layer built on top of it. Everything listed here is
 implemented, tested (see [Validation.md](Validation.md)) and installed by
 `cmake --install <build> --prefix <prefix>`.
 
@@ -9,7 +9,7 @@ implemented, tested (see [Validation.md](Validation.md)) and installed by
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySkalyr 0.10 CONFIG REQUIRED)    # finds CySokl 0.3 itself (find_dependency)
+find_package(CySkalyr 0.11 CONFIG REQUIRED)    # finds CySokl 0.3 itself (find_dependency)
 target_link_libraries(CyngineCore PUBLIC CySkalyr::CySkalyr)
 ```
 
@@ -42,7 +42,7 @@ Installed tree:
 ```text
 <prefix>/include/cyskalyr/...                      public headers
 <prefix>/lib/cyskalyr.lib | libcyskalyr.a          (cyskalyrd.lib / libcyskalyrd.a in Debug)
-<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.10 shared build only
+<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.11 shared build only
 <prefix>/lib/cmake/CySkalyr/CySkalyrConfig.cmake   + CySkalyrConfigVersion.cmake, CySkalyrTargets*.cmake
 <prefix>/share/doc/CySkalyr/LICENSE, README.md
 ```
@@ -616,7 +616,7 @@ anything that must replay.
   `MAJOR.MINOR`.
 - `linkedVersion() == kCySkalyrVersion` checks headers against the linked library;
   `builtAgainstCySoklVersion()` tells which CySokl the library was built with.
-- Frozen within 0.10: the conventions of section 2, the layouts and sizes of the public types,
+- Frozen within 0.11: the conventions of section 2, the layouts and sizes of the public types,
   the `MathError` values, the stable type names, and **the bits of every result** (a change of
   result is a breaking change and bumps the minor version).
 

@@ -9,7 +9,7 @@ contient ce fichier.
 | | Révision |
 |---|---|
 | CySkalyr copié par le moteur | `2c30d13366d9b5f9f54db968ce4d67941b7a07c0` (0.10.0) |
-| CySkalyr à importer | le commit qui contient ce fichier (version toujours 0.10.0, jalons 17 à 21 non publiés) |
+| CySkalyr à importer | le commit qui contient ce fichier : version 0.11.0 (jalons 17 à 21) |
 | CySokl, contre lequel tout est validé | `2648905ac0d0e5c8a8139c1c43a048971232db11` (0.3.0) ; CySkalyr demande désormais `find_package(CySokl 0.3)` |
 | CyInsightLib (seulement si la trace est active) | `fc67532b4e4d4a848820e537b594ccb003ef3895` (0.1.0), inchangé |
 

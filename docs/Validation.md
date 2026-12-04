@@ -1411,7 +1411,7 @@ shared, the range of the passes is given.
   that widen f32 values to f64 at each turn (a `Mat3` to a `DMat3`: 6.2 ns with GCC against 2.1
   with Clang) meet the same vectoriser; Windows ARM64 beyond syntax; macOS.
 
-## Jalon 17 — 2026-12-03 (unreleased)
+## Jalon 17 — 2026-12-03 (version 0.11.0)
 
 The elementary functions over arrays of `batch/ArrayMath.h`: `sin`, `cos`, `sinCos`, `exp`,
 `exp2`, `log`, `log2` on f32 arrays, exact (the bits of the scalar function, on every tier) and
@@ -1498,7 +1498,7 @@ device. "Loop" is the scalar function called on each element (for `fast::`, the 
   `benchmarks/versus`; `benchmarks/versus/RESULTS.md` against a published package; Windows ARM64
   beyond syntax; macOS.
 
-## Jalon 18 — 2026-12-03 (unreleased)
+## Jalon 18 — 2026-12-03 (version 0.11.0)
 
 Faster with the same bits, and fast variants of the rotation operations (convention 4.14 of the
 execution plan). **No exact result changes**: every digest of the regression tests is the one of
@@ -1579,7 +1579,7 @@ brackets): `exp` 9.03 (23.6), `log` 8.65 (28.6), `log2` 10.4 (28.7), `sin` 12.2 
   digests and the pinned cases); `pow` on all pairs (2^32 random pairs and the bound);
   `benchmarks/versus/RESULTS.md` against a published package; Windows ARM64 beyond syntax; macOS.
 
-## Jalon 21 — 2026-12-04 (unreleased)
+## Jalon 21 — 2026-12-04 (version 0.11.0)
 
 Cyngine's handoff (`CyngineCore/docs/libraries/handoff/CySkalyr.md`): build and test under the
 engine's conditions, against CySokl `2648905` (0.3.0). **No result changes**: the same bits as
@@ -1631,7 +1631,7 @@ selected at run time), against the same CySokl 0.3.0, run alternately on an idle
 Not verified: unity builds (the kernel files are excluded from grouping; the three other files
 were not tried grouped); the trace-on tiers (`--cyinsight-source`).
 
-## Jalon 20 — 2026-12-04 (unreleased)
+## Jalon 20 — 2026-12-04 (version 0.11.0)
 
 The gaps left by Jalon 19: `atan2` and `quat.toMatrix` under Linux, `quat.mul`, `quat.rotate`,
 `fast::cos`, `fast::normalize`, `mat4.inverse`, `mat4.mulVec4`, `vec3.cross`. **No exact result
@@ -1703,7 +1703,7 @@ interleaved runs (Windows, clang-cl) and of five (Linux, Clang 18, WSL).
   MSVC with `/arch:AVX2` (compiled in the matrix without it: the unfused path); Windows ARM64
   beyond syntax; macOS.
 
-## Jalon 19 — 2026-12-04 (unreleased)
+## Jalon 19 — 2026-12-04 (version 0.11.0)
 
 The last gaps of Jalon 18 behind another library: `atan2` and `slerp` exact, `quat.toMatrix`, and
 the fast functions over arrays. **No exact result changes**: every digest of the regression

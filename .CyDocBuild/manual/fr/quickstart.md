@@ -41,7 +41,7 @@ de [traçage CyInsightLib](doc:tracing).
 Ajoutez les deux préfixes installés au `CMAKE_PREFIX_PATH` de votre application :
 
 ```cmake
-find_package(CySkalyr 0.10 CONFIG REQUIRED)
+find_package(CySkalyr 0.11 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr)
 ```
 

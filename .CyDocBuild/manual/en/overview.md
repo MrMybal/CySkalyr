@@ -7,7 +7,7 @@ order: 0
 revision: 2
 ---
 
-CySkalyr 0.10.0 is a C++20 mathematics library for engine developers. It supplies vectors,
+CySkalyr 0.11.0 is a C++20 mathematics library for engine developers. It supplies vectors,
 rotations, matrices, geometric queries, large world coordinates and SIMD array operations.
 Its required library dependency is CySokl 0.3 or later. Normal math builds use no allocation,
 exceptions or RTTI. Optional [CyInsightLib tracing](doc:tracing) records compiled batch operations.
@@ -37,7 +37,8 @@ Matrices multiply column vectors and `parent * local` applies the local transfor
 
 ## Version and compatibility {#version}
 
-During the 0.x series, a minor version may change the API, ABI or result bits. Version 0.10.0
-changes two results introduced in 0.9.0: world rigid bounds and the f64 local-point transform.
+During the 0.x series, a minor version may change the API, ABI or result bits. Version 0.11.0
+changes no result of 0.10.0; it requires CySokl 0.3 and adds elementary functions over arrays and
+fast variants of the rotation operations.
 Read the [version history](https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md) before updating.
 See [platform limits](doc:troubleshooting#platforms) and [licenses](doc:licenses).

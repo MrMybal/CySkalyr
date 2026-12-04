@@ -7,7 +7,7 @@ order: 0
 sourceRevision: 2
 ---
 
-CySkalyr 0.10.0 est une bibliothèque mathématique C++20 pour les développeurs de moteurs.
+CySkalyr 0.11.0 est une bibliothèque mathématique C++20 pour les développeurs de moteurs.
 Elle fournit vecteurs, rotations, matrices, requêtes géométriques, coordonnées de grands mondes
 et opérations SIMD sur des tableaux. Sa dépendance de bibliothèque requise est CySokl 0.3 ou
 ultérieur. Les calculs normaux n’utilisent ni allocation, ni exception, ni RTTI. Le
@@ -40,6 +40,6 @@ applique d’abord la transformation locale.
 ## Version et compatibilité {#version}
 
 Pendant la série 0.x, une version mineure peut modifier API, ABI ou bits des résultats. La
-version 0.10.0 change deux résultats introduits en 0.9.0 : les bornes rigides mondiales et la
-transformation d’un point local f64. Consultez l’[historique des versions](https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md)
+version 0.11.0 ne change aucun résultat de la 0.10.0 ; elle demande CySokl 0.3 et ajoute les
+fonctions élémentaires sur des tableaux et des variantes rapides des rotations. Consultez l’[historique des versions](https://github.com/MrMybal/CySkalyr/blob/main/VERSION.md)
 avant une mise à jour, les [limites des plateformes](doc:troubleshooting#platforms) et les [licences](doc:licenses).

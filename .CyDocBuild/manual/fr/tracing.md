@@ -45,7 +45,7 @@ puis activez l’option de traçage de chaque bibliothèque. Avec des paquets in
 leurs préfixes et celui du runtime commun à `CMAKE_PREFIX_PATH` :
 
 ```cmake
-find_package(CySkalyr 0.10 CONFIG REQUIRED)
+find_package(CySkalyr 0.11 CONFIG REQUIRED)
 find_package(CyInsightLib 0.1.0 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr CyInsightLib::CyInsightLib)
 ```

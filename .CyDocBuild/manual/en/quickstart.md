@@ -38,7 +38,7 @@ For application and batch timing, enable the optional [CyInsightLib tracing inte
 Add both installed prefixes to your application's `CMAKE_PREFIX_PATH`:
 
 ```cmake
-find_package(CySkalyr 0.10 CONFIG REQUIRED)
+find_package(CySkalyr 0.11 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr)
 ```
 

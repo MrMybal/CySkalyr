@@ -17,8 +17,8 @@ CySokl et ne recherche ni ne télécharge CyInsightLib. Pour compiler une biblio
 python scripts/build.py --trace --build-dir build/trace --install-prefix build/install-trace
 ```
 
-Cette commande recherche un paquet partagé CyInsightLib 0.1.0 ou récupère la révision
-`fc67532b4e4d4a848820e537b594ccb003ef3895` depuis son dépôt. Pour compiler hors ligne, ajoutez
+Cette commande recherche un paquet partagé CyInsightLib 0.1.1 ou récupère la révision
+`bc844721f2c1be0d037cc506be4f7d0d921329a4` depuis son dépôt. Pour compiler hors ligne, ajoutez
 `--cyinsight-prefix <préfixe-installé> --no-trace-fetch`, ou
 `--cyinsight-source <sources-de-la-révision-figée>`. `--cysokl-prefix` sélectionne un paquet
 CySokl existant. Ajoutez `--shared` pour utiliser CySokl et CySkalyr en bibliothèques partagées.
@@ -46,7 +46,7 @@ leurs préfixes et celui du runtime commun à `CMAKE_PREFIX_PATH` :
 
 ```cmake
 find_package(CySkalyr 0.11 CONFIG REQUIRED)
-find_package(CyInsightLib 0.1.0 CONFIG REQUIRED)
+find_package(CyInsightLib 0.1.1 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr CyInsightLib::CyInsightLib)
 ```
 

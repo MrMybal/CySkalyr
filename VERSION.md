@@ -6,6 +6,19 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## 0.11.1 — dependency update
+
+Patch release: no interface change, **no result changes**, same SOVERSION 0.11.
+
+- Requires CySokl 0.3.1 (`find_package(CySokl 0.3.1)`, validated with CySokl `b9a4545`), which
+  itself moved to CyInsightLib 0.1.1. `core/Config.h` and the build scripts reject an older
+  CySokl, patch number included.
+- Optional tracing pins CyInsightLib 0.1.1 (tag `v0.1.1`, commit `bc84472`: script functions,
+  explicit scopes and coroutine tracks) and requires 0.1.1 from an installed package. CySkalyr's
+  batch instrumentation uses it as is; default builds still have no dependency.
+- `scripts/test_insight.py` passes against both, fetching CyInsightLib from GitHub: static-off
+  (23 tests), static-on and shared-on (32 tests each), with the same result digest.
+
 ## 0.11.0 — functions over arrays, faster with the same bits, Cyngine's build conditions
 
 Requires CySokl 0.3. **No result of 0.10.0 changes**: every exact function gives the same bits

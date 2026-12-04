@@ -11,7 +11,7 @@ parent: overview
 ## Prérequis {#requirements}
 
 Utilisez un compilateur C++20 et CMake 3.24+. Les scripts requièrent Python 3.10+ et emploient
-Ninja lorsqu’il est disponible. Installez CySokl 0.3+ ou placez son dépôt à côté de CySkalyr.
+Ninja lorsqu’il est disponible. Installez CySokl 0.3.1+ ou placez son dépôt à côté de CySkalyr.
 Sous Windows, les scripts chargent au besoin l’environnement développeur de Visual Studio 2022.
 
 ## Compiler les sources {#build}

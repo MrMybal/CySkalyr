@@ -3,12 +3,12 @@
 include(CMakeFindDependencyMacro)
 # The foundation dependency. The CySokl flavour (static / shared) must be the one CySkalyr was
 # built against: one CySokl copy per process.
-find_dependency(CySokl 0.3 CONFIG)
+find_dependency(CySokl 0.3.1 CONFIG)
 
 set(CySkalyr_TRACE_ENABLED @CYSKALYR_TRACE@)
 if(CySkalyr_TRACE_ENABLED)
     if(NOT TARGET CyInsightLib::CyInsightLib)
-        find_dependency(CyInsightLib 0.1.0 CONFIG)
+        find_dependency(CyInsightLib 0.1.1 CONFIG)
     endif()
     if(NOT TARGET CyInsightLib::Headers)
         set(CySkalyr_FOUND FALSE)

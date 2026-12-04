@@ -13,7 +13,7 @@ from pathlib import Path
 import build
 
 ROOT = Path(__file__).resolve().parent.parent
-REVISION = "fc67532b4e4d4a848820e537b594ccb003ef3895"
+REVISION = "bc844721f2c1be0d037cc506be4f7d0d921329a4"
 
 
 def run(command: list[str], env: dict[str, str], log: Path, cwd: Path = ROOT) -> str:

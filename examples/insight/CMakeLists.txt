@@ -4,12 +4,12 @@ include(../../cmake/MsvcNinja.cmake)
 
 option(CYSKALYR_TRACE "Trace both the application and CySkalyr" ON)
 option(CYSKALYR_INSIGHT_INSTALLED "Consume an installed CySkalyr package instead of its source" OFF)
-find_package(CyInsightLib 0.1.0 CONFIG QUIET)
+find_package(CyInsightLib 0.1.1 CONFIG QUIET)
 if(NOT TARGET CyInsightLib::CyInsightLib)
     include(FetchContent)
     FetchContent_Declare(CyInsightLib
         GIT_REPOSITORY https://github.com/MrMybal/CyInsightLib.git
-        GIT_TAG fc67532b4e4d4a848820e537b594ccb003ef3895
+        GIT_TAG bc844721f2c1be0d037cc506be4f7d0d921329a4
         GIT_SUBMODULES "")
     function(provide_cyinsightlib)
         set(BUILD_SHARED_LIBS ON)
@@ -25,7 +25,7 @@ endif()
 # One application-owned switch and shared runtime for all participating modules.
 set(CYSKALYR_INSTALL OFF)
 enable_testing()
-find_package(CySokl 0.2 CONFIG REQUIRED)
+find_package(CySokl 0.3.1 CONFIG REQUIRED)
 if(CYSKALYR_INSIGHT_INSTALLED)
     find_package(CySkalyr 0.10 CONFIG REQUIRED)
     if((CYSKALYR_TRACE AND NOT CySkalyr_TRACE_ENABLED) OR

@@ -35,7 +35,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REQUIRED_CYSOKL = (0, 3)
+REQUIRED_CYSOKL = (0, 3, 1)
+REQUIRED_CYSOKL_TEXT = ".".join(map(str, REQUIRED_CYSOKL))
 
 
 def log(message: str) -> None:
@@ -156,8 +157,8 @@ def cysokl_prefix(env: dict[str, str], *, config: str, compiler: str | None = No
     if explicit:
         prefix = Path(explicit).resolve()
         version = installed_package_version(prefix)
-        if version is None or version[:2] < REQUIRED_CYSOKL:
-            raise SystemExit(f"error: no CySokl >= {REQUIRED_CYSOKL[0]}.{REQUIRED_CYSOKL[1]} package in {prefix}")
+        if version is None or version < REQUIRED_CYSOKL:
+            raise SystemExit(f"error: no CySokl >= {REQUIRED_CYSOKL_TEXT} package in {prefix}")
         return prefix
 
     source_dir = cysokl_source_dir(source)
@@ -169,7 +170,7 @@ def cysokl_prefix(env: dict[str, str], *, config: str, compiler: str | None = No
         name = "install" if windows else f"install-{_host_tag()}"
         preinstalled = source_dir / "build" / (name + ("-shared" if shared else ""))
         version = installed_package_version(preinstalled) if preinstalled.exists() else None
-        if version is not None and version[:2] >= REQUIRED_CYSOKL:
+        if version is not None and version >= REQUIRED_CYSOKL:
             return preinstalled
 
     cysokl_config = config if (debug_crt or asan or tsan) else "Release"
@@ -201,9 +202,9 @@ def cysokl_prefix(env: dict[str, str], *, config: str, compiler: str | None = No
     run([cmake, "--build", str(variant_dir / "build"), "--config", cysokl_config, "--parallel"], env)
     run([cmake, "--install", str(variant_dir / "build"), "--config", cysokl_config, "--prefix", str(prefix)], env)
     version = installed_package_version(prefix)
-    if version is None or version[:2] < REQUIRED_CYSOKL:
+    if version is None or version < REQUIRED_CYSOKL:
         raise SystemExit(f"error: the CySokl sources in {source_dir} are older than "
-                         f"{REQUIRED_CYSOKL[0]}.{REQUIRED_CYSOKL[1]}")
+                         f"{REQUIRED_CYSOKL_TEXT}")
     stamp.write_text(fingerprint + "\n", encoding="utf-8")
     return prefix
 

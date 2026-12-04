@@ -20,8 +20,8 @@
 
 #include <concepts>
 
-#if CYSOKL_VERSION < 20000
-#error "CySkalyr requires CySokl 0.2.0 or newer"
+#if CYSOKL_VERSION < 30001
+#error "CySkalyr requires CySokl 0.3.1 or newer"
 #endif
 
 /// CYSKALYR_SHARED is defined (and propagated to consumers by the CySkalyr::CySkalyr target) when

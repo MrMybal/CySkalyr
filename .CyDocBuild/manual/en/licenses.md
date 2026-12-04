@@ -19,8 +19,8 @@ The software is provided without warranty. The complete terms are included as
 
 | Library / source | License / text | Use / scope |
 | --- | --- | --- |
-| [CySokl 0.3+](https://github.com/MrMybal/CySokl) | [MIT notice](assets/notices/CySokl-MIT.txt) | Required first-party C++ foundation; installed separately, not vendored. |
-| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT notice](assets/notices/CyInsightLib-MIT.txt) | Optional shared runtime for `CYSKALYR_TRACE=ON`; one runtime per application. |
+| [CySokl 0.3.1+](https://github.com/MrMybal/CySokl) | [MIT notice](assets/notices/CySokl-MIT.txt) | Required first-party C++ foundation; installed separately, not vendored. |
+| [CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib) | [MIT notice](assets/notices/CyInsightLib-MIT.txt) | Optional shared runtime for `CYSKALYR_TRACE=ON`; one runtime per application. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT notice](assets/notices/CyDoc-MIT.txt) | This documentation reader and generation tools; not a CySkalyr runtime dependency. |
 
 The C++ library has no other third-party library dependency. CyDoc's Markdown/highlighting and

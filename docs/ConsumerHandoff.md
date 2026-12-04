@@ -1,6 +1,6 @@
 # Consumer handoff — Cyngine Core
 
-Contract offered by **CySkalyr 0.11.0** to the layer built on top of it. Everything listed here is
+Contract offered by **CySkalyr 0.11.1** to the layer built on top of it. Everything listed here is
 implemented, tested (see [Validation.md](Validation.md)) and installed by
 `cmake --install <build> --prefix <prefix>`.
 
@@ -9,7 +9,7 @@ implemented, tested (see [Validation.md](Validation.md)) and installed by
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySkalyr 0.11 CONFIG REQUIRED)    # finds CySokl 0.3 itself (find_dependency)
+find_package(CySkalyr 0.11 CONFIG REQUIRED)    # finds CySokl 0.3.1 itself (find_dependency)
 target_link_libraries(CyngineCore PUBLIC CySkalyr::CySkalyr)
 ```
 
@@ -35,7 +35,7 @@ libraries by their plain name from the `lib/<abi>` directory of the application)
 
 On Android the NDK toolchain restricts `find_package` to its sysroot: name both packages,
 `-DCySkalyr_DIR=<prefix>/lib/cmake/CySkalyr -DCySokl_DIR=<cysokl prefix>/lib/cmake/CySokl`, and
-keep one flavour per process (a shared CySkalyr goes with a shared CySokl 0.3, API level 28).
+keep one flavour per process (a shared CySkalyr goes with a shared CySokl 0.3.1, API level 28).
 
 Installed tree:
 

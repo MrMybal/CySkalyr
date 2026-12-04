@@ -92,7 +92,7 @@ def android_cysokl(env: dict[str, str], toolchain_args: list[str], abi: str, sha
     suffix = f"{abi}-shared" if shared else abi
     preinstalled = source_dir / "build" / f"install-android-{suffix}"
     version = cy.installed_package_version(preinstalled) if preinstalled.exists() else None
-    if version is not None and version[:2] >= cy.REQUIRED_CYSOKL:
+    if version is not None and version >= cy.REQUIRED_CYSOKL:
         return preinstalled
     variant_dir = ROOT / "build" / "deps" / f"cysokl-android-{suffix}"
     prefix = variant_dir / "prefix"

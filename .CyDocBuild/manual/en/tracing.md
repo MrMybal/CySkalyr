@@ -17,8 +17,8 @@ resolve or download CyInsightLib. To build an instrumented library:
 python scripts/build.py --trace --build-dir build/trace --install-prefix build/install-trace
 ```
 
-This resolves a shared CyInsightLib 0.1.0 package, or fetches revision
-`fc67532b4e4d4a848820e537b594ccb003ef3895` from its repository. For an offline build, pass
+This resolves a shared CyInsightLib 0.1.1 package, or fetches revision
+`bc844721f2c1be0d037cc506be4f7d0d921329a4` from its repository. For an offline build, pass
 `--cyinsight-prefix <installed-prefix> --no-trace-fetch`, or
 `--cyinsight-source <checkout-of-the-pinned-revision>`. `--cysokl-prefix` selects an existing
 CySokl package. Add `--shared` when using shared CySokl and CySkalyr.
@@ -45,7 +45,7 @@ common runtime's prefix in `CMAKE_PREFIX_PATH`:
 
 ```cmake
 find_package(CySkalyr 0.11 CONFIG REQUIRED)
-find_package(CyInsightLib 0.1.0 CONFIG REQUIRED)
+find_package(CyInsightLib 0.1.1 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr CyInsightLib::CyInsightLib)
 ```
 

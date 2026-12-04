@@ -11,7 +11,7 @@ parent: overview
 ## Requirements {#requirements}
 
 Use a C++20 compiler and CMake 3.24+. The helper scripts require Python 3.10+ and use Ninja
-when available. Install CySokl 0.3+ or place its checkout next to CySkalyr. Windows scripts
+when available. Install CySokl 0.3.1+ or place its checkout next to CySkalyr. Windows scripts
 load the Visual Studio 2022 developer environment automatically when needed.
 
 ## Build from source {#build}

@@ -6,7 +6,7 @@ CySkalyr is the mathematics layer of the Cyngine ecosystem:
 CySokl (foundation: types, CPU detection, hashing, errors)  ->  CySkalyr (maths)  ->  Cyngine Core
 ```
 
-Normal math builds depend only on CySokl 0.3. Optional `CYSKALYR_TRACE` instrumentation uses
+Normal math builds depend only on CySokl 0.3.1. Optional `CYSKALYR_TRACE` instrumentation uses
 one application-wide shared CyInsightLib runtime; see the [tracing guide](../.CyDocBuild/manual/en/tracing.md).
 This document describes how the library is
 organised and why; the conventions it implements are in [Conventions.md](Conventions.md), the

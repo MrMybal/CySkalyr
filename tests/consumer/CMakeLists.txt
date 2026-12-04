@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 project(CySkalyrConsumer LANGUAGES CXX)
 include(../../cmake/MsvcNinja.cmake)
 
-find_package(CySkalyr 0.11 CONFIG REQUIRED) # finds CySokl 0.3 through find_dependency
+find_package(CySkalyr 0.11 CONFIG REQUIRED) # finds CySokl 0.3.1 through find_dependency
 if(NOT TARGET CySkalyr::CySkalyr OR NOT TARGET CySokl::CySokl)
     message(FATAL_ERROR "CySkalyr::CySkalyr / CySokl::CySokl targets missing from the installed package")
 endif()

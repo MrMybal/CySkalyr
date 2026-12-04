@@ -1,7 +1,7 @@
 # CyInsightLib capture application
 
-This standalone application exercises CySkalyr and CyInsightLib 0.1.0 at revision
-`fc67532b4e4d4a848820e537b594ccb003ef3895`, following the upstream
+This standalone application exercises CySkalyr and CyInsightLib 0.1.1 at revision
+`bc844721f2c1be0d037cc506be4f7d0d921329a4`, following the upstream
 [integration guide](https://github.com/MrMybal/CyInsightLib/blob/main/docs/Integration.md).
 CyInsightLib is MIT licensed and remains an external dependency.
 

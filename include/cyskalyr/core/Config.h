@@ -45,8 +45,14 @@
 
 /// The compiled library's profiling mode, exported by CySkalyr::CySkalyr.
 /// Inline/constexpr mathematics remain uninstrumented in both modes.
+/// When not defined (a build that compiles the sources itself, as Cyngine does), it follows
+/// CYINSIGHTLIB_ENABLED: the trace is on or off for the whole build.
 #ifndef CYSKALYR_TRACE_ENABLED
+#if defined(CYINSIGHTLIB_ENABLED)
+#define CYSKALYR_TRACE_ENABLED CYINSIGHTLIB_ENABLED
+#else
 #define CYSKALYR_TRACE_ENABLED 0
+#endif
 #endif
 
 namespace cyskalyr {

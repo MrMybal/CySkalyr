@@ -82,6 +82,14 @@ FMA = re.compile(r"\bvf(n?m)(add|sub)(132|213|231)?[ps][sd]\b|\bfmadd\b|\bfmsub\
                  re.IGNORECASE)
 
 
+def is_llvm_bitcode(obj: Path) -> bool:
+    """An object compiled with -flto / -flto=thin holds LLVM bitcode, not machine code: its
+    symbols can be listed (llvm-nm), but there is nothing to disassemble before the link."""
+    with obj.open("rb") as f:
+        magic = f.read(4)
+    return magic in (b"BC\xc0\xde", b"\xde\xc0\x17\x0b")
+
+
 def check_machine_code(disassembler: str, tool: str, obj: Path, tier: str, x86: bool) -> list[str]:
     if tool == "dumpbin":
         cmd = [disassembler, "/NOLOGO", "/DISASM", str(obj)]
@@ -118,6 +126,7 @@ def main() -> int:
 
     checked = 0
     fused_units = 0
+    bitcode_units = 0
     failures: list[str] = []
     # Neon is alone in its family: its presence tells the objects are not x86.
     x86 = not any(KERNEL_OBJECT.match(Path(n).name) and "Neon" in Path(n).name for n in args.objects)
@@ -144,7 +153,9 @@ def main() -> int:
         extra = [s for s in own if s not in accessors]
         if extra:
             failures.append(f"{obj.name}: more than the table accessor is exported: {extra}")
-        if args.disassembler:
+        if args.disassembler and is_llvm_bitcode(obj):
+            bitcode_units += 1
+        elif args.disassembler:
             failures += check_machine_code(args.disassembler, args.tool, obj, tier, x86)
         checked += 1
         print(f"  {obj.name}: {len(symbols)} external definition(s), accessor {accessors[0] if accessors else '-'}")
@@ -157,8 +168,13 @@ def main() -> int:
     for failure in failures:
         print("ERROR: " + failure, file=sys.stderr)
     if not failures:
-        print(f"[check_kernel_symbols] OK ({checked} kernel object files"
-              f"{', machine code checked' if args.disassembler else ''})")
+        if bitcode_units:
+            code = f", LLVM bitcode (link-time optimisation): machine code not checked in {bitcode_units}"
+        elif args.disassembler:
+            code = ", machine code checked"
+        else:
+            code = ""
+        print(f"[check_kernel_symbols] OK ({checked} kernel object files{code})")
     return 1 if failures else 0
 
 

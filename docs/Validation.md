@@ -11,6 +11,7 @@ python scripts/validate.py --wsl --no-publish # check everything, leave the offi
 python scripts/validate.py --wsl --publish-only   # later: publish what that run checked
 python scripts/build_android.py --run-tests   # Android ARM64: cross-build, then run on the connected device
 python scripts/build.py --measurements        # also builds cyskalyr_measurements (run it from the build directory)
+python scripts/validate_cyngine.py --wsl      # Cyngine's Clang 23.1.7 and its four tiers, Windows and Linux (docs/BuildManifest.md)
 ctest --test-dir build/validate/<name>        # a single configuration, already built
 ```
 
@@ -1577,6 +1578,58 @@ brackets): `exp` 9.03 (23.6), `log` 8.65 (28.6), `log2` 10.4 (28.7), `sin` 12.2 
 - Not verified: the exhaustive bit identity on ARM64 (checked on x86-64; the device runs the
   digests and the pinned cases); `pow` on all pairs (2^32 random pairs and the bound);
   `benchmarks/versus/RESULTS.md` against a published package; Windows ARM64 beyond syntax; macOS.
+
+## Jalon 21 — 2026-12-04 (unreleased)
+
+Cyngine's handoff (`CyngineCore/docs/libraries/handoff/CySkalyr.md`): build and test under the
+engine's conditions, against CySokl `2648905` (0.3.0). **No result changes**: the same bits as
+`2c30d13`, the revision Cyngine copied.
+
+| What | Result |
+|---|---|
+| Starting point, before any change | CySokl 0.3.0 (clean tree, `2648905`); the Windows and Linux matrix had already run against it (same source fingerprint in `build/deps`); Android rebuilt CySokl 0.3.0 into `build/deps` and passed. |
+| Bits against `2c30d13` (program outside the repository, 29 groups of exact functions, two million inputs each, half of them random bit patterns: sin, cos, tan, sinCos, atan, atan2, asin, acos, exp, exp2, log, log2, log10, log1p, tanh, pow, sqrt, rsqrt, cbrt, f64 trigonometry, Vec3, Quat products, rotations, slerp, nlerp, axis-angle, Mat3 / Mat4 from quaternions, Mat4 products and inverse, Mat3 inverse, Transform composition, DVec3 / DQuat) | The same digests in all 12 builds: clang-cl 23.1.7 on Windows, Clang 23.1.7 and GCC 13 on Linux, each for SSE2 alone and for AVX2 + FMA (`/arch:AVX2 -mfma`, `-march=x86-64-v3`), old and new headers. Windows and Linux agree. |
+| `python scripts/validate_cyngine.py --wsl` (Clang 23.1.7, the engine's toolchain files, CySokl compiled for each tier) | Debug, Development, Test, Shipping on Windows and on Linux: 22 of 22 tests in each of the 8. |
+| `python scripts/validate.py --wsl --no-publish` | Every step passes (17 configurations, install and consumer, Windows ARM64 syntax check). |
+| `python scripts/build_android.py --run-tests --measure --no-publish`, then `--shared` | 20 of 20 and 19 of 19 programs on the Quest 3, against CySokl 0.3.0. |
+
+Found on the way:
+
+- The first Shipping run failed `cyskalyr_kernel_symbols`: with ThinLTO the object files are LLVM
+  bitcode, which `llvm-objdump` cannot disassemble. The script now checks only the symbols of
+  bitcode objects.
+- Measured in the engine's conditions (headers compiled for SSE2 alone), `sinCos(f32)` had become
+  slower than before Jalon 18: 10.6 ns against 6.0. Its two short kernels, each with its own
+  reduction, only win where the target fuses; Clang also paired them in two f64 lanes, which
+  made it worse. It now takes them only when `CYSKALYR_SCALAR_FMA` is 1: 6.0 ns with SSE2 alone,
+  4.6 with AVX2 + FMA (5.6 before). Same bits.
+
+`cyskalyr_measurements` of `2c30d13` and of this tree, both built with the engine's clang-cl
+23.1.7 (Release, `/O2`, no `/arch`: the inline functions compiled for SSE2, the batch kernels
+selected at run time), against the same CySokl 0.3.0, run alternately on an idle AMD Ryzen 9
+7900X, best of four runs, ns per call:
+
+| Function | 2c30d13 | Now | |
+|---|---|---|---|
+| `exp` (f32) | 9.00 | 2.58 | x3.5 |
+| `exp2` (f32) | 13.60 | 2.45 | x5.6 |
+| `log` (f32) | 10.23 | 2.67 | x3.8 |
+| `log2` (f32) | 10.91 | 3.34 | x3.3 |
+| `pow` (f32) | 28.92 | 7.42 | x3.9 |
+| `sin` (f32) | 3.83 | 3.56 | x1.08 |
+| `cos` (f32) | 3.72 | 3.79 | x0.98 |
+| `atan2` (f32) | 4.75 | 4.60 | x1.03 |
+| `sinCos` (f32), arrays of 4096 values in [-100, 100] | 6.03 | 6.01 | x1.00 |
+| `inverse(Mat4)` | 9.38 | 6.55 | x1.43 |
+| `slerp(Quat, Quat)` | 30.94 | 15.32 | x2.0 |
+| `Transform -> Mat3x4` | 2.62 | 2.11 | x1.24 |
+| `normal` (random) | 21.62 | 14.42 | x1.50 |
+| `onUnitSphere` (random) | 13.59 | 12.37 | x1.10 |
+| `randomRotation` | 24.62 | 23.72 | x1.04 |
+| `Quat * Quat`, `rotate(Quat, Vec3)`, `Mat4 * Mat4`, `Transform * Transform`, the f64 functions, `tan`, `asin`, `atan`, `cbrt`, `log10`, `log1p`, `tanh` | unchanged within 2 % | | |
+
+Not verified: unity builds (the kernel files are excluded from grouping; the three other files
+were not tried grouped); the trace-on tiers (`--cyinsight-source`).
 
 ## Jalon 20 — 2026-12-04 (unreleased)
 

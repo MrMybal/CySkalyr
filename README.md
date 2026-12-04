@@ -87,7 +87,7 @@ displays the HTML as source; open the reader from your local checkout.
 ## Source, build and required libraries
 
 Requirements: a **C++20** compiler, **CMake 3.24+**, **Python 3.10+** for helper scripts and
-[CySokl 0.2+](https://github.com/MrMybal/CySokl). Ninja is used when available.
+[CySokl 0.3+](https://github.com/MrMybal/CySokl). Ninja is used when available.
 
 ```sh
 git clone https://github.com/MrMybal/CySokl.git
@@ -151,7 +151,7 @@ See the [tracing guide](.CyDocBuild/manual/en/tracing.md) or the
 
 | Library · source | License · terms | Use / scope |
 | --- | --- | --- |
-| [CySokl 0.2+](https://github.com/MrMybal/CySokl) | [MIT](Documentation/DocData/assets/notices/CySokl-MIT.txt) | Required first-party C++ foundation; installed separately. |
+| [CySokl 0.3+](https://github.com/MrMybal/CySokl) | [MIT](Documentation/DocData/assets/notices/CySokl-MIT.txt) | Required first-party C++ foundation; installed separately. |
 | [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](Documentation/DocData/assets/notices/CyInsightLib-MIT.txt) | Optional shared runtime when `CYSKALYR_TRACE=ON`. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/assets/notices/CyDoc-MIT.txt) | Manual reader and generation; independent of the C++ runtime. |
 | [marked](https://github.com/markedjs/marked) | [MIT](Documentation/DocData/assets/notices/marked-LICENSE.md) | Build-time Markdown compilation only. |

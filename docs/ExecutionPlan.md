@@ -1,7 +1,7 @@
 # CySkalyr — Plan d'Architecture & Spécification Complète
 
 > **Document de référence & brief d'implémentation** de **CySkalyr**, la librairie de maths 3D/4D
-> SIMD de l'écosystème **Cyngine**, bâtie uniquement sur **CySokl 0.2**.
+> SIMD de l'écosystème **Cyngine**, bâtie uniquement sur **CySokl 0.3**.
 >
 > **État : conventions validées le 2026-11-29** (section 4, choix recommandés retenus tels quels).
 > L'implémentation a suivi la feuille de route de la section 6, jalon par jalon : **les jalons 0 à 7
@@ -38,7 +38,7 @@ Cyngine Core (modules, jobs, mémoire, scène, rendu...)
 * **Ne fait PAS** : aucune détection CPU, macro `CY_*`, primitif, PRNG ou conteneur redéfini
   (tout vient de CySokl) ; pas de physique, d'animation (courbes à clés, squelettes), de
   structures spatiales (BVH, octree), de science des couleurs avancée, de sérialisation.
-* **Dépendance unique** : `CySokl::CySokl` (`find_package(CySokl 0.2 CONFIG REQUIRED)`).
+* **Dépendance unique** : `CySokl::CySokl` (`find_package(CySokl 0.3 CONFIG REQUIRED)`).
   CySokl n'est jamais modifié depuis ce dépôt.
 
 ---
@@ -87,7 +87,7 @@ CySkalyr/
 ├── LICENSE, README.md, README.fr.md, VERSION.md
 ├── .clang-format, .gitignore, .gitattributes        # repris de CySokl
 ├── cmake/
-│   ├── CySkalyrConfig.cmake.in                      # find_dependency(CySokl 0.2)
+│   ├── CySkalyrConfig.cmake.in                      # find_dependency(CySokl 0.3)
 │   ├── CheckHeaderHygiene.cmake
 │   ├── KernelFlags.cmake                            # drapeaux par ISA, par fichier
 │   └── toolchains/
@@ -1050,6 +1050,33 @@ gardent leurs bits ; chaque chemin exact coûteux a une version rapide explicite
   contre l'inverse f64 rapportée au conditionnement) ; valeurs nulles et sous-normales de
   `fast::atan2` ; empreintes inchangées ; matrice complète, Android.
 
+### Jalon 21 — Les conditions de construction de Cyngine
+Demande du 2026-12-04 : la fiche du moteur (`CyngineCore/docs/libraries/handoff/CySkalyr.md`,
+fiche 2 sur 10, après CySokl). Le moteur copie les sources de CySkalyr et les compile lui-même
+avec Clang 23.1.7, `-ffp-contract=off -fno-fast-math`, dans quatre paliers, sans lire notre CMake.
+* [x] Point de départ : CySokl fini (`2648905`, 0.3.0, arbre propre) ; CySkalyr reconstruit
+  contre lui et toutes les suites repassées avant tout changement. Exigence relevée à
+  `find_package(CySokl 0.3)` (CMake, paquet installé, `build.py`).
+* [x] Bits : aucune fonction exacte ne change par rapport à `2c30d13`, la révision copiée par le
+  moteur (programme hors dépôt, 29 groupes de fonctions, deux millions d'entrées chacun :
+  empreintes identiques sous clang-cl 23, Clang 23 et GCC 13, pour SSE2 et pour AVX2 + FMA).
+* [x] La trace suit `CYINSIGHTLIB_ENABLED` quand `CYSKALYR_TRACE_ENABLED` n'est pas défini
+  (`core/Config.h`, la ligne que le moteur avait ajoutée) : l'import devient une copie pure.
+* [x] `CYSKALYR_CYNGINE_STRICT` et `CYSKALYR_CYNGINE_TIER` (comme CySokl) ; plus de
+  `/fp:precise` à côté de `/clang:-ffp-contract=off` sous clang-cl ; `-Wno-c2y-extensions` ;
+  `scripts/validate_cyngine.py` (les quatre paliers, Windows et WSL, CySokl compilé au même
+  palier dans `build/deps/`) ; `cyskalyr_kernel_symbols` avec `llvm-nm` / `llvm-objdump` quand
+  `dumpbin` manque.
+* [x] `docs/BuildManifest.md` : fichiers de noyaux et leurs options (inchangés depuis `2c30d13`),
+  définitions, dépendances, regroupement, fils et allocations, suites.
+* [x] Mesures avant et après dans les conditions du moteur (Clang 23.1.7, en-têtes compilés pour
+  SSE2 seul) : un recul trouvé et corrigé, `sinCos(f32)` (10,6 ns contre 6,0 : ses deux noyaux
+  courts, chacun avec sa réduction, ne gagnent qu'avec la FMA) ; il les prend désormais
+  seulement là où la cible fusionne (`CYSKALYR_SCALAR_FMA`), comme l'arc cosinus de `slerp`.
+  Mêmes bits. `cos(f32)` reste 4 à 6 % plus lent sur [-100, 100] (laissé tel quel).
+* [x] `cyskalyr_kernel_symbols` en Shipping : les objets ThinLTO sont du bitcode, seuls leurs
+  symboles sont vérifiés.
+
 ---
 
 ## 7. Consignes opérationnelles
@@ -1108,6 +1135,7 @@ gardent leurs bits ; chaque chemin exact coûteux a une version rapide explicite
 | Jalon 8 — hiérarchies de boîtes et articulations (Cyphys) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 9 — groupes de triangles (Cyprism) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 10 — manques relevés par les dix audits de migration | ✅ terminé le 2026-11-30 (blocs A et B, sauf les noyaux d'animation) : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 |
+| Jalon 21 — conditions de construction de Cyngine (Clang 23.1.7, quatre paliers), CySokl 0.3 | ✅ terminé le 2026-12-04 : quatre paliers Cyngine sous Windows et sous Linux (Clang 23.1.7, 22 tests sur 22 chacun) ; matrice entièrement verte (17 configurations, installation et consommateur) ; Android ARM64 sur appareil : 20 programmes sur 20 et 19 sur 19 contre CySokl 0.3.0 ; mêmes bits que `2c30d13` (12 constructions) ; `sinCos(f32)` en SSE2 seul ramené de 10,6 à 6,0 ns |
 | Jalon 20 — écarts restants : `atan2`, produits et rotation rapides, `fast::inverse` | ✅ terminé le 2026-12-04 : matrice entièrement verte (17 configurations, installation et consommateur) ; Android ARM64 sur appareil : 20 programmes sur 20 (19 sur 19 en partagé) ; empreintes inchangées ; `atan2` exact : mêmes bits sur environ 27 milliards de paires ; clang-cl AVX-512 : `atan2` 3,50 ns (rtm 3,86), `fast::atan2` 2,82, `fast::multiply(Quat)` 0,88 (Jolt 0,83), `fast::rotate` 1,11 (Jolt 1,14), `fast::inverse` 5,55 (Eigen 5,84) ; restent derrière : les formats (`Vec3` de 12 octets, `Mat3` de 36), `fast::cos` contre DirectXMath, sous Linux `fast::inverse` contre Jolt ; détail dans [Validation.md](Validation.md) |
 | Jalon 19 — derniers retards : `atan2`, `slerp`, `toMatrix`, fonctions rapides sur tableaux | ✅ terminé le 2026-12-04 : matrice entièrement verte (17 configurations, installation et consommateur) ; Android ARM64 sur appareil : 20 programmes sur 20 ; empreintes inchangées ; clang-cl AVX-512 : `atan2` 3,85 ns (rtm 3,91), `slerp` 10,3 (rtm 11,2), `toMatrix` 1,37 (Jolt 1,43), tableaux `fast::exp` 0,141 (Eigen 0,141), `fast::log` 0,20 (Eigen 0,34), `fast::sin` 0,216 (Eigen 0,189, à 1,15 ulp contre 1,50) ; sous Linux `atan2` et `toMatrix` restent derrière Jolt ; détail dans [Validation.md](Validation.md) |
 | Jalon 18 — plus vite à bits égaux, versions rapides des rotations | ✅ terminé le 2026-12-03 : matrice entièrement verte (17 configurations, installation et consommateur) ; Android ARM64 sur appareil : 20 programmes sur 20 ; empreintes inchangées ; `exp` exact 2,8 ns contre 8,3, `log` 2,6 contre 10,2, `pow` 11,0 contre 32,9, `slerp` 16,7 contre 32 (clang-cl, AVX-512) ; `fast::slerp` 6,3 ns ; détail dans [Validation.md](Validation.md) |

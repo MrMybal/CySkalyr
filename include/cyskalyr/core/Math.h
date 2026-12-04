@@ -913,8 +913,11 @@ template <Real T> [[nodiscard]] constexpr T rsqrt(T x) noexcept {
 
 /// sin(x) and cos(x) with a single argument reduction. Same values as sin() and cos().
 [[nodiscard]] constexpr SinCos<f32> sinCos(f32 x) noexcept {
+#if CYSKALYR_SCALAR_FMA
+    // The two short kernels of sin and cos, each with its own reduction: faster than the shared
+    // reduction below only where the target fuses (SSE2 alone: 10.6 ns against 6.0, Clang 23).
     const f64 wide = static_cast<f64>(x);
-    if (detail::inShortTrigDomain(wide)) { // the short kernels of sin and cos
+    if (detail::inShortTrigDomain(wide)) {
         const f64 s = detail::sinOfHalfTurns(detail::halfTurns<false>(wide));
         const f64 c = detail::sinOfHalfTurns(detail::halfTurns<true>(wide));
         if (detail::roundsToF32Safely(s, detail::kShortTrigMargin) &&
@@ -922,6 +925,7 @@ template <Real T> [[nodiscard]] constexpr T rsqrt(T x) noexcept {
             return {static_cast<f32>(s), static_cast<f32>(c)};
         }
     }
+#endif
     if (!isFinite(x)) {
         return {detail::kNaN32, detail::kNaN32};
     }

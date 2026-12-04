@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REQUIRED_CYSOKL = (0, 2)
+REQUIRED_CYSOKL = (0, 3)
 
 
 def log(message: str) -> None:

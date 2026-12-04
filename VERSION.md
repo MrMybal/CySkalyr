@@ -8,6 +8,24 @@ a breaking change.
 
 ## Unreleased
 
+- **Jalon 21: Cyngine's build conditions.** **No result
+  changes** (the same bits as `2c30d13`, the revision Cyngine copied, on 29 groups of functions
+  compiled with Clang 23, clang-cl 23 and GCC 13, for SSE2 and for AVX2 + FMA).
+  - Requires CySokl 0.3 (`find_package(CySokl 0.3)`, validated with CySokl `2648905`, 0.3.0).
+  - `CYSKALYR_TRACE_ENABLED` follows `CYINSIGHTLIB_ENABLED` when it is not defined
+    (`core/Config.h`): Cyngine imports the sources without editing them.
+  - `CYSKALYR_CYNGINE_STRICT` / `CYSKALYR_CYNGINE_TIER` reproduce Cyngine's compiler options and
+    its four tiers (Debug, Development, Test, Shipping); `scripts/validate_cyngine.py` runs them
+    with the engine's Clang 23.1.7 on Windows and in WSL; `docs/BuildManifest.md` lists what a
+    foreign build system must know.
+  - clang-cl no longer receives `/fp:precise` next to `/clang:-ffp-contract=off` (Clang 23 rejects
+    the pair); the model is the same. `-Wno-c2y-extensions` when the compiler knows it.
+  - `cyskalyr_kernel_symbols` also runs with an LLVM toolchain that has no `dumpbin`
+    (`llvm-nm`, `llvm-objdump`), and checks only the symbols of LLVM bitcode objects (ThinLTO).
+  - `sinCos(f32)` takes its two short kernels only where the target fuses (`CYSKALYR_SCALAR_FMA`):
+    compiled for SSE2 alone, as Cyngine's modules are, they made it slower than the earlier
+    algorithm (10.6 ns against 6.0 with Clang 23); now 6.0 there and 4.6 with AVX2 + FMA (5.6
+    before Jalon 18). Same bits either way.
 - **Jalon 20: the remaining gaps.**
   - Exact, **same bits as before**: `atan2(f32)` evaluates a degree-3 polynomial in t^2 (was 4)
     under a rounding test with a margin of 2^19 f64 ulps, and tests its domain once on the

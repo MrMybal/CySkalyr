@@ -9,7 +9,7 @@ sourceRevision: 2
 
 CySkalyr 0.10.0 est une bibliothèque mathématique C++20 pour les développeurs de moteurs.
 Elle fournit vecteurs, rotations, matrices, requêtes géométriques, coordonnées de grands mondes
-et opérations SIMD sur des tableaux. Sa dépendance de bibliothèque requise est CySokl 0.2 ou
+et opérations SIMD sur des tableaux. Sa dépendance de bibliothèque requise est CySokl 0.3 ou
 ultérieur. Les calculs normaux n’utilisent ni allocation, ni exception, ni RTTI. Le
 [traçage CyInsightLib](doc:tracing) optionnel enregistre les opérations compilées par lots.
 

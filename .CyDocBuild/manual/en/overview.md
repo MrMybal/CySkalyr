@@ -9,7 +9,7 @@ revision: 2
 
 CySkalyr 0.10.0 is a C++20 mathematics library for engine developers. It supplies vectors,
 rotations, matrices, geometric queries, large world coordinates and SIMD array operations.
-Its required library dependency is CySokl 0.2 or later. Normal math builds use no allocation,
+Its required library dependency is CySokl 0.3 or later. Normal math builds use no allocation,
 exceptions or RTTI. Optional [CyInsightLib tracing](doc:tracing) records compiled batch operations.
 
 ## Start here {#start}

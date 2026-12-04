@@ -69,6 +69,7 @@ install + consumer step.
 | `cyskalyr_random_and_extras_regression` | 5 | random distributions: ranges, then mean, variance and higher moments within five standard errors on 400 000 samples (uniform, normal, exponential), directions uniform over the circle, the sphere (ten equal-area bands, eight octants), the hemisphere, the cone (uniform in solid angle) and the cosine-weighted hemisphere, rotations uniform over the 3-sphere, points uniform in boxes, balls, triangles and segments, the 24 orders of a four-element shuffle equally often, weighted choice; digests of 2 000 rounds of every distribution for `Pcg32` and `Xoshiro256`; compile time equals run time. `Half`: all 65 536 values exact and round-tripping, float to half against an independent reference on every 1021st of the 2^32 floats and around every tie (all 2^32 with `CYSKALYR_TEST_EXHAUSTIVE=1`). Colours: sRGB curves against their definition in f64, monotonic, inverse of each other, **all 256 byte values round-trip**, HSV, premultiplication. Easing: the 30 functions exact at 0 and 1, relations between In / Out / InOut, monotonic families, continuity, f32 against f64. Splines: Bezier against De Casteljau, derivatives against finite differences, Hermite and Catmull-Rom end conditions |
 | `cyskalyr_example_*` (3) | 6 | the programs of `examples/` return 0 only if their own checks pass (kernel against one-element function on 10 000 boxes, conventions, a cross-platform digest) |
 | `cyskalyr_array_math_regression` | 17 | the elementary functions over arrays (`batch/ArrayMath.h`) on **every tier the machine can run**: the exact ones against the f32 functions of `core/Math.h`, **0 ulp**, on 5.4 million inputs per function (every 1021st bit pattern of the f32 range, dense random values at the kernels' thresholds and domain edges, special values and their neighbours, integers and multiples of pi/2); the fast ones within their documented bound of the f64 functions on the same inputs, and equal to the scalar `cyskalyr::fast` function outside their domain; every length from 0 to 67 at four offsets, canaries after the outputs, in place; a fast result does not depend on the lane or the length |
+| `cyskalyr_register_and_wide_regression` | 22 | `Vec3A` at compile time and at run time against the `Vec3` function of the same name, **0 ulp**, on 200 000 random triples with special values (arithmetic, compound operators, `dot`, `cross`, lengths, `normalize`, `normalizeOr`, `fast::normalize`, `min`, `max`, `clamp`, `abs`, `lerp`, `reflect`, `projectOnPlane`, comparisons, hash), `rotate` / `inverseRotate` by a quaternion and `Mat3 * Vec3A` on 200 000 more, the padding float never part of a result (zero, NaN or infinity there); `overlaps` / `overlapsInterior` of f32 and f64 boxes against the comparisons written one by one on 400 000 pairs from a small set of coordinates (equal faces, empty boxes, infinities, NaN); `transpose4`, `loadTransposed`, `storeTransposed`; every lane of `Vec3Wide` and `Mat3Wide` against `Vec3` and `Mat3`, `gather` / `scatter` (12-byte stores write 12 bytes), `load` / `store`; a contact row solved four at a time equal to the same row solved alone, with `Vec3`, `Vec3A` and `Vec3Wide` |
 | `cyskalyr_kernel_parity_regression` | 4 | every batch kernel on **every tier the machine can run**, forced in turn with `cysokl::setMaxCpuBackend`, against the one-element functions: 0 ulp, for every length from 0 to 67 plus 127 to 4099, five offsets, in place or not, on data with zeros of both signs, denormals, huge values, infinities and NaN; culling with points placed on the frustum planes; canaries after every output and exact-size inputs; digests of the expected results; dispatch follows CySokl; four threads running kernels while the tier is switched **Jalon 7:** the same kernels with `KernelArithmetic::Fused` against their fused formulas written with `std::fma` (0 ulp on the tiers that have a fused multiply-add, the exact results on the others), a digest, and a bound on the distance to the exact results **Jalon 8:** `intersectAabbs` and `overlapAabbs` against `intersect(RaySlabs, Aabb)` and `overlaps(Aabb, Aabb)`, 0 ulp, for every length, through the public functions (inline up to 64 boxes) **and** through the kernel of every tier; rays parallel to faces they start on, arbitrary and special values, empty boxes, boxes touching the query box; canaries after the entry distances and the masks **Jalon 9:** `cullSpheresAndCones` against `overlaps(frustum, sphere) && !facesAway(...)` in exact mode and against the same formula written with `std::fma` in fused mode, with clusters placed exactly on the edge of their cone; `boundsOfPoints` and `maxDistanceSquared` against a loop, with NaN, infinities and zeros of both signs in the data **Jalon 10:** `translatePoints` against the addition, in place or not; (Jalon 12) `boundsOfPointRanges` against a reference written without the library and against the two single-cloud functions; (Jalon 14) the two culling kernels on records of four floats in three layouts, the visibility mask as bytes and as a list, and the bounds of clouds that hold a signalling NaN or infinities of both signs |
 | `cyskalyr_kernel_symbols` | 4 | object files of `src/kernels/`: each exports only its table accessor; no fused multiply-add instruction; 256-bit registers only in the AVX2 / AVX-512 units, 512-bit only in the AVX-512 unit **Jalon 7:** fused multiply-add instructions required in the three fused units (`Kernels*Fma.cpp`), still forbidden in the exact ones |
 | `cyskalyr_no_exceptions_smoke` | 0 to 7 | the public API compiled with `-fno-exceptions -fno-rtti` / `/EHs-c- /GR-` |
@@ -1578,6 +1579,138 @@ brackets): `exp` 9.03 (23.6), `log` 8.65 (28.6), `log2` 10.4 (28.7), `sin` 12.2 
 - Not verified: the exhaustive bit identity on ARM64 (checked on x86-64; the device runs the
   digests and the pinned cases); `pow` on all pairs (2^32 random pairs and the bound);
   `benchmarks/versus/RESULTS.md` against a published package; Windows ARM64 beyond syntax; macOS.
+
+## Jalon 22 — 2026-12-04 (version 0.12.0)
+
+What an audit of the library found under the engine's conditions (Clang 23.1.7, Windows, Linux,
+Android, large worlds, use by Cyphys): costs of organisation, not of arithmetic. Types that
+compute in registers (`Vec3A`, `Vec3Wide`, `Mat3Wide`), loads that let Clang keep a temporary
+`Vec3` in registers, a `cross` by components on NEON, an overlap test of f32 boxes without a
+branch. **No result changes**: every digest of the regression tests is the one of Jalon 17, and
+every row of the before / after programs has the same digest.
+
+| What | Result |
+|---|---|
+| `python scripts/validate.py --wsl --no-publish` | Every step passes: 17 configurations at 23 tests each (MSVC, clang-cl, GCC, Clang; Debug, Release, ASan, UBSan, TSan, shared, scalar fallback), install and consumer, static and shared, Windows ARM64 syntax check. |
+| `python scripts/validate_cyngine.py --wsl` (Clang 23.1.7, the engine's toolchain files) | Debug, Development, Test, Shipping on Windows and on Linux: 23 of 23 tests in each of the 8. |
+| `python scripts/build_android.py --run-tests --measure --no-publish`, then `--shared --run-tests --no-publish` | 21 of 21 and 20 of 20 programs on the Quest 3. |
+| New suite `cyskalyr_register_and_wide_regression` | 10 test cases, 12 095 571 checks, 0 failures in the optimised builds, the same count on x86-64 and on the device (755 896 where the tests divide their work: Debug, sanitizers, assertions on). |
+
+The first run of the matrix failed one configuration (`msvc-release-scalar`, see the findings);
+the figures above are those of the second run, on the final sources. Those runs carried the
+version number 0.11.1. The release then changed the number alone (`core/Version.h`, the
+contracts test, the consumer project), checked by `python scripts/validate.py --quick
+--no-publish` (policies, `msvc-release` at 23 tests, install and consumer, static and shared);
+the published packages are built from the released sources.
+
+| What | Reference | Result |
+|---|---|---|
+| `Vec3A`, every function | the `Vec3` function of the same name, 200 000 random triples (ordinary magnitudes, special values, random bit patterns), and the compile-time results | 0 ulp; the padding float is never part of a result (zero, NaN or infinity there) |
+| `rotate`, `inverseRotate`, `Mat3 * Vec3A` | `rotate(Quat, Vec3)`, `inverseRotate`, `Mat3 * Vec3`, 200 000 random inputs, the last matrix of an array included (36 bytes read, no more) | 0 ulp |
+| `Vec3Wide`, `Mat3Wide`, every function | lane by lane, the `Vec3` / `Mat3` function, 100 000 groups of four | 0 ulp; `scatter` to 12-byte vectors writes 12 bytes each |
+| a contact row solved four at a time | the same row solved alone with `Vec3`, and with `Vec3A` | the same bits |
+| `overlaps`, `overlapsInterior`, f32 and f64 boxes | the comparisons written one by one, 400 000 pairs from a small set of coordinates (equal faces, empty boxes, infinities, NaN) | the same answer |
+| `transpose4`, `loadTransposed`, `storeTransposed` | the 16 floats moved one by one | the same bits |
+| existing functions, before and after (program outside the repository, 29 rows over the public API) | `36cf785` | the same digests under Clang 23.1.7 (SSE2 and `x86-64-v3`), GCC 13, MSVC 19.40 and NDK Clang 18 |
+
+### Speed
+
+**Existing functions, before → after, the same bits** (program outside the repository, ns per
+call, AMD Ryzen 9 7900X and Meta Quest 3; the engine's Clang 23.1.7 with
+`-O2 -ffp-contract=off -fno-fast-math`, smallest of five interleaved runs; NDK Clang 18 on the
+device, four runs). Rows within the noise are not listed.
+
+| | x86-64 SSE2 | x86-64-v3 | Quest 3 |
+|---|---|---|---|
+| `cross(a - b, c - d)` | 1.66 → 1.03 (x1.62) | x1.58 to 1.71 | x2.76 |
+| `cross(a, b)` on two arrays | equal | equal | x3.16 |
+| `v = rotate(q[i], v)`, a chain | 6.42 → 5.03 (x1.28) | x1.34 | x1.53 |
+| `rotate(q, v)` on arrays | equal | equal | x1.90 (`fast::rotate` x2.1) |
+| `transformPoint(RigidTransform, p)` | equal | equal | x1.84 |
+| `v = normalize(cross(c[i], v) + c[i])`, a chain | 12.6 → 9.2 (x1.37) | x1.34 | x1.13 |
+| `determinant(Mat3)`, `inverse(Mat3)` | equal | equal | x1.69, x1.22 |
+| `M = orthonormalize(M[i] * M)`, a chain | 14.8 → 13.6 (x1.09) | x1.14 | x1.05 |
+| contact rows written with `Vec3` | x1.04 to 1.07 | x1.06 to 1.10 | x1.03 to 1.08 |
+| GCC 13 (WSL), MSVC 19.40: every row | 0.96 to 1.02 | | |
+
+**`cyskalyr_measurements --only registers`**, ns, the same computation with `Vec3` → with the
+type in a register (the same bits):
+
+| | clang-cl (SSE2) | MSVC | GCC 13 (WSL) | Quest 3 |
+|---|---|---|---|---|
+| `cross(a - b, c)` | 1.19 → 0.84 | 1.51 → 1.05 | 1.10 → 0.50 | 1.49 → 2.18 |
+| `normalize(cross(a - b, c))` | 2.44 → 1.63 | 3.14 → 1.66 | 2.83 → 1.62 | 7.00 → 5.96 |
+| `rotate(q, a)` | 1.34 → 1.09 | 1.65 → 1.25 | 1.44 → 1.19 | 5.18 → 4.30 |
+| `Mat3 * cross(a, b)` | 1.61 → 1.20 | 2.27 → 1.43 | 1.79 → 1.14 | 4.00 → 5.51 |
+| contact row, `Vec3A` stored | 6.76 → 4.47 (x1.51) | 8.85 → 7.74 (x1.14) | 8.47 → 4.62 (x1.83) | 24.8 → 15.0 (x1.65) |
+| contact row, `Vec3A` computed from 12-byte data | 6.76 → 5.99 (x1.13) | 8.85 → 15.8 (x0.56) | 8.41 → 6.13 (x1.37) | 27.1 → 17.6 (x1.54) |
+| contact row, full inverse inertia, `Mat3 * Vec3A` | 9.66 → 6.45 (x1.50) | 12.6 → 9.87 (x1.27) | 12.1 → 6.85 (x1.77) | 28.5 → 21.1 (x1.35) |
+| four rows per pair of bodies, `Vec3A` stored | 9.69 → 7.78 (x1.25) | 12.2 → 11.7 (x1.04) | 13.6 → 7.84 (x1.73) | 27.8 → 20.3 (x1.37) |
+| four independent rows at a time, `Vec3Wide` | 6.54 → 4.29 (x1.53) | 8.74 → 4.63 (x1.89) | 8.18 → 4.26 (x1.92) | 24.7 → 13.0 (x1.91) |
+| four independent rows, `Mat3Wide * Vec3Wide` | 9.46 → 5.21 (x1.82) | 12.5 → 6.00 (x2.09) | 11.7 → 5.20 (x2.25) | 28.5 → 16.6 (x1.72) |
+| `overlaps` (f32), one box against the others, half overlap | 1.75 → 0.73 | 2.30 → 0.78 | 1.75 → 0.75 | 4.36 → 2.81 |
+| the same, almost all overlap | 1.62 → 0.73 | 2.58 → 0.78 | 1.86 → 0.75 | 4.26 → 2.81 |
+| the same, almost none | 0.62 → 0.73 | 0.58 → 0.78 | 0.63 → 0.75 | 3.83 → 2.81 |
+| `overlaps` (f32), pairs of an array, half overlap | 1.84 → 1.04 | 2.00 → 1.10 | 1.71 → 1.44 | 5.23 → 4.68 |
+| the same, almost none | 0.62 → 1.04 | 0.70 → 1.11 | 0.61 → 1.44 | 3.04 → 4.67 |
+
+### Findings worth knowing
+
+- **A 12-byte `Vec3` that one function computes and the next one reads is where the time goes.**
+  With integer-typed 8-byte loads, Clang kept such a temporary in memory, and the load waited for
+  the two 4-byte stores before it (a store-forwarding stall, 10 to 12 cycles). Float-typed halves
+  (`_mm_loadl_pi`, `_mm_storel_pi`) let it promote the temporary to registers: the same
+  instructions for a value at rest, the same bits.
+- **The same change is slower under GCC and MSVC**, which compile `_mm_loadl_pi` as a merge
+  into a register: `cross` on two arrays 0.68 → 0.93 ns, `inverse(Mat3)` 2.64 → 4.08 ns under
+  GCC 13; `cross(a - b, c - d)` 2.0 → 12.5 ns and the contact rows 8.4 → 11.8 ns under MSVC. The
+  first validation run was green and the first measurements, made with Clang only, showed
+  nothing: the comparison under the two other compilers did. The float-typed halves are now
+  taken under Clang only (`simd/Float4.h`); GCC and MSVC are back to their times of `36cf785`.
+- **A product in lanes is not a gain for 12-byte operands.** `Mat3 * Mat3` in lanes: x1.22 at
+  rest, 0.78 in `R * diag * Rᵗ`, 0.75 in `orthonormalize(M * N)` (bound by the shuffles).
+  `Mat3 * Vec3` in lanes: x1.42 at rest, 0.71 (SSE2) and 0.54 (AVX2) after a scalar product
+  (`(M * N) * v`), 0.14 to 0.31 with one load per column of a temporary matrix (Clang widens
+  such loads to 16 bytes when 16 bytes can be read, which defeats the promotion). `Mat3.h` is
+  unchanged; the product in lanes exists where the operand is already in a register,
+  `Mat3 * Vec3A`, which reads the matrix as floats 0..3, 4..7 and 8.
+- **On NEON a cross product of 12-byte vectors is faster by components**: 1.1 against 2.5 ns in
+  a loop over two arrays (the compiler vectorises it across iterations), 12.8 against 19.5 ns
+  when the operands were just written. For values already in a register (`rotate`, `Vec3A`) the
+  rotation of three lanes is now one table lookup (`vqtbl1q_u8`) instead of two instructions:
+  `rotate(Quat, Vec3)` x1.90 on the device.
+- **An overlap test without a branch costs the same whatever the answer**, which is a gain when
+  the answer cannot be guessed (a box tree) or is yes, and a loss when it is almost always no
+  (0.6 → 0.75 ns against one query box, 0.6 → 1.0 to 1.4 ns for pairs of an array; on the
+  device 3.0 → 4.7 ns for pairs, while one query box gains in the three populations). Taken for
+  f32 boxes. For f64 boxes the comparisons joined by `&` gave 1.05 → 0.73 ns under Clang (SSE2)
+  and x1.3 on the device, but 3.4 ns under MSVC (0.6 to 3.1 before) and 1.15 ns under Clang with
+  AVX2 (0.6 to 1.6 before): `overlaps(DAabb, DAabb)` is unchanged.
+- **`Vec3A` is for chains, not for loops of one operation.** A loop that applies one operation to
+  arrays of `Vec3` is vectorised across elements by GCC (`length` and `distance` over two arrays:
+  0.72 ns with `Vec3`, 1.82 ns with `Vec3A`; `a / s + a / b` 0.93 against 1.11; `clamp` 0.34
+  against 0.47) and by NDK Clang 18 on the device (`dot` 0.80 against 1.19 ns, `cross(a, b)`
+  1.17 against 1.68, `length` and `distance` 2.26 against 3.19, `Mat3 * cross(a, b)` 4.00
+  against 5.51); the rows of a solver, where each operation feeds the next, gain x1.04 to x2.3
+  under every compiler and on the device once the data is stored as `Vec3A` or taken four at a
+  time.
+- **Under MSVC, `Vec3A(v)` on 12-byte data just written is slow** (the row computed from 12-byte
+  data: 8.9 → 15.8 ns): there, store the hot data as `Vec3A` (x1.14) or take four rows at a time
+  (x1.9 to 2.1).
+- **MSVC refused the scalar fallback** (`msvc-release-scalar`, warning C4723, potential division
+  by zero): the fourth lane of `Vec3A / Vec3A` divided the padding of one operand by the padding
+  of the other. It now divides by `b.z`; no function of `Vec3A` divides by the padding.
+
+### What is verified, and what is not
+
+- Verified: everything above on MSVC, clang-cl, GCC, Clang (Linux) and NDK Clang, with the SIMD
+  layer and with the scalar fallback, under ASan, UBSan and TSan, static and shared, through the
+  installed package, under the engine's Clang 23.1.7 in its four tiers, and on the Android
+  device.
+- Not verified: the new types inside Cyphys (its solver still uses `Vec3` and its own
+  `Wide4.h`; `docs/CyphysAuditInput.md` lists what to try and what to measure there); x86-64
+  figures on another processor than a Zen 4, ARM64 figures on another device than the Quest 3;
+  the speed of the new types under MSVC with `/arch:AVX2`; Windows ARM64 beyond syntax; macOS.
 
 ## Jalon 21 — 2026-12-04 (version 0.11.0)
 

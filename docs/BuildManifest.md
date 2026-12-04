@@ -145,6 +145,7 @@ One executable per suite; run each in its own process.
 | `cyskalyr_random_and_extras_regression` | `tests/RandomAndExtrasRegression.cpp` |
 | `cyskalyr_kernel_parity_regression` | `tests/KernelParityRegression.cpp`: every kernel table against the scalar one, bit for bit (`pthread` on Linux) |
 | `cyskalyr_array_math_regression` | `tests/ArrayMathRegression.cpp` |
+| `cyskalyr_register_and_wide_regression` | `tests/RegisterAndWideRegression.cpp`: `Vec3A`, `Vec3Wide`, `Mat3Wide` against `Vec3` and `Mat3`, bit for bit |
 | `cyskalyr_no_exceptions_smoke` | `tests/NoExceptionsSmoke.cpp`, compiled without exceptions and RTTI |
 | `cyskalyr_trace_disabled` | `tests/TraceDisabled.cpp`, `CYSKALYR_TRACE_ENABLED=0` |
 | `cyskalyr_header_hygiene` | `cmake/CheckHeaderHygiene.cmake` (CMake script) |

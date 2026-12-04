@@ -11,7 +11,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.11.1</strong></a><br><strong>DISTRIBUTION SOURCE</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.12.0</strong></a><br><strong>DISTRIBUTION SOURCE</strong></p>
     </td>
   </tr>
 </table>
@@ -22,10 +22,10 @@ Bibliothèque mathématique SIMD 3D/4D en C++20 pour les développeurs de moteur
 l’écosystème **Cyngine**. Construite sur [CySokl](https://github.com/MrMybal/CySokl), elle fournit
 les types, conversions et calculs reproductibles partagés entre les modules du moteur.
 
-> **0.11.1 · Distribution des sources**
+> **0.12.0 · Distribution des sources**
 >
-> Cette version ajoute les poses dans un repère f64 et accélère les transformations rigides
-> mondiales. Deux résultats de la version 0.9.0 changent : consultez l’[historique (anglais)](VERSION.md)
+> Cette version ajoute des vecteurs qui calculent dans les registres SIMD (`Vec3A`, `Vec3Wide`,
+> `Mat3Wide`). Aucun résultat de la version 0.11 ne change : consultez l’[historique (anglais)](VERSION.md)
 > avant une mise à jour. Le projet ne déclare pas de niveau de maturité Alpha, Beta ou Stable.
 
 ## Utiliser CySkalyr
@@ -104,7 +104,7 @@ Pour un paquet CySokl existant, précisez `--cysokl-prefix`.
 Dans votre application, ajoutez les deux préfixes à `CMAKE_PREFIX_PATH`, puis :
 
 ```cmake
-find_package(CySkalyr 0.11 CONFIG REQUIRED)
+find_package(CySkalyr 0.12 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr)
 ```
 

@@ -11,7 +11,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.11.1</strong></a><br><strong>SOURCE DISTRIBUTION</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.12.0</strong></a><br><strong>SOURCE DISTRIBUTION</strong></p>
     </td>
   </tr>
 </table>
@@ -22,11 +22,11 @@ A C++20 SIMD 3D/4D mathematics library for engine developers in the **Cyngine** 
 Built on [CySokl](https://github.com/MrMybal/CySokl), it supplies the shared types, conversions
 and reproducible calculations used across engine modules.
 
-> **0.11.1 · Source distribution**
+> **0.12.0 · Source distribution**
 >
-> This version adds poses in an f64 frame and speeds up world rigid transforms. Two results
-> from 0.9.0 change: read the [version history](VERSION.md) before updating. The project does
-> not declare an Alpha, Beta or Stable maturity stage.
+> This version adds vectors that compute in SIMD registers (`Vec3A`, `Vec3Wide`, `Mat3Wide`).
+> No result of 0.11 changes: read the [version history](VERSION.md) before updating. The
+> project does not declare an Alpha, Beta or Stable maturity stage.
 
 ## Using CySkalyr
 
@@ -103,7 +103,7 @@ for an existing CySokl package.
 In your application, add both installed prefixes to `CMAKE_PREFIX_PATH`, then:
 
 ```cmake
-find_package(CySkalyr 0.11 CONFIG REQUIRED)
+find_package(CySkalyr 0.12 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE CySkalyr::CySkalyr)
 ```
 

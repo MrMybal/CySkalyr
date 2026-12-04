@@ -6,6 +6,35 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## 0.12.0 — vectors that compute in registers, forms without a branch
+
+Requires CySokl 0.3.1, as 0.11.1. **No result of 0.11 changes**: every existing function gives
+the same bits (the regression digests are unchanged, and 29 rows over the public API were
+compared with 0.11.1 under Clang 23, GCC 13, MSVC 19.40 and NDK Clang 18). The interface grows,
+so the minor version moves and the shared library's SOVERSION is 0.12; it exports no new symbol
+(the new types are in headers). A consumer that asks for `find_package(CySkalyr 0.6)` to `0.11`
+accepts 0.12.0.
+
+- `Vec3A` (`linear/Vec3A.h`): three f32 in one SIMD register, 16 bytes aligned on 16, with the
+  functions of `Vec3` and the same bits. The type of the computation of a hot loop: a row of a
+  contact solver takes 6.8 -> 4.5 ns (clang-cl), 8.9 -> 7.7 (MSVC), 8.5 -> 4.6 (GCC), 24.8 ->
+  15.0 (Quest 3) when its data is stored as `Vec3A`.
+- `Vec3Wide`, `Mat3Wide` (`linear/Vec3Wide.h`): four vectors, four 3 x 3 matrices side by side,
+  each lane with the bits of the scalar function; `simd::transpose4`, `loadTransposed`,
+  `storeTransposed`. Four independent rows at a time: x1.5 to x2.3.
+- `overlaps` and `overlapsInterior` of f32 boxes have no branch: the same answers, a constant
+  cost. Faster when the answer cannot be guessed or is yes (1.8 -> 0.7 ns against one query
+  box), slower for pairs that almost never overlap (0.6 -> 1.0 to 1.4 ns). f64 boxes keep their
+  code.
+- Under Clang, a temporary `Vec3` stays in registers: `cross(a - b, c - d)` 1.66 -> 1.03 ns,
+  chains of `rotate` and of `normalize(cross(...))` x1.3 to x1.4. GCC and MSVC keep their code
+  and their times.
+- ARM64: `cross` by components for 12-byte vectors (x3.2 on two arrays on a Quest 3), rotations
+  of three lanes by one table lookup (`rotate(Quat, Vec3)` x1.9).
+- Where the new types lose: `Vec3A` in a loop of one operation over arrays (compilers vectorise
+  the `Vec3` loop across elements), and `Vec3A(v)` on 12-byte data just written under MSVC.
+  Measurements and findings: [docs/Validation.md](docs/Validation.md), Jalon 22.
+
 ## 0.11.1 — dependency update
 
 Patch release: no interface change, **no result changes**, same SOVERSION 0.11.

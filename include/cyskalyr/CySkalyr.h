@@ -29,6 +29,8 @@
 #include "cyskalyr/linear/Transform.h"
 #include "cyskalyr/linear/Vec2.h"
 #include "cyskalyr/linear/Vec3.h"
+#include "cyskalyr/linear/Vec3A.h"
+#include "cyskalyr/linear/Vec3Wide.h"
 #include "cyskalyr/linear/Vec4.h"
 
 #include "cyskalyr/conventions/CoordinateSystems.h"

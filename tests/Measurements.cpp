@@ -1337,6 +1337,425 @@ void measureRecordCulling() {
         n), visible);
 }
 
+// The rows of a contact solver as a rigid-body engine applies them: read two bodies, two cross
+// products and a dot product, write the two bodies back. V is Vec3 or Vec3A.
+template <typename V> struct SolverBody {
+    V linear;
+    V angular;
+    V inverseInertia; // of a body whose inertia is diagonal in the world
+    f32 inverseMass;
+};
+template <typename V> struct SolverBodyFull {
+    V linear;
+    V angular;
+    Mat3 inverseInertia;
+    f32 inverseMass;
+};
+template <typename V> struct SolverRow {
+    V normal;
+    V armA;
+    V armB;
+    f32 effectiveMass;
+    u32 a;
+    u32 b;
+};
+
+template <typename V>
+CY_NOINLINE void solveRows(std::vector<SolverBody<V>>& bodies, const std::vector<SolverRow<V>>& rows) {
+    for (const SolverRow<V>& row : rows) {
+        SolverBody<V>& a = bodies[row.a];
+        SolverBody<V>& b = bodies[row.b];
+        const f32 speed =
+            dot(row.normal, (b.linear + cross(b.angular, row.armB)) - (a.linear + cross(a.angular, row.armA)));
+        const V impulse = row.normal * (-speed * row.effectiveMass);
+        a.linear = a.linear - impulse * a.inverseMass;
+        a.angular = a.angular - cross(row.armA, impulse) * a.inverseInertia;
+        b.linear = b.linear + impulse * b.inverseMass;
+        b.angular = b.angular + cross(row.armB, impulse) * b.inverseInertia;
+    }
+}
+template <typename V>
+CY_NOINLINE void solveRowsFull(std::vector<SolverBodyFull<V>>& bodies, const std::vector<SolverRow<V>>& rows) {
+    for (const SolverRow<V>& row : rows) {
+        SolverBodyFull<V>& a = bodies[row.a];
+        SolverBodyFull<V>& b = bodies[row.b];
+        const f32 speed =
+            dot(row.normal, (b.linear + cross(b.angular, row.armB)) - (a.linear + cross(a.angular, row.armA)));
+        const V impulse = row.normal * (-speed * row.effectiveMass);
+        a.linear = a.linear - impulse * a.inverseMass;
+        a.angular = a.angular - a.inverseInertia * cross(row.armA, impulse);
+        b.linear = b.linear + impulse * b.inverseMass;
+        b.angular = b.angular + b.inverseInertia * cross(row.armB, impulse);
+    }
+}
+// The data stay 12-byte Vec3; only the computation is in registers.
+CY_NOINLINE void solveRowsInRegisters(std::vector<SolverBody<Vec3>>& bodies, const std::vector<SolverRow<Vec3>>& rows) {
+    for (const SolverRow<Vec3>& row : rows) {
+        SolverBody<Vec3>& a = bodies[row.a];
+        SolverBody<Vec3>& b = bodies[row.b];
+        const Vec3A normal(row.normal);
+        const Vec3A armA(row.armA);
+        const Vec3A armB(row.armB);
+        const Vec3A linearA(a.linear);
+        const Vec3A angularA(a.angular);
+        const Vec3A linearB(b.linear);
+        const Vec3A angularB(b.angular);
+        const f32 speed = dot(normal, (linearB + cross(angularB, armB)) - (linearA + cross(angularA, armA)));
+        const Vec3A impulse = normal * (-speed * row.effectiveMass);
+        a.linear = (linearA - impulse * a.inverseMass).xyz();
+        a.angular = (angularA - cross(armA, impulse) * Vec3A(a.inverseInertia)).xyz();
+        b.linear = (linearB + impulse * b.inverseMass).xyz();
+        b.angular = (angularB + cross(armB, impulse) * Vec3A(b.inverseInertia)).xyz();
+    }
+}
+// Four rows at a time; the four rows of a group touch eight different bodies.
+CY_NOINLINE void solveRowsWide(std::vector<SolverBody<Vec3A>>& bodies, const std::vector<SolverRow<Vec3A>>& rows) {
+    using simd::Float4;
+    for (usize i = 0; i + 4 <= rows.size(); i += 4) {
+        const SolverRow<Vec3A>* r = &rows[i];
+        SolverBody<Vec3A>* a[4] = {&bodies[r[0].a], &bodies[r[1].a], &bodies[r[2].a], &bodies[r[3].a]};
+        SolverBody<Vec3A>* b[4] = {&bodies[r[0].b], &bodies[r[1].b], &bodies[r[2].b], &bodies[r[3].b]};
+        const Vec3Wide normal = Vec3Wide::gather(r[0].normal, r[1].normal, r[2].normal, r[3].normal);
+        const Vec3Wide armA = Vec3Wide::gather(r[0].armA, r[1].armA, r[2].armA, r[3].armA);
+        const Vec3Wide armB = Vec3Wide::gather(r[0].armB, r[1].armB, r[2].armB, r[3].armB);
+        const Vec3Wide linearA = Vec3Wide::gather(a[0]->linear, a[1]->linear, a[2]->linear, a[3]->linear);
+        const Vec3Wide angularA = Vec3Wide::gather(a[0]->angular, a[1]->angular, a[2]->angular, a[3]->angular);
+        const Vec3Wide linearB = Vec3Wide::gather(b[0]->linear, b[1]->linear, b[2]->linear, b[3]->linear);
+        const Vec3Wide angularB = Vec3Wide::gather(b[0]->angular, b[1]->angular, b[2]->angular, b[3]->angular);
+        const Vec3Wide inertiaA = Vec3Wide::gather(a[0]->inverseInertia, a[1]->inverseInertia, a[2]->inverseInertia,
+                                                   a[3]->inverseInertia);
+        const Vec3Wide inertiaB = Vec3Wide::gather(b[0]->inverseInertia, b[1]->inverseInertia, b[2]->inverseInertia,
+                                                   b[3]->inverseInertia);
+        const Float4 massA = simd::set(a[0]->inverseMass, a[1]->inverseMass, a[2]->inverseMass, a[3]->inverseMass);
+        const Float4 massB = simd::set(b[0]->inverseMass, b[1]->inverseMass, b[2]->inverseMass, b[3]->inverseMass);
+        const Float4 effective =
+            simd::set(r[0].effectiveMass, r[1].effectiveMass, r[2].effectiveMass, r[3].effectiveMass);
+        const Float4 speed = dot(normal, (linearB + cross(angularB, armB)) - (linearA + cross(angularA, armA)));
+        const Vec3Wide impulse = normal * (-speed * effective);
+        (linearA - impulse * massA).scatter(a[0]->linear, a[1]->linear, a[2]->linear, a[3]->linear);
+        (angularA - cross(armA, impulse) * inertiaA).scatter(a[0]->angular, a[1]->angular, a[2]->angular, a[3]->angular);
+        (linearB + impulse * massB).scatter(b[0]->linear, b[1]->linear, b[2]->linear, b[3]->linear);
+        (angularB + cross(armB, impulse) * inertiaB).scatter(b[0]->angular, b[1]->angular, b[2]->angular, b[3]->angular);
+    }
+}
+CY_NOINLINE void solveRowsWideFull(std::vector<SolverBodyFull<Vec3A>>& bodies,
+                                   const std::vector<SolverRow<Vec3A>>& rows) {
+    using simd::Float4;
+    for (usize i = 0; i + 4 <= rows.size(); i += 4) {
+        const SolverRow<Vec3A>* r = &rows[i];
+        SolverBodyFull<Vec3A>* a[4] = {&bodies[r[0].a], &bodies[r[1].a], &bodies[r[2].a], &bodies[r[3].a]};
+        SolverBodyFull<Vec3A>* b[4] = {&bodies[r[0].b], &bodies[r[1].b], &bodies[r[2].b], &bodies[r[3].b]};
+        const Vec3Wide normal = Vec3Wide::gather(r[0].normal, r[1].normal, r[2].normal, r[3].normal);
+        const Vec3Wide armA = Vec3Wide::gather(r[0].armA, r[1].armA, r[2].armA, r[3].armA);
+        const Vec3Wide armB = Vec3Wide::gather(r[0].armB, r[1].armB, r[2].armB, r[3].armB);
+        const Vec3Wide linearA = Vec3Wide::gather(a[0]->linear, a[1]->linear, a[2]->linear, a[3]->linear);
+        const Vec3Wide angularA = Vec3Wide::gather(a[0]->angular, a[1]->angular, a[2]->angular, a[3]->angular);
+        const Vec3Wide linearB = Vec3Wide::gather(b[0]->linear, b[1]->linear, b[2]->linear, b[3]->linear);
+        const Vec3Wide angularB = Vec3Wide::gather(b[0]->angular, b[1]->angular, b[2]->angular, b[3]->angular);
+        const Mat3Wide inertiaA = Mat3Wide::gather(a[0]->inverseInertia, a[1]->inverseInertia, a[2]->inverseInertia,
+                                                   a[3]->inverseInertia);
+        const Mat3Wide inertiaB = Mat3Wide::gather(b[0]->inverseInertia, b[1]->inverseInertia, b[2]->inverseInertia,
+                                                   b[3]->inverseInertia);
+        const Float4 massA = simd::set(a[0]->inverseMass, a[1]->inverseMass, a[2]->inverseMass, a[3]->inverseMass);
+        const Float4 massB = simd::set(b[0]->inverseMass, b[1]->inverseMass, b[2]->inverseMass, b[3]->inverseMass);
+        const Float4 effective =
+            simd::set(r[0].effectiveMass, r[1].effectiveMass, r[2].effectiveMass, r[3].effectiveMass);
+        const Float4 speed = dot(normal, (linearB + cross(angularB, armB)) - (linearA + cross(angularA, armA)));
+        const Vec3Wide impulse = normal * (-speed * effective);
+        (linearA - impulse * massA).scatter(a[0]->linear, a[1]->linear, a[2]->linear, a[3]->linear);
+        (angularA - inertiaA * cross(armA, impulse)).scatter(a[0]->angular, a[1]->angular, a[2]->angular, a[3]->angular);
+        (linearB + impulse * massB).scatter(b[0]->linear, b[1]->linear, b[2]->linear, b[3]->linear);
+        (angularB + inertiaB * cross(armB, impulse)).scatter(b[0]->angular, b[1]->angular, b[2]->angular, b[3]->angular);
+    }
+}
+
+void measureRegisterTypes() {
+    constexpr usize kCount = 4096;
+    cysokl::Pcg32 rng(61);
+    const double n = static_cast<double>(kCount);
+    const auto row = [&](const char* name, const auto& before, const auto& after) {
+        const double beforeNs = nsPerOp(before, n);
+        const double afterNs = nsPerOp(after, n);
+        std::printf("  %-44s %6.2f ns -> %6.2f ns (x%.2f)\n", name, beforeNs, afterNs, beforeNs / afterNs);
+    };
+    const auto fill = [&](auto& out, const auto& one) {
+        return [&out, one] {
+            for (usize i = 0; i < kCount; ++i) {
+                out[i] = one(i);
+            }
+            sink(out[kCount - 1]);
+        };
+    };
+
+    header("One vector in a register: arrays of Vec3 -> the same arrays of Vec3A (ns per element, the same bits)");
+    std::vector<Vec3> a(kCount);
+    std::vector<Vec3> b(kCount);
+    std::vector<Vec3> c(kCount);
+    std::vector<Vec3> out(kCount);
+    std::vector<Vec3A> wa(kCount);
+    std::vector<Vec3A> wb(kCount);
+    std::vector<Vec3A> wc(kCount);
+    std::vector<Vec3A> wout(kCount);
+    std::vector<Quat> q(kCount);
+    std::vector<Mat3> m(kCount);
+    std::vector<f32> s(kCount);
+    std::vector<f32> sout(kCount);
+    for (usize i = 0; i < kCount; ++i) {
+        const f32 ax = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 ay = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 az = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 bx = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 by = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 bz = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 cx = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 cy = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 cz = rng.rangeFloat(-50.0f, 50.0f);
+        const f32 qx = rng.rangeFloat(-1.0f, 1.0f);
+        const f32 qy = rng.rangeFloat(-1.0f, 1.0f);
+        const f32 qz = rng.rangeFloat(-1.0f, 1.0f);
+        a[i] = Vec3{ax, ay, az};
+        b[i] = Vec3{bx, by, bz};
+        c[i] = normalize(Vec3{cx, cy, cz + 80.0f});
+        wa[i] = Vec3A(a[i]);
+        wb[i] = Vec3A(b[i]);
+        wc[i] = Vec3A(c[i]);
+        q[i] = normalizeOr(Quat{qx, qy, qz, 0.75f});
+        m[i] = Mat3::fromQuat(q[i]) * Mat3::fromScale(abs(a[i]));
+        s[i] = rng.rangeFloat(0.1f, 2.0f);
+    }
+    row("a + b * s - c", fill(out, [&](usize i) { return a[i] + b[i] * s[i] - c[i]; }),
+        fill(wout, [&](usize i) { return wa[i] + wb[i] * s[i] - wc[i]; }));
+    row("a / s, a / b", fill(out, [&](usize i) { return a[i] / s[i] + a[i] / b[i]; }),
+        fill(wout, [&](usize i) { return wa[i] / s[i] + wa[i] / wb[i]; }));
+    row("dot(a, b)", fill(sout, [&](usize i) { return dot(a[i], b[i]); }),
+        fill(sout, [&](usize i) { return dot(wa[i], wb[i]); }));
+    row("cross(a, b)", fill(out, [&](usize i) { return cross(a[i], b[i]); }),
+        fill(wout, [&](usize i) { return cross(wa[i], wb[i]); }));
+    row("cross(a - b, c)", fill(out, [&](usize i) { return cross(a[i] - b[i], c[i]); }),
+        fill(wout, [&](usize i) { return cross(wa[i] - wb[i], wc[i]); }));
+    row("length(a), distance(a, b)", fill(sout, [&](usize i) { return length(a[i]) + distance(a[i], b[i]); }),
+        fill(sout, [&](usize i) { return length(wa[i]) + distance(wa[i], wb[i]); }));
+    row("normalize(a)", fill(out, [&](usize i) { return normalize(a[i]); }),
+        fill(wout, [&](usize i) { return normalize(wa[i]); }));
+    row("normalizeOr(a, c)", fill(out, [&](usize i) { return normalizeOr(a[i], c[i]); }),
+        fill(wout, [&](usize i) { return normalizeOr(wa[i], wc[i]); }));
+    row("fast::normalize(a)", fill(out, [&](usize i) { return fast::normalize(a[i]); }),
+        fill(wout, [&](usize i) { return fast::normalize(wa[i]); }));
+    row("normalize(cross(a - b, c))", fill(out, [&](usize i) { return normalize(cross(a[i] - b[i], c[i])); }),
+        fill(wout, [&](usize i) { return normalize(cross(wa[i] - wb[i], wc[i])); }));
+    row("clamp(a, min(b, c), max(b, c)), abs",
+        fill(out, [&](usize i) { return abs(clamp(a[i], (min)(b[i], c[i]), (max)(b[i], c[i]))); }),
+        fill(wout, [&](usize i) { return abs(clamp(wa[i], (min)(wb[i], wc[i]), (max)(wb[i], wc[i]))); }));
+    row("lerp(a, b, s)", fill(out, [&](usize i) { return lerp(a[i], b[i], s[i]); }),
+        fill(wout, [&](usize i) { return lerp(wa[i], wb[i], s[i]); }));
+    row("reflect(a, c)", fill(out, [&](usize i) { return reflect(a[i], c[i]); }),
+        fill(wout, [&](usize i) { return reflect(wa[i], wc[i]); }));
+    row("projectOnPlane(a, c)", fill(out, [&](usize i) { return projectOnPlane(a[i], c[i]); }),
+        fill(wout, [&](usize i) { return projectOnPlane(wa[i], wc[i]); }));
+    row("rotate(q, a)", fill(out, [&](usize i) { return rotate(q[i], a[i]); }),
+        fill(wout, [&](usize i) { return rotate(q[i], wa[i]); }));
+    row("inverseRotate(q, a)", fill(out, [&](usize i) { return inverseRotate(q[i], a[i]); }),
+        fill(wout, [&](usize i) { return inverseRotate(q[i], wa[i]); }));
+    row("Mat3 * a", fill(out, [&](usize i) { return m[i] * a[i]; }), fill(wout, [&](usize i) { return m[i] * wa[i]; }));
+    row("Mat3 * cross(a, b)", fill(out, [&](usize i) { return m[i] * cross(a[i], b[i]); }),
+        fill(wout, [&](usize i) { return m[i] * cross(wa[i], wb[i]); }));
+    row("Vec3A(v) and back, a + b on 12-byte data", fill(out, [&](usize i) { return a[i] + b[i]; }),
+        fill(out, [&](usize i) { return (Vec3A(a[i]) + Vec3A(b[i])).xyz(); }));
+
+    header("Rows of a contact solver: Vec3 -> Vec3A or Vec3Wide (ns per row, the same bits)");
+    constexpr usize kBodies = 1024;
+    std::vector<SolverBody<Vec3>> bodies(kBodies);
+    std::vector<SolverBody<Vec3A>> bodiesA(kBodies);
+    std::vector<SolverBodyFull<Vec3>> bodiesFull(kBodies);
+    std::vector<SolverBodyFull<Vec3A>> bodiesFullA(kBodies);
+    std::vector<SolverRow<Vec3>> rows(kCount);
+    std::vector<SolverRow<Vec3A>> rowsA(kCount);
+    for (usize i = 0; i < kBodies; ++i) {
+        const f32 ix = rng.rangeFloat(0.001f, 0.01f);
+        const f32 iy = rng.rangeFloat(0.001f, 0.01f);
+        const f32 iz = rng.rangeFloat(0.001f, 0.01f);
+        const f32 inverseMass = rng.rangeFloat(0.001f, 0.01f);
+        const Vec3 inverseInertia{ix, iy, iz};
+        const Mat3 turn = Mat3::fromQuat(q[i]);
+        const Mat3 full = (turn * Mat3::fromScale(inverseInertia)) * transpose(turn);
+        bodies[i] = {a[i], c[i], inverseInertia, inverseMass};
+        bodiesA[i] = {wa[i], wc[i], Vec3A(inverseInertia), inverseMass};
+        bodiesFull[i] = {a[i], c[i], full, inverseMass};
+        bodiesFullA[i] = {wa[i], wc[i], full, inverseMass};
+    }
+    const auto setPairs = [&](int layout) {
+        for (usize i = 0; i < kCount; ++i) {
+            const u32 first = rng.nextU32() % static_cast<u32>(kBodies);
+            const u32 step = 1u + rng.nextU32() % static_cast<u32>(kBodies - 1);
+            const usize lead = i - i % 4;
+            const u32 lane = static_cast<u32>(i % 4);
+            u32 bodyA = first;
+            u32 bodyB = (first + step) % static_cast<u32>(kBodies);
+            if (layout == 1 && lane != 0u) { // the four rows of a manifold: the same two bodies
+                bodyA = rows[lead].a;
+                bodyB = rows[lead].b;
+            } else if (layout == 2 && lane != 0u) { // four independent rows: eight different bodies
+                bodyA = (rows[lead].a + 2u * lane) % static_cast<u32>(kBodies);
+                bodyB = (rows[lead].a + 2u * lane + 1u) % static_cast<u32>(kBodies);
+            } else if (layout == 2) {
+                bodyB = (first + 1u) % static_cast<u32>(kBodies);
+            }
+            rows[i] = {c[i], a[i], b[i], s[i] * 0.001f, bodyA, bodyB};
+            rowsA[i] = {wc[i], wa[i], wb[i], s[i] * 0.001f, bodyA, bodyB};
+        }
+    };
+    // Every call starts from the same velocities: the timings do not depend on how far the
+    // iteration has converged.
+    std::vector<SolverBody<Vec3>> work;
+    std::vector<SolverBody<Vec3A>> workA;
+    std::vector<SolverBodyFull<Vec3>> workFull;
+    std::vector<SolverBodyFull<Vec3A>> workFullA;
+    const auto solveVec3 = [&] {
+        work = bodies;
+        solveRows(work, rows);
+        sink(work[0]);
+    };
+    const auto solveVec3A = [&] {
+        workA = bodiesA;
+        solveRows(workA, rowsA);
+        sink(workA[0]);
+    };
+    const auto solveInRegisters = [&] {
+        work = bodies;
+        solveRowsInRegisters(work, rows);
+        sink(work[0]);
+    };
+    const auto solveFull = [&] {
+        workFull = bodiesFull;
+        solveRowsFull(workFull, rows);
+        sink(workFull[0]);
+    };
+    const auto solveFullA = [&] {
+        workFullA = bodiesFullA;
+        solveRowsFull(workFullA, rowsA);
+        sink(workFullA[0]);
+    };
+    setPairs(0);
+    row("one row per pair, Vec3A stored", solveVec3, solveVec3A);
+    row("one row per pair, Vec3 stored", solveVec3, solveInRegisters);
+    row("one row per pair, Mat3 * Vec3A", solveFull, solveFullA);
+    setPairs(1);
+    row("four rows per pair, Vec3A stored", solveVec3, solveVec3A);
+    row("four rows per pair, Vec3 stored", solveVec3, solveInRegisters);
+    row("four rows per pair, Mat3 * Vec3A", solveFull, solveFullA);
+    setPairs(2);
+    row("independent rows, Vec3A stored", solveVec3, solveVec3A);
+    row("independent rows, four at a time (Vec3Wide)", solveVec3, [&] {
+        workA = bodiesA;
+        solveRowsWide(workA, rowsA);
+        sink(workA[0]);
+    });
+    row("independent rows, Mat3Wide * Vec3Wide", solveFull, [&] {
+        workFullA = bodiesFullA;
+        solveRowsWideFull(workFullA, rowsA);
+        sink(workFullA[0]);
+    });
+
+    header("Four records to four lanes and back (ns per group of four)");
+    {
+        const double groups = static_cast<double>(kCount / 4);
+        std::printf("  %-44s %6.2f ns\n", "Vec3Wide::gather + scatter (Vec3)", nsPerOp(
+            [&] {
+                for (usize i = 0; i + 4 <= kCount; i += 4) {
+                    Vec3Wide::gather(a[i], a[i + 1], a[i + 2], a[i + 3]).scatter(out[i], out[i + 1], out[i + 2], out[i + 3]);
+                }
+                sink(out[kCount - 1]);
+            },
+            groups));
+        std::printf("  %-44s %6.2f ns\n", "Vec3Wide::gather + scatter (Vec3A)", nsPerOp(
+            [&] {
+                for (usize i = 0; i + 4 <= kCount; i += 4) {
+                    Vec3Wide::gather(wa[i], wa[i + 1], wa[i + 2], wa[i + 3])
+                        .scatter(wout[i], wout[i + 1], wout[i + 2], wout[i + 3]);
+                }
+                sink(wout[kCount - 1]);
+            },
+            groups));
+        std::printf("  %-44s %6.2f ns\n", "Mat3Wide::gather, lane sums", nsPerOp(
+            [&] {
+                simd::Float4 sum = simd::zero();
+                for (usize i = 0; i + 4 <= kCount; i += 4) {
+                    const Mat3Wide wide = Mat3Wide::gather(m[i], m[i + 1], m[i + 2], m[i + 3]);
+                    sum = sum + (wide.c0.x + wide.c1.y) + wide.c2.z;
+                }
+                sink(sum);
+            },
+            groups));
+        std::printf("  %-44s %6.2f ns\n", "loadTransposed + storeTransposed", nsPerOp(
+            [&] {
+                for (usize i = 0; i + 4 <= kCount; i += 4) {
+                    simd::Float4 x;
+                    simd::Float4 y;
+                    simd::Float4 z;
+                    simd::Float4 w;
+                    simd::loadTransposed(&wa[i].x, &wa[i + 1].x, &wa[i + 2].x, &wa[i + 3].x, x, y, z, w);
+                    simd::storeTransposed(&wout[i].x, &wout[i + 1].x, &wout[i + 2].x, &wout[i + 3].x, x, y, z, w);
+                }
+                sink(wout[kCount - 1]);
+            },
+            groups));
+    }
+
+    header("Overlap of two f32 boxes: the comparisons chained with && -> the library (ns per test)");
+    // Three populations: the answer cannot be guessed, is almost always no, is almost always yes.
+    const f32 spreads[3] = {100.0f, 3000.0f, 10.0f};
+    const char* const populations[3] = {"half overlap", "almost none", "almost all"};
+    const auto chained = [](const auto& p, const auto& r) {
+        return p.upper.x >= r.lower.x && r.upper.x >= p.lower.x && p.upper.y >= r.lower.y && r.upper.y >= p.lower.y &&
+               p.upper.z >= r.lower.z && r.upper.z >= p.lower.z && !p.isEmpty() && !r.isEmpty();
+    };
+    const auto chainedInterior = [](const auto& p, const auto& r) {
+        return p.upper.x > r.lower.x && r.upper.x > p.lower.x && p.upper.y > r.lower.y && r.upper.y > p.lower.y &&
+               p.upper.z > r.lower.z && r.upper.z > p.lower.z && !p.isEmpty() && !r.isEmpty();
+    };
+    for (int population = 0; population < 3; ++population) {
+        const f32 spread = spreads[population];
+        std::vector<Aabb> boxes(kCount);
+        for (usize i = 0; i < kCount; ++i) {
+            const f32 x = rng.rangeFloat(-spread, spread);
+            const f32 y = rng.rangeFloat(-spread, spread);
+            const f32 z = rng.rangeFloat(-spread, spread);
+            const f32 ex = rng.rangeFloat(40.0f, 90.0f);
+            const f32 ey = rng.rangeFloat(40.0f, 90.0f);
+            const f32 ez = rng.rangeFloat(40.0f, 90.0f);
+            boxes[i] = Aabb::fromCenterExtents(Vec3{x, y, z}, Vec3{ex, ey, ez});
+        }
+        const auto pairs = [&](const auto& set, const auto& test) {
+            return [&set, test] {
+                usize count = 0;
+                for (usize i = 0; i + 1 < kCount; ++i) {
+                    count += test(set[i], set[i + 1]) ? 1u : 0u;
+                }
+                sink(count);
+            };
+        };
+        const auto oneQuery = [&](const auto& set, const auto& test) {
+            return [&set, test] {
+                const auto query = set[7]; // a copy: the query box of a tree traversal
+                usize count = 0;
+                for (usize i = 0; i < kCount; ++i) {
+                    count += test(set[i], query) ? 1u : 0u;
+                }
+                sink(count);
+            };
+        };
+        const auto library = [](const auto& p, const auto& r) { return overlaps(p, r); };
+        const auto libraryInterior = [](const auto& p, const auto& r) { return overlapsInterior(p, r); };
+        char name[64];
+        std::snprintf(name, sizeof(name), "f32, pairs of an array, %s", populations[population]);
+        row(name, pairs(boxes, chained), pairs(boxes, library));
+        std::snprintf(name, sizeof(name), "f32, one box against the others, %s", populations[population]);
+        row(name, oneQuery(boxes, chained), oneQuery(boxes, library));
+        std::snprintf(name, sizeof(name), "f32 interior, one box, %s", populations[population]);
+        row(name, oneQuery(boxes, chainedInterior), oneQuery(boxes, libraryInterior));
+    }
+}
+
 int run(int argc, char** argv) {
     const char* only = nullptr; // --only <section>: one section, to compare two builds without the wait
     for (int i = 1; i < argc; ++i) {
@@ -1365,7 +1784,7 @@ int run(int argc, char** argv) {
         {"inline", &measureInlineTypes},     {"engine", &measureEngineTools},
         {"physics", &measurePhysicsTools},   {"clusters", &measureClusterTools},
         {"rounding", &measureIntegerRounding}, {"records", &measureRecordCulling},
-        {"poses", &measureRigidPoses},
+        {"poses", &measureRigidPoses},        {"registers", &measureRegisterTypes},
     };
     bool ran = false;
     for (const Section& section : sections) {

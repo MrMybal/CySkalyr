@@ -116,6 +116,8 @@ CySkalyr/
 │   │   └── ScalarRounding.h                         # f64 -> i64 par une instruction (ARM64), jalon 13
 │   ├── linear/
 │   │   ├── Vec2.h, Vec3.h, Vec4.h
+│   │   ├── Vec3A.h                                  # trois f32 dans un registre (16 octets), jalon 22
+│   │   ├── Vec3Wide.h                               # Vec3Wide, Mat3Wide : quatre vecteurs ou matrices côte à côte, jalon 22
 │   │   ├── Quat.h, Rotator.h
 │   │   ├── Mat3.h, Mat4.h, Mat3x4.h
 │   │   ├── Transform.h
@@ -172,6 +174,7 @@ CySkalyr/
 │   ├── MigrationToolsRegression.cpp                 # boîtes, segments, secteurs, codage, quaternions duaux
 │   ├── KernelParityRegression.cpp
 │   ├── RandomAndExtrasRegression.cpp
+│   ├── RegisterAndWideRegression.cpp                # Vec3A, Vec3Wide, Mat3Wide, recouvrement de boîtes sans branche
 │   ├── NoExceptionsSmoke.cpp
 │   ├── Measurements.cpp
 │   └── consumer/                                    # consommateur find_package hors arbre
@@ -1077,6 +1080,67 @@ avec Clang 23.1.7, `-ffp-contract=off -fno-fast-math`, dans quatre paliers, sans
 * [x] `cyskalyr_kernel_symbols` en Shipping : les objets ThinLTO sont du bitcode, seuls leurs
   symboles sont vérifiés.
 
+### Jalon 22 — Ce que l'audit a trouvé : types en registre, formes sans branche
+Demande du 2026-12-04, après un audit de la bibliothèque dans les conditions du moteur (Clang
+23.1.7, Windows, Linux, Android, LWC, usage par Cyphys) : « fait tout ce qu'il faut pour la
+bibliothèque de maths », puis un document d'entrée pour l'audit de Cyphys. L'audit confirme les
+méthodes (bits identiques en SSE2, AVX2 et ARM64, positions f64 et solveur f32 pour le LWC) et
+trouve des coûts d'organisation, pas d'arithmétique. Même règle (convention 4.14) : aucun bit ne
+change ; ce qui ralentit une expression existante n'est pas retenu.
+* [x] **`load3`, `load2`, `store3`, `store2` typés flottants en SSE2, sous Clang seulement**
+  (`_mm_loadl_pi`, `_mm_storel_pi` au lieu des formes entières `_mm_loadl_epi64`) : mêmes bits,
+  mais Clang garde alors en registre un `Vec3` temporaire calculé juste avant. Avec la forme
+  entière, le temporaire passait par la pile et le chargement de 8 octets attendait les deux
+  écritures de 4 octets (blocage de la retransmission écriture-lecture) : `cross(a - b, c - d)`
+  1,66 → 1,03 ns. GCC et MSVC compilent la forme flottante comme une fusion dans un registre,
+  plus lente chez eux (`cross` 0,68 → 0,93 ns sous GCC 13, `cross(a - b, c - d)` 2,0 → 12,5 ns
+  sous MSVC) : ils gardent la forme entière, et leurs temps ne changent pas.
+* [x] **`cross(Vec3)` sur NEON par ses composantes** : la forme en voies y coûtait un
+  rechargement de 12 octets par opérande (2,5 contre 1,1 ns sur le Quest 3). `simd::cross3`
+  reste la forme des valeurs déjà en registre, avec une permutation NEON en une instruction
+  (`vqtbl1q_u8`) pour les deux rotations de trois voies.
+* [x] **`overlaps` et `overlapsInterior` des boîtes f32 sans branche** (trois voies). Même
+  table de vérité, boîtes vides et NaN compris. Le coût devient constant (0,7 ns contre une boîte
+  de requête, 1,0 à 1,4 ns pour des paires d'un tableau) : ×1,2 à ×3,3 dès que la réponse ne se
+  devine pas ou qu'elle est oui, **plus lent quand la réponse est presque toujours non** (la
+  sortie au premier test n'existe plus : 0,6 → 0,75 ns contre une boîte de requête, 0,6 → 1,0 à
+  1,4 ns pour des paires). Choix assumé : dans un arbre de boîtes la réponse ne se devine pas.
+  Les boîtes f64 gardent leur code (voir « écarté »).
+* [x] **`Vec3A`** (`linear/Vec3A.h`) : trois f32 dans un registre, 16 octets alignés sur 16,
+  pour le calcul des boucles chaudes ; `Vec3` reste le type des données (convention 4.6
+  inchangée). Chaque fonction rend dans x, y, z les bits de la fonction de `Vec3` du même nom :
+  arithmétique, `dot`, `cross`, longueurs, `normalize` et ses variantes, `min`, `max`, `clamp`,
+  `abs`, `lerp`, `reflect`, `projectOnPlane`, `rotate` et `inverseRotate` par un quaternion,
+  `Mat3 * Vec3A`, `fast::normalize`. Le quatrième flottant n'appartient à aucun résultat, n'est
+  ni comparé ni haché, et aucune fonction ne divise par lui (MSVC refusait la division du repli
+  scalaire, « division potentielle par 0 » : la quatrième voie d'un quotient divise par `b.z`).
+  `Vec3A` sert aux chaînes d'opérations dépendantes ; une boucle qui applique une seule opération
+  à des tableaux reste mieux servie par des `Vec3`, que GCC vectorise d'un élément à l'autre.
+* [x] **`Vec3Wide` et `Mat3Wide`** (`linear/Vec3Wide.h`) : quatre vecteurs ou quatre matrices
+  côte à côte (structure de tableaux sur `Float4`), avec `gather`, `scatter`, `load`, `store` ;
+  `transpose4`, `loadTransposed`, `storeTransposed` dans `simd/Float4.h`. Chaque voie a les bits
+  de la fonction scalaire : un solveur par quatre et un solveur ligne par ligne qui appliquent
+  les mêmes lignes dans le même ordre donnent le même résultat. Cyphys peut y remplacer sa copie
+  (`src/dynamics/Wide4.h`).
+* [x] **Mesuré puis écarté** (chaque forme perdait sur au moins une expression existante) :
+  * `Mat3 * Mat3` en voies : ×1,22 au repos, mais 0,78 dans `R * diag * Rᵗ` et 0,75 dans
+    `orthonormalize(M * N)` (permutations) ;
+  * `Mat3 * Vec3` en voies pour le `Vec3` de 12 octets : ×1,42 au repos, 0,71 (SSE2) et 0,54
+    (AVX2) derrière un produit scalaire (`(M * N) * v`), 0,14 à 0,31 avec un chargement par
+    colonne sur une matrice temporaire. Le produit en voies est offert là où l'opérande est déjà
+    en registre : `Mat3 * Vec3A` ;
+  * `determinant(Mat3)` en voies par blocs ; les formes de `load3` typées scalaire (elles gardent
+    tout en registre mais chargent mal les colonnes intérieures : `determinant` 0,67 à 0,87) ;
+  * `overlaps` des boîtes f64 par des comparaisons reliées par `&` : ×1,4 à ×2,3 sous Clang en
+    SSE2 et ×1,3 sur le Quest 3 contre une boîte de requête, mais 3,4 ns constants sous MSVC
+    (0,6 à 3,1 avant) et 1,15 ns en AVX2 sous Clang (0,6 à 1,6 avant) ; une forme en voies f64
+    écrite à la main reste autour de 1 ns partout, sans gain sur le cas imprévisible.
+* [x] Tests : `cyskalyr_register_and_wide_regression` (`Vec3A`, `Vec3Wide`, `Mat3Wide`
+  contre `Vec3` et `Mat3` bit à bit, valeurs spéciales comprises ; recouvrement des boîtes f32 et
+  f64 contre les comparaisons écrites une à une ; chargements transposés ; une ligne de contact
+  par quatre égale à la même ligne seule). Mesures : section `registers` de
+  `cyskalyr_measurements`.
+
 ---
 
 ## 7. Consignes opérationnelles
@@ -1135,6 +1199,7 @@ avec Clang 23.1.7, `-ffp-contract=off -fno-fast-math`, dans quatre paliers, sans
 | Jalon 8 — hiérarchies de boîtes et articulations (Cyphys) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 9 — groupes de triangles (Cyprism) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 10 — manques relevés par les dix audits de migration | ✅ terminé le 2026-11-30 (blocs A et B, sauf les noyaux d'animation) : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 |
+| Jalon 22 — ce que l'audit a trouvé : `Vec3A`, `Vec3Wide`, `Mat3Wide`, formes sans branche, version 0.12.0 | ✅ validé le 2026-12-04 : matrice entièrement verte (17 configurations à 23 tests, installation et consommateur) ; quatre paliers Cyngine sous Windows et sous Linux (Clang 23.1.7, 23 tests sur 23 chacun) ; Android ARM64 sur appareil : 21 programmes sur 21 (20 sur 20 en partagé) ; empreintes inchangées ; ligne de contact : `Vec3A` stocké x1,51 (clang-cl), x1,14 (MSVC), x1,83 (GCC), x1,65 (Quest 3) ; par quatre avec `Mat3Wide` x1,82, x2,09, x2,25, x1,72 ; sous Clang `cross(a - b, c - d)` 1,66 → 1,03 ns ; restent perdants : `overlaps` f32 quand la réponse est presque toujours non (paires d'un tableau), `Vec3A` dans les boucles d'une seule opération (GCC, NDK Clang), `Vec3A(v)` sur des données de 12 octets sous MSVC ; détail dans [Validation.md](Validation.md) |
 | Jalon 21 — conditions de construction de Cyngine (Clang 23.1.7, quatre paliers), CySokl 0.3, version 0.11.0 | ✅ terminé le 2026-12-04 : quatre paliers Cyngine sous Windows et sous Linux (Clang 23.1.7, 22 tests sur 22 chacun) ; matrice entièrement verte (17 configurations, installation et consommateur) ; Android ARM64 sur appareil : 20 programmes sur 20 et 19 sur 19 contre CySokl 0.3.0 ; mêmes bits que `2c30d13` (12 constructions) ; `sinCos(f32)` en SSE2 seul ramené de 10,6 à 6,0 ns |
 | Jalon 20 — écarts restants : `atan2`, produits et rotation rapides, `fast::inverse` | ✅ terminé le 2026-12-04 : matrice entièrement verte (17 configurations, installation et consommateur) ; Android ARM64 sur appareil : 20 programmes sur 20 (19 sur 19 en partagé) ; empreintes inchangées ; `atan2` exact : mêmes bits sur environ 27 milliards de paires ; clang-cl AVX-512 : `atan2` 3,50 ns (rtm 3,86), `fast::atan2` 2,82, `fast::multiply(Quat)` 0,88 (Jolt 0,83), `fast::rotate` 1,11 (Jolt 1,14), `fast::inverse` 5,55 (Eigen 5,84) ; restent derrière : les formats (`Vec3` de 12 octets, `Mat3` de 36), `fast::cos` contre DirectXMath, sous Linux `fast::inverse` contre Jolt ; détail dans [Validation.md](Validation.md) |
 | Jalon 19 — derniers retards : `atan2`, `slerp`, `toMatrix`, fonctions rapides sur tableaux | ✅ terminé le 2026-12-04 : matrice entièrement verte (17 configurations, installation et consommateur) ; Android ARM64 sur appareil : 20 programmes sur 20 ; empreintes inchangées ; clang-cl AVX-512 : `atan2` 3,85 ns (rtm 3,91), `slerp` 10,3 (rtm 11,2), `toMatrix` 1,37 (Jolt 1,43), tableaux `fast::exp` 0,141 (Eigen 0,141), `fast::log` 0,20 (Eigen 0,34), `fast::sin` 0,216 (Eigen 0,189, à 1,15 ulp contre 1,50) ; sous Linux `atan2` et `toMatrix` restent derrière Jolt ; détail dans [Validation.md](Validation.md) |

@@ -155,6 +155,20 @@ template <Real T> [[nodiscard]] constexpr bool contains(const TAabb<T>& outer, c
 }
 /// True when the two boxes share at least one point (touching boxes overlap).
 template <Real T> [[nodiscard]] constexpr bool overlaps(const TAabb<T>& a, const TAabb<T>& b) noexcept {
+    if constexpr (std::is_same_v<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            // The twelve comparisons below, three lanes at a time and without a branch: the answer
+            // of a box tree is not predictable, and each wrong guess costs more than the test.
+            using namespace simd;
+            const Float4 aLower = load3(&a.lower.x);
+            const Float4 aUpper = load3(&a.upper.x);
+            const Float4 bLower = load3(&b.lower.x);
+            const Float4 bUpper = load3(&b.upper.x);
+            const Mask4 reached = cmpGe(aUpper, bLower) & cmpGe(bUpper, aLower);
+            const Mask4 empty = cmpGt(aLower, aUpper) | cmpGt(bLower, bUpper);
+            return allTrue3(reached & ~empty);
+        }
+    }
     return a.upper.x >= b.lower.x && b.upper.x >= a.lower.x && a.upper.y >= b.lower.y && b.upper.y >= a.lower.y &&
            a.upper.z >= b.lower.z && b.upper.z >= a.lower.z && !a.isEmpty() && !b.isEmpty();
 }
@@ -171,6 +185,18 @@ template <Real T>
 /// axis. Boxes that only touch (a common face, edge or corner) do not overlap here: the test for
 /// "these two zones of a partition claim the same volume".
 template <Real T> [[nodiscard]] constexpr bool overlapsInterior(const TAabb<T>& a, const TAabb<T>& b) noexcept {
+    if constexpr (std::is_same_v<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            using namespace simd; // as overlaps(), with strict comparisons
+            const Float4 aLower = load3(&a.lower.x);
+            const Float4 aUpper = load3(&a.upper.x);
+            const Float4 bLower = load3(&b.lower.x);
+            const Float4 bUpper = load3(&b.upper.x);
+            const Mask4 crossed = cmpGt(aUpper, bLower) & cmpGt(bUpper, aLower);
+            const Mask4 empty = cmpGt(aLower, aUpper) | cmpGt(bLower, bUpper);
+            return allTrue3(crossed & ~empty);
+        }
+    }
     return a.upper.x > b.lower.x && b.upper.x > a.lower.x && a.upper.y > b.lower.y && b.upper.y > a.lower.y &&
            a.upper.z > b.lower.z && b.upper.z > a.lower.z && !a.isEmpty() && !b.isEmpty();
 }

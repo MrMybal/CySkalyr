@@ -77,14 +77,26 @@ struct Mask4 {
 [[nodiscard]] CY_FORCEINLINE Float4 load4a(const f32* p) noexcept {
     return {_mm_load_ps(p)};
 }
-/// Loads exactly 3 floats (no read past p[2]); lane w is +0.
-[[nodiscard]] CY_FORCEINLINE Float4 load3(const f32* p) noexcept {
-    const __m128 xy = _mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(p)));
-    return {_mm_movelh_ps(xy, _mm_load_ss(p + 2))};
-}
+// The two-float half of load3 / load2 / store3 / store2. Under Clang it is read and written as a
+// vector of two floats (movlps) rather than as a 64-bit integer (movq): the same bits, and a Vec3
+// that was just computed component by component - cross(a - b, c - d) - then stays in registers.
+// With the integer form Clang kept such a temporary in memory, where the 8-byte load waited for
+// two 4-byte stores to retire (1.66 ns -> 1.03 ns on that expression, Clang 23). GCC and MSVC
+// compile the float form as a merge into a register, which is slower for them (cross on two
+// arrays 0.68 -> 0.93 ns with GCC 13, cross(a - b, c - d) 2.0 -> 12.5 ns with MSVC 19.40): they
+// keep the integer form.
+
 /// Loads exactly 2 floats; lanes z and w are +0.
 [[nodiscard]] CY_FORCEINLINE Float4 load2(const f32* p) noexcept {
+#if defined(__clang__)
+    return {_mm_loadl_pi(_mm_setzero_ps(), reinterpret_cast<const __m64*>(p))};
+#else
     return {_mm_castsi128_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(p)))};
+#endif
+}
+/// Loads exactly 3 floats (no read past p[2]); lane w is +0.
+[[nodiscard]] CY_FORCEINLINE Float4 load3(const f32* p) noexcept {
+    return {_mm_movelh_ps(load2(p).v, _mm_load_ss(p + 2))};
 }
 
 CY_FORCEINLINE void store4(f32* p, Float4 a) noexcept {
@@ -93,13 +105,17 @@ CY_FORCEINLINE void store4(f32* p, Float4 a) noexcept {
 CY_FORCEINLINE void store4a(f32* p, Float4 a) noexcept {
     _mm_store_ps(p, a.v);
 }
+CY_FORCEINLINE void store2(f32* p, Float4 a) noexcept {
+#if defined(__clang__)
+    _mm_storel_pi(reinterpret_cast<__m64*>(p), a.v);
+#else
+    _mm_storel_epi64(reinterpret_cast<__m128i*>(p), _mm_castps_si128(a.v));
+#endif
+}
 /// Stores lanes x, y, z (no write past p[2]).
 CY_FORCEINLINE void store3(f32* p, Float4 a) noexcept {
-    _mm_storel_epi64(reinterpret_cast<__m128i*>(p), _mm_castps_si128(a.v));
+    store2(p, a);
     _mm_store_ss(p + 2, _mm_movehl_ps(a.v, a.v));
-}
-CY_FORCEINLINE void store2(f32* p, Float4 a) noexcept {
-    _mm_storel_epi64(reinterpret_cast<__m128i*>(p), _mm_castps_si128(a.v));
 }
 
 [[nodiscard]] CY_FORCEINLINE f32 getX(Float4 a) noexcept {
@@ -198,6 +214,19 @@ template <int A0, int A1, int B2, int B3> [[nodiscard]] CY_FORCEINLINE Float4 sh
 [[nodiscard]] CY_FORCEINLINE f32 sum4(Float4 a) noexcept {
     const __m128 pairs = _mm_add_ps(a.v, _mm_shuffle_ps(a.v, a.v, _MM_SHUFFLE(2, 3, 0, 1))); // (x+y, ., z+w, .)
     return _mm_cvtss_f32(_mm_add_ss(pairs, _mm_movehl_ps(pairs, pairs)));
+}
+
+/// Transposes the 4 x 4 block whose rows are a, b, c, d: afterwards `a` holds the four lanes x
+/// (a.x, b.x, c.x, d.x), `b` the four lanes y, `c` the lanes z and `d` the lanes w.
+CY_FORCEINLINE void transpose4(Float4& a, Float4& b, Float4& c, Float4& d) noexcept {
+    const __m128 lowAB = _mm_unpacklo_ps(a.v, b.v);  // a.x b.x a.y b.y
+    const __m128 lowCD = _mm_unpacklo_ps(c.v, d.v);  // c.x d.x c.y d.y
+    const __m128 highAB = _mm_unpackhi_ps(a.v, b.v); // a.z b.z a.w b.w
+    const __m128 highCD = _mm_unpackhi_ps(c.v, d.v); // c.z d.z c.w d.w
+    a.v = _mm_movelh_ps(lowAB, lowCD);
+    b.v = _mm_movehl_ps(lowCD, lowAB);
+    c.v = _mm_movelh_ps(highAB, highCD);
+    d.v = _mm_movehl_ps(highCD, highAB);
 }
 
 // ===================================================================================================
@@ -316,6 +345,21 @@ template <int Lane> [[nodiscard]] CY_FORCEINLINE f32 get(Float4 a) noexcept {
 
 template <int I0, int I1, int I2, int I3> [[nodiscard]] CY_FORCEINLINE Float4 swizzle(Float4 a) noexcept {
     static_assert(I0 >= 0 && I0 < 4 && I1 >= 0 && I1 < 4 && I2 >= 0 && I2 < 4 && I3 >= 0 && I3 < 4);
+    // The rotations of the lanes x, y, z (the shuffles of a cross product) have no single NEON
+    // permute: the generic form below becomes three instructions, on the critical path of every
+    // cross3. A table lookup is one, with a constant that a loop keeps in a register (measured on a
+    // Cortex-A78 class core: rotate(Quat, Vec3) 9.7 ns -> 5.1 ns).
+    if constexpr (I3 == 3 && ((I0 == 1 && I1 == 2 && I2 == 0) || (I0 == 2 && I1 == 0 && I2 == 1))) {
+        // Bytes 4 i .. 4 i + 3 of the source for each lane i of the result, lowest byte first.
+        constexpr u64 kLaneBytes = 0x03020100ull;
+        constexpr u64 kLaneStep = 0x04040404ull;
+        constexpr u64 kLow = (kLaneBytes + kLaneStep * static_cast<u64>(I0)) |
+                             ((kLaneBytes + kLaneStep * static_cast<u64>(I1)) << 32);
+        constexpr u64 kHigh = (kLaneBytes + kLaneStep * static_cast<u64>(I2)) |
+                              ((kLaneBytes + kLaneStep * static_cast<u64>(I3)) << 32);
+        const uint8x16_t table = vcombine_u8(vcreate_u8(kLow), vcreate_u8(kHigh));
+        return {vreinterpretq_f32_u8(vqtbl1q_u8(vreinterpretq_u8_f32(a.v), table))};
+    }
     float32x4_t r = vdupq_n_f32(vgetq_lane_f32(a.v, I0));
     r = vsetq_lane_f32(vgetq_lane_f32(a.v, I1), r, 1);
     r = vsetq_lane_f32(vgetq_lane_f32(a.v, I2), r, 2);
@@ -336,6 +380,17 @@ template <int A0, int A1, int B2, int B3> [[nodiscard]] CY_FORCEINLINE Float4 sh
 }
 [[nodiscard]] CY_FORCEINLINE f32 sum4(Float4 a) noexcept {
     return (vgetq_lane_f32(a.v, 0) + vgetq_lane_f32(a.v, 1)) + (vgetq_lane_f32(a.v, 2) + vgetq_lane_f32(a.v, 3));
+}
+
+CY_FORCEINLINE void transpose4(Float4& a, Float4& b, Float4& c, Float4& d) noexcept {
+    const float32x4_t lowAC = vzip1q_f32(a.v, c.v);  // a.x c.x a.y c.y
+    const float32x4_t lowBD = vzip1q_f32(b.v, d.v);  // b.x d.x b.y d.y
+    const float32x4_t highAC = vzip2q_f32(a.v, c.v); // a.z c.z a.w c.w
+    const float32x4_t highBD = vzip2q_f32(b.v, d.v); // b.z d.z b.w d.w
+    a.v = vzip1q_f32(lowAC, lowBD);
+    b.v = vzip2q_f32(lowAC, lowBD);
+    c.v = vzip1q_f32(highAC, highBD);
+    d.v = vzip2q_f32(highAC, highBD);
 }
 
 // ===================================================================================================
@@ -505,6 +560,16 @@ template <int A0, int A1, int B2, int B3> [[nodiscard]] CY_FORCEINLINE Float4 sh
     return (a.v[0] + a.v[1]) + (a.v[2] + a.v[3]);
 }
 
+CY_FORCEINLINE void transpose4(Float4& a, Float4& b, Float4& c, Float4& d) noexcept {
+    const Float4 rows[4] = {a, b, c, d};
+    for (int lane = 0; lane < 4; ++lane) {
+        a.v[lane] = rows[lane].v[0];
+        b.v[lane] = rows[lane].v[1];
+        c.v[lane] = rows[lane].v[2];
+        d.v[lane] = rows[lane].v[3];
+    }
+}
+
 #endif
 
 // ===================================================================================================
@@ -541,6 +606,27 @@ template <int A0, int A1, int B2, int B3> [[nodiscard]] CY_FORCEINLINE Float4 sh
 /// (ax*bx + ay*by) + (az*bz + aw*bw).
 [[nodiscard]] CY_FORCEINLINE f32 dot4(Float4 a, Float4 b) noexcept {
     return sum4(a * b);
+}
+
+/// Four floats read at each of four addresses, turned by a quarter: `a` receives the first float of
+/// each address (lane k from pk), `b` the second, `c` the third and `d` the fourth. The way from
+/// four records of an array of structures to four lanes of a structure of arrays.
+CY_FORCEINLINE void loadTransposed(const f32* p0, const f32* p1, const f32* p2, const f32* p3, Float4& a, Float4& b,
+                                   Float4& c, Float4& d) noexcept {
+    a = load4(p0);
+    b = load4(p1);
+    c = load4(p2);
+    d = load4(p3);
+    transpose4(a, b, c, d);
+}
+/// The inverse of loadTransposed: lane k of (a, b, c, d) is written as the four floats at pk.
+CY_FORCEINLINE void storeTransposed(f32* p0, f32* p1, f32* p2, f32* p3, Float4 a, Float4 b, Float4 c,
+                                    Float4 d) noexcept {
+    transpose4(a, b, c, d);
+    store4(p0, a);
+    store4(p1, b);
+    store4(p2, c);
+    store4(p3, d);
 }
 
 /// Cross product of the x, y, z lanes: (ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx). Lane w of

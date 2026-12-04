@@ -42,6 +42,7 @@ TEST_BINARIES = [
     "cyskalyr_physics_tools_regression",
     "cyskalyr_migration_tools_regression",
     "cyskalyr_random_and_extras_regression", "cyskalyr_kernel_parity_regression", "cyskalyr_array_math_regression",
+    "cyskalyr_register_and_wide_regression",
     "cyskalyr_no_exceptions_smoke",
     "cyskalyr_example_CameraAndCulling", "cyskalyr_example_TransformsAndConventions",
     "cyskalyr_example_DeterministicRandomAndCurves",

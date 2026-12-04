@@ -1,6 +1,6 @@
 # Consumer handoff — Cyngine Core
 
-Contract offered by **CySkalyr 0.11.1** to the layer built on top of it. Everything listed here is
+Contract offered by **CySkalyr 0.12.0** to the layer built on top of it. Everything listed here is
 implemented, tested (see [Validation.md](Validation.md)) and installed by
 `cmake --install <build> --prefix <prefix>`.
 
@@ -9,7 +9,7 @@ implemented, tested (see [Validation.md](Validation.md)) and installed by
 ### Installed package (recommended)
 
 ```cmake
-find_package(CySkalyr 0.11 CONFIG REQUIRED)    # finds CySokl 0.3.1 itself (find_dependency)
+find_package(CySkalyr 0.12 CONFIG REQUIRED)    # finds CySokl 0.3.1 itself (find_dependency)
 target_link_libraries(CyngineCore PUBLIC CySkalyr::CySkalyr)
 ```
 
@@ -42,7 +42,7 @@ Installed tree:
 ```text
 <prefix>/include/cyskalyr/...                      public headers
 <prefix>/lib/cyskalyr.lib | libcyskalyr.a          (cyskalyrd.lib / libcyskalyrd.a in Debug)
-<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.11 shared build only
+<prefix>/bin/cyskalyr.dll | lib/libcyskalyr.so.0.12 shared build only
 <prefix>/lib/cmake/CySkalyr/CySkalyrConfig.cmake   + CySkalyrConfigVersion.cmake, CySkalyrTargets*.cmake
 <prefix>/share/doc/CySkalyr/LICENSE, README.md
 ```
@@ -142,6 +142,35 @@ instance data), `Transform`, `RigidTransform` (rotation and translation, no scal
 their `D` twins. All trivially copyable, sizes and alignments pinned by `static_assert` (`Vec3`
 12 bytes; `Vec4`, `Quat` 16 bytes aligned to 16; `Mat4` 64; `Transform` 48; `RigidTransform` 32). Every type has `hash()` for `cysokl::hashOf` / `HashMap` keys and a
 stable name (`cysokl::typeName<Vec3>() == "CySkalyr.Vec3"`).
+
+**Types for the computation of a hot loop** (Jalon 22). `Vec3` is the type of the data: 12 bytes,
+no padding, and therefore no register of its own, so a chain of `Vec3` operations is compiled
+component by component. Two types compute in registers and give **the same bits**:
+
+- `Vec3A` (`linear/Vec3A.h`): three f32 in one SIMD register, 16 bytes aligned on 16. Build it
+  from a `Vec3` (`Vec3A(v)`), compute (`+ - * /`, `dot`, `cross`, `length`, `normalize`,
+  `normalizeOr`, `min`, `max`, `clamp`, `abs`, `lerp`, `reflect`, `projectOnPlane`,
+  `rotate(q, v)`, `inverseRotate(q, v)`, `Mat3 * Vec3A`, `fast::normalize`), store it back with
+  `xyz()`, or keep it as the 16-byte storage of a solver. Its fourth float, `padding`, belongs
+  to no result: never compare or hash the 16 raw bytes. Rows of a contact solver (two cross
+  products, a dot product, four updates): 6.9 ns with `Vec3`, 4.3 ns with `Vec3A` stored as
+  such, 5.7 ns with `Vec3A` computed from 12-byte data (x86-64, SSE2, Clang 23); 24 against 15
+  to 17 ns on a Quest 3. It is the type of a chain of dependent operations: a loop that applies
+  one operation to whole arrays is still best written on `Vec3` arrays, which compilers
+  vectorise across elements (or on the batch kernels). With MSVC, convert at the edges of the
+  loop, not per row: `Vec3A(v)` on freshly written 12-byte data is slow there (rows computed
+  from 12-byte data: 8.9 -> 15.8 ns, against 7.7 ns with `Vec3A` stored).
+- `Vec3Wide` and `Mat3Wide` (`linear/Vec3Wide.h`): four vectors, or four 3 x 3 matrices, side by
+  side (a structure of arrays over `simd::Float4`), with `gather` / `scatter` from and to four
+  `Vec3` or `Vec3A`, `load` / `store` for data already kept as three arrays, and
+  `simd::loadTransposed` / `storeTransposed` / `transpose4` for other records. Lane k of
+  every function has the bits of the `Vec3` / `Mat3` function on the k-th input, so a solver
+  that takes four independent rows at a time gives the result of the same rows taken one by one.
+
+A matrix product does not have a faster form for 12-byte operands: `Mat3 * Vec3` and
+`Mat3 * Mat3` stay as they are (the forms in lanes were measured and lost in chains, see
+`docs/Validation.md`, Jalon 22). In a hot loop write `M * (N * v)` rather than `(M * N) * v`,
+and take `Mat3 * Vec3A`.
 
 ### Camera and projection
 
@@ -616,7 +645,7 @@ anything that must replay.
   `MAJOR.MINOR`.
 - `linkedVersion() == kCySkalyrVersion` checks headers against the linked library;
   `builtAgainstCySoklVersion()` tells which CySokl the library was built with.
-- Frozen within 0.11: the conventions of section 2, the layouts and sizes of the public types,
+- Frozen within 0.12: the conventions of section 2, the layouts and sizes of the public types,
   the `MathError` values, the stable type names, and **the bits of every result** (a change of
   result is a breaking change and bumps the minor version).
 

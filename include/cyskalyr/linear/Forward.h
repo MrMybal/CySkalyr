@@ -40,6 +40,8 @@ using IVec2 = TVec2<i32>;
 using IVec3 = TVec3<i32>;
 using IVec4 = TVec4<i32>;
 
+struct Vec3A; // linear/Vec3A.h: three f32 in one 16-byte register, the working type of hot loops
+
 template <Real T> struct TQuat;
 template <Real T> struct TMat3;
 template <Real T> struct TMat4;

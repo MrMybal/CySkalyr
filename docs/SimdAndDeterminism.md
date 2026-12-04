@@ -210,6 +210,24 @@ baseline of each architecture: no dispatch, no special flag, usable in every hea
 `Quat`, `Mat4`, `Mat3x4` and `Transform` use it at run time and plain scalar code at compile
 time, with the same operations in the same order.
 
+`Vec3A` (three f32 in a register, `linear/Vec3A.h`) and `Vec3Wide` / `Mat3Wide` (four vectors or
+matrices side by side, `linear/Vec3Wide.h`) are built on the same stage, under the same rule:
+each function performs the operations of the `Vec3` / `Mat3` function of the same name, in the
+same order, so its x, y, z (or each of its four lanes) have the same bits on SSE2, NEON, the
+scalar fallback and in constant expressions (`Vec3A`; the wide types are run time only). A
+caller may therefore move a computation between `Vec3`, `Vec3A` and `Vec3Wide`, or change how
+many rows it batches, without changing a result. Two things are not part of any result: the
+fourth float of a `Vec3A`, and the order in which a caller applies its rows.
+
+**Temporaries and the 12-byte `Vec3`.** A `Vec3` computed by one function and read by the next
+has no register of its own. Whether the compiler keeps it in registers depends on how the next
+function reads it. Under Clang, `load3` and `store3` use float-typed halves (`_mm_loadl_pi`,
+`_mm_storel_pi`) because the integer-typed forms made such a temporary go through memory, where
+an 8-byte load then waited for two 4-byte stores (`cross(a - b, c - d)`: 1.66 ns, 1.03 ns since
+Jalon 22, the same bits). GCC and MSVC keep the integer-typed forms: they compile the float
+form as a merge into a register and lose time with it. The same effect is why `Mat3 * Vec3` is
+not written in lanes, and why `cross(Vec3)` uses its components on NEON.
+
 The same directory holds `simd/ScalarRounding.h`: the conversion of one f64 to an i64 in the four
 rounding directions. ARM64 has an instruction for each (`FCVTZS`, `FCVTMS`, `FCVTPS`, `FCVTAS`)
 that saturates at the ends of the range and gives 0 for NaN, which is the contract of

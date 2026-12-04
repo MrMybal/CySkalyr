@@ -18,7 +18,7 @@ fondation proviennent de CySokl.
 | --- | --- |
 | `core/` | `Scalar.h`, `Math.h`, `FastMath.h`, `Angle.h`, `Approx.h`, `Constants.h`, `Errors.h`, `Version.h` |
 | `simd/` | `Float4.h`, `Simd.h`, `ScalarRounding.h` |
-| `linear/` | `Vec2/3/4.h`, `Quat.h`, `Rotator.h`, `Mat3.h`, `Mat4.h`, `Mat3x4.h`, `Transform.h`, `RigidTransform.h`, `DualQuat.h`, `Decomposition.h` |
+| `linear/` | `Vec2/3/4.h`, `Vec3A.h`, `Vec3Wide.h`, `Quat.h`, `Rotator.h`, `Mat3.h`, `Mat4.h`, `Mat3x4.h`, `Transform.h`, `RigidTransform.h`, `DualQuat.h`, `Decomposition.h` |
 | `conventions/` | `Projection.h`, `Screen.h`, `CoordinateSystems.h` |
 | `geom/` | En-têtes des formes, `Intersections.h`, `Sweeps.h`, `NormalCone.h` |
 | `lwc/` | `WorldCoords.h`, `Sectors.h`, `WorldRigidTransform.h` |

@@ -168,7 +168,11 @@ template <VecComponent T> [[nodiscard]] constexpr T dot(const TVec3<T>& a, const
 /// (a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x). In Cyngine's left-handed frame,
 /// cross(forward, right) == up.
 template <VecComponent T> [[nodiscard]] constexpr TVec3<T> cross(const TVec3<T>& a, const TVec3<T>& b) noexcept {
-    if constexpr (std::is_same_v<T, f32>) {
+    // On NEON the component form below is the faster one for a 12-byte Vec3 (Quest 3: 1.1 ns
+    // against 2.5 ns in a loop over two arrays, which the compiler then vectorises across
+    // iterations; 12.8 against 19.5 ns when the operands were just written). The same bits either
+    // way. simd::cross3 remains the form for values already in a register (rotate, Vec3A).
+    if constexpr (std::is_same_v<T, f32> && !CYSKALYR_SIMD_NEON) {
         if (!std::is_constant_evaluated()) {
             TVec3<f32> result;
             simd::store3(&result.x, simd::cross3(simd::load3(&a.x), simd::load3(&b.x)));

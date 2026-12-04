@@ -8,6 +8,49 @@ a breaking change.
 
 ## Unreleased
 
+- **Jalon 20: the remaining gaps.**
+  - Exact, **same bits as before**: `atan2(f32)` evaluates a degree-3 polynomial in t^2 (was 4)
+    under a rounding test with a margin of 2^19 f64 ulps, and tests its domain once on the
+    minimum and maximum of the bits (no difference from the earlier algorithm on 4 billion
+    pairs). AVX-512 (Ryzen 9 7900X, clang-cl): 3.85 → 3.50 ns.
+  - `cyskalyr::fast`: `fast::atan2(f32)` evaluates its own degree-2 polynomial in t^2 (within
+    0.54 ulp of the true value): 3.73 → 2.82 ns. `fast::sin` and `fast::cos` apply the sign in the
+    vector registers.
+  - New fast variants with fused multiply-adds where the target has them: `fast::multiply(Quat,
+    Quat)` (within 6 x 2^-24 of `a * b`), `fast::rotate(Quat, Vec3)` (12 x 2^-24 |v| of
+    `rotate`), `fast::multiply(Mat4, Vec4)` (6 x 2^-24 of the sum of the terms). `fast::inverse`
+    fuses its minors and cofactors: within 8 x 2^-24 k max|inverse| (k the condition number),
+    still within 2 ulp of `inverse` where the target does not fuse; 6.11 → 5.55 ns.
+  - `simd/ScalarFma.h`: `hardware::mulAdd` and `negMulAdd` on `Float4`.
+- **Jalon 19: the last gaps behind other libraries.**
+  - Exact, **same bits as before**: `atan2(f32)` first tries a short kernel (one division, a
+    degree-4 polynomial) under the rounding test; `slerp(Quat)` computes its arc cosine with the
+    short `acos` polynomial and its sines with the short kernel in lanes; `Mat3::fromQuat(f32)`
+    computes in SIMD lanes with the same operations. The short kernels may use a fused
+    multiply-add. Measured with AVX-512 (Ryzen 9 7900X, clang-cl, 1024 values): `atan2`
+    5.2 → 3.85 ns, `slerp` 16.7 → 10.3, `quat.toMatrix` 1.37 (Jolt deterministic 1.43).
+  - Arrays, `fast::sin`, `fast::cos`, `fast::sinCos`: a reduction by π/2 with one compensated
+    rounding, the quadrant read from the rounding's bits, no select at the head of the dependency
+    chain: 0.33 → 0.22 ns per value (AVX-512); within 1.15 ulp with a fused multiply-add, 1.39
+    without (was 1.26 for both). `fast::exp` 0.18 → 0.14 ns; `fast::log` 0.29 → 0.20 (the
+    significand reduced without a mask, the same results). Bounds unchanged (1.5 ulp, 2 for
+    `log2` without FMA).
+- **Jalon 18: faster with the same bits, and fast variants of the rotation operations.**
+  - Exact functions, **same bits as before** (all regression digests unchanged): `exp`, `exp2`,
+    `log`, `log2`, `pow`, `sin`, `cos`, `sinCos` of f32 first try a shorter f64 kernel and keep
+    its result when its rounding to f32 is certain, else run the earlier algorithm (checked on
+    all 2^32 arguments for the unary functions); `acos(f32)` evaluates one polynomial;
+    `slerp(Quat)` computes its three sines in f64 SIMD lanes. Measured with AVX-512 (Ryzen 9
+    7900X, clang-cl, 1024 values): `exp` 8.3 → 2.8 ns, `log` 10.2 → 2.6, `pow` 32.9 → 10.7,
+    `exp2` 14 → 3, `log2` 10.4 → 2.8, `sin` 4.2 → 3.3, `acos` 6.7 → 4.2, `slerp` 32 → 17.
+  - `cyskalyr::fast`: `sin`, `cos`, `sinCos`, `atan2` of f32 are now short polynomials (within
+    0.61 ulp; the C library beyond |x| = 2^13 and for special values). New `fast::normalize`
+    (`Vec3`, `Quat`; reciprocal square root estimate and one Newton step, 5 x 2^-23 relative),
+    `fast::inverse(Mat4)` (2 ulp) and `fast::slerp(Quat)` (6 x 2^-24 of `slerp`; 6.4 ns).
+  - Arrays (`batch/ArrayMath.h`): on the tiers with two f64 lanes (SSE2, SSE4.2, NEON), exact
+    `exp`, `exp2`, `log`, `log2` call the scalar function, now faster than those kernels (same
+    bits).
+  - New internal headers `simd/SinLanes.h`, `simd/Estimate.h`, `simd/ScalarFma.h`.
 - **Jalon 17: elementary functions over arrays** (`batch/ArrayMath.h`). `cyskalyr::sin`, `cos`,
   `sinCos`, `exp`, `exp2`, `log`, `log2` on an array of f32, dispatched like the other batch
   kernels:

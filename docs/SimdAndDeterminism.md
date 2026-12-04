@@ -104,11 +104,52 @@ choose the C library's non-deterministic function. Write `cyskalyr::sin(x)`, use
   `scripts/gen_math_tables.py` as exact hexadecimal literals in `core/detail/MathTables.h`; no
   decimal literal is ever parsed by a compiler.
 
+### Short kernels with a rounding test (since Jalon 18)
+
+The f32 functions `exp`, `exp2`, `log`, `log2`, `pow`, `sin`, `cos` and `sinCos` compute an f64
+value and round it to f32 once. Since Jalon 18 they first compute that f64 value by a shorter
+kernel (a table of 32 or 128 entries and a short polynomial, relative error below 2^-51), then
+look at the 29 bits the f32 rounding drops: when they are farther than the kernel's error from the
+pattern of a midpoint, the true value, the earlier (more accurate) f64 value and this one all
+round to the same f32, which is returned. Otherwise, about once in 2^24 arguments (2^17 for `pow`),
+the earlier algorithm runs. **The bits are those of the earlier versions**, on every argument:
+checked on all 2^32 f32 arguments for the functions of one argument; for `pow`, the margin covers
+the measured largest gap between the two logarithms (2^-52 relative, measured on every positive
+normal f32) times the largest exponent product of the domain. For `sin`, the margin also leaves
+to the earlier algorithm the four arguments where it is not correctly rounded, so that those keep
+their earlier bits too. `acos(f32)` now evaluates one `asin` polynomial (Estrin scheme, no
+division) instead of two branches, again with the same bits, and `slerp(Quat)` evaluates its three
+sines in f64 SIMD lanes (`simd/SinLanes.h`, the operations of `sin(f32)` without its branches).
+
+Jalon 19 extends the scheme: `atan2(f32)` (normal arguments: one division and a degree-4
+polynomial in t^2, error below 2^-40.5; degree 3 since Jalon 20, error below 2^-35.6, with a
+margin of 2^19 f64 ulps), the sines of `slerp` in lanes (the short `sin` kernel,
+then the earlier lane algorithm), and the arc cosine inside `slerp` (with a fused multiply-add:
+the `acos` polynomial in Estrin form; without it, `acos` itself). The short kernels may use a
+fused multiply-add (`simd/ScalarFma.h`): the bound of the rounding test covers the kernel with or
+without it. Same bits again: against the earlier algorithm on all 2^32 arguments of `atan` and of
+the sines and arc cosine of `slerp` in their ranges, and on about 2.4 billion (y, x) pairs for
+`atan2` (random bit patterns, ratios near the boundaries of the octants and of the reductions,
+integer grids). `Mat3::fromQuat(f32)`
+evaluates its nine products and six sums in SIMD lanes, with the same operations.
+
 ### Fast elementary functions, on request (`cyskalyr::fast`)
 
 `core/FastMath.h` offers the same functions in the namespace `cyskalyr::fast`. At run time each is
-the function of the platform's C library; in a constant expression, where no C library exists, it
-is the exact function.
+the function of the platform's C library, except `sin`, `cos`, `sinCos` and `atan2` of an f32: a
+short polynomial in f64 (within 0.61 ulp of the exact function, measured on every f32 of
+|x| <= 2^13, with and without a fused multiply-add), the C library beyond and for the special
+values. In a constant expression, where no C library exists, it is the exact function.
+
+The same choice exists for operations on vectors, quaternions and matrices: `fast::normalize`
+(`Vec3`, `Quat`: the reciprocal square root estimate of the CPU and one Newton step, within
+5 x 2^-23 relative), `fast::slerp(Quat)` (short f32 polynomials, within 6 x 2^-24 of `slerp`),
+and, with fused multiply-adds where the target has them, `fast::multiply` (`Quat` by `Quat`,
+`Mat4` by `Vec4`: within 6 x 2^-24 of the exact product), `fast::rotate(Quat, Vec3)` (within
+12 x 2^-24 |v|) and `fast::inverse(Mat4)` (also one division and sixteen multiplications: within
+8 x 2^-24 k max|inverse| for k the condition number, 2 ulp of `inverse` without fusion). The
+estimate and fused instructions differ between targets: they live in `simd/Estimate.h` and
+`simd/ScalarFma.h` (namespace `simd::hardware`), outside the IEEE-only contract of `Float4`.
 
 - **What it gives up**: the bits. A result may differ from one C library, one compiler or one
   platform to the next, from the exact function, and between a constant and the same call at run
@@ -135,7 +176,8 @@ is the exact function.
   scalar function itself.
 - **Fast** (`cyskalyr::fast::`): f32 lanes (4, 8 or 16), short polynomials (Cephes), the
   argument reduction exact by construction (Cody-Waite pieces whose products with the quotient
-  are exact, the last two subtractions compensated), and a fused multiply-add in the fused units.
+  are exact; for sin and cos, the one rounded subtraction compensated and the last piece of pi/2
+  carried in the correction term), and a fused multiply-add in the fused units.
   The bound in ulps is measured on every f32 of each kernel's domain, with and without the fused
   multiply-add; outside the domain, the scalar `cyskalyr::fast` function (the C library).
 

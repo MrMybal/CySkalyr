@@ -33,6 +33,7 @@
 #include "cyskalyr/linear/Vec3.h"
 #include "cyskalyr/linear/Vec4.h"
 #include "cyskalyr/simd/Float4.h"
+#include "cyskalyr/simd/ScalarFma.h"
 
 #include "cysokl/diag/Assert.h"
 #include "cysokl/hash/Hasher.h"
@@ -238,6 +239,88 @@ template <Real T> [[nodiscard]] constexpr T determinantOf(const Mat4Minors<T>& n
     return ((n.s0 * n.k5 - n.s1 * n.k4) + (n.s2 * n.k3 + n.s3 * n.k2)) + (n.s5 * n.k0 - n.s4 * n.k1);
 }
 
+/// Minors a_r,i * a_s,j - a_s,i * a_r,j of two rows r and s, for the four column pairs (I, J);
+/// one rounding fewer with `Fast` where the target fuses (simd/ScalarFma.h).
+template <int I0, int I1, int I2, int I3, int J0, int J1, int J2, int J3, bool Fast = false>
+[[nodiscard]] CY_FORCEINLINE simd::Float4 minorLanes(simd::Float4 r, simd::Float4 s) noexcept {
+    using namespace simd;
+    if constexpr (Fast) {
+        return hardware::negMulAdd(swizzle<I0, I1, I2, I3>(s), swizzle<J0, J1, J2, J3>(r),
+                                   swizzle<I0, I1, I2, I3>(r) * swizzle<J0, J1, J2, J3>(s));
+    } else {
+        return swizzle<I0, I1, I2, I3>(r) * swizzle<J0, J1, J2, J3>(s) -
+               swizzle<I0, I1, I2, I3>(s) * swizzle<J0, J1, J2, J3>(r);
+    }
+}
+
+/// One column of the adjugate, the three products of inverse() per element: (row[1201] * m1 -
+/// row[2010] * m2) + row[3332] * m3 (the first two swizzles exchanged when `Swapped`), the last
+/// product subtracted where `sign` holds -0. `Fast`: the same terms by fused multiply-adds where
+/// the target has them.
+template <bool Swapped, bool Fast = false>
+[[nodiscard]] CY_FORCEINLINE simd::Float4 adjugateColumn(simd::Float4 row, simd::Float4 m1, simd::Float4 m2,
+                                                         simd::Float4 m3, simd::Float4 sign) noexcept {
+    using namespace simd;
+    const Float4 a = swizzle<1, 2, 0, 1>(row);
+    const Float4 b = swizzle<2, 0, 1, 0>(row);
+    const Float4 first = Swapped ? b : a;
+    const Float4 second = Swapped ? a : b;
+    if constexpr (Fast) {
+        return hardware::mulAdd(bitXor(swizzle<3, 3, 3, 2>(row), sign), m3,
+                                hardware::negMulAdd(second, m2, first * m1));
+    } else {
+        return (first * m1 - second * m2) + bitXor(swizzle<3, 3, 3, 2>(row) * m3, sign);
+    }
+}
+
+/// inverse(Mat4) on the 128-bit layer: every element is the same expression as in the scalar code,
+/// evaluated four at a time (x - y and x + (-y) are the same IEEE operation), and the sixteen
+/// divisions by the determinant are four divisions of four lanes. Fast: one division (1 / det)
+/// and sixteen multiplications instead (fast::inverse).
+template <bool Fast = false> [[nodiscard]] CY_FORCEINLINE TMat4<f32> inverseLanes(const TMat4<f32>& m) noexcept {
+    using namespace simd;
+    const Float4 c0 = toFloat4(m.c0), c1 = toFloat4(m.c1), c2 = toFloat4(m.c2), c3 = toFloat4(m.c3);
+    const Float4 t0 = shuffle<0, 1, 0, 1>(c0, c1), t1 = shuffle<2, 3, 2, 3>(c0, c1);
+    const Float4 t2 = shuffle<0, 1, 0, 1>(c2, c3), t3 = shuffle<2, 3, 2, 3>(c2, c3);
+    const Float4 r0 = shuffle<0, 2, 0, 2>(t0, t2); // (a00, a01, a02, a03)
+    const Float4 r1 = shuffle<1, 3, 1, 3>(t0, t2);
+    const Float4 r2 = shuffle<0, 2, 0, 2>(t1, t3);
+    const Float4 r3 = shuffle<1, 3, 1, 3>(t1, t3);
+    // The minors of Mat4Minors, in the orders the adjugate reads them.
+    const Float4 k1 = minorLanes<2, 0, 1, 0, 3, 3, 3, 2, Fast>(r2, r3); // (k5, k2, k4, k1)
+    const Float4 k2 = minorLanes<1, 2, 0, 1, 3, 3, 3, 2, Fast>(r2, r3); // (k4, k5, k2, k3)
+    const Float4 k3 = minorLanes<1, 0, 0, 0, 2, 2, 1, 1, Fast>(r2, r3); // (k3, k1, k0, k0)
+    const Float4 s1 = minorLanes<2, 0, 1, 0, 3, 3, 3, 2, Fast>(r0, r1); // (s5, s2, s4, s1)
+    const Float4 s2 = minorLanes<1, 2, 0, 1, 3, 3, 3, 2, Fast>(r0, r1); // (s4, s5, s2, s3)
+    const Float4 s3 = minorLanes<1, 0, 0, 0, 2, 2, 1, 1, Fast>(r0, r1); // (s3, s1, s0, s0)
+    // determinantOf: lanes 0, 2, 3 hold (s0*k5 - s1*k4, s2*k3 + s3*k2, s5*k0 - s4*k1).
+    Float4 terms;
+    if constexpr (Fast) {
+        terms =
+            hardware::mulAdd(bitXor(shuffle<1, 1, 3, 0>(s3, s2), set(-0.0f, 0.0f, 0.0f, -0.0f)),
+                             shuffle<0, 0, 1, 3>(k2, k1), shuffle<2, 2, 1, 0>(s3, s1) * shuffle<0, 0, 0, 2>(k1, k3));
+    } else {
+        terms = shuffle<2, 2, 1, 0>(s3, s1) * shuffle<0, 0, 0, 2>(k1, k3) +
+                bitXor(shuffle<1, 1, 3, 0>(s3, s2) * shuffle<0, 0, 1, 3>(k2, k1), set(-0.0f, 0.0f, 0.0f, -0.0f));
+    }
+    const Float4 d = (swizzle<0, 0, 0, 0>(terms) + swizzle<2, 2, 2, 2>(terms)) + swizzle<3, 3, 3, 3>(terms);
+    CY_ASSERT_MSG(getX(d) != 0.0f, "inverse: singular matrix");
+    const Float4 plusMinus = set(0.0f, -0.0f, 0.0f, -0.0f);
+    const Float4 minusPlus = set(-0.0f, 0.0f, -0.0f, 0.0f);
+    if constexpr (Fast) {
+        const Float4 scale = splat(1.0f) / d;
+        return {toVec4(adjugateColumn<false, true>(r1, k1, k2, k3, plusMinus) * scale),
+                toVec4(adjugateColumn<true, true>(r0, k2, k1, k3, minusPlus) * scale),
+                toVec4(adjugateColumn<false, true>(r3, s1, s2, s3, plusMinus) * scale),
+                toVec4(adjugateColumn<true, true>(r2, s2, s1, s3, minusPlus) * scale)};
+    } else {
+        return {toVec4(adjugateColumn<false>(r1, k1, k2, k3, plusMinus) / d),
+                toVec4(adjugateColumn<true>(r0, k2, k1, k3, minusPlus) / d),
+                toVec4(adjugateColumn<false>(r3, s1, s2, s3, plusMinus) / d),
+                toVec4(adjugateColumn<true>(r2, s2, s1, s3, minusPlus) / d)};
+    }
+}
+
 } // namespace detail
 
 /// Determinant, by 2x2 minors of the row pairs (0, 1) and (2, 3).
@@ -248,6 +331,11 @@ template <Real T> [[nodiscard]] constexpr T determinant(const TMat4<T>& m) noexc
 /// General inverse (adjugate divided by the determinant). Requires a non-zero determinant
 /// (checked in debug builds); the result holds infinities or NaN otherwise.
 template <Real T> [[nodiscard]] constexpr TMat4<T> inverse(const TMat4<T>& m) noexcept {
+    if constexpr (std::same_as<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            return detail::inverseLanes<false>(m);
+        }
+    }
     const T a00 = m.c0.x, a10 = m.c0.y, a20 = m.c0.z, a30 = m.c0.w;
     const T a01 = m.c1.x, a11 = m.c1.y, a21 = m.c1.z, a31 = m.c1.w;
     const T a02 = m.c2.x, a12 = m.c2.y, a22 = m.c2.z, a32 = m.c2.w;
@@ -305,6 +393,44 @@ template <Real T>
     return nearlyEqual(a.c0, b.c0, absTolerance, relTolerance) && nearlyEqual(a.c1, b.c1, absTolerance, relTolerance) &&
            nearlyEqual(a.c2, b.c2, absTolerance, relTolerance) && nearlyEqual(a.c3, b.c3, absTolerance, relTolerance);
 }
+
+namespace fast {
+
+/// m * v with fused multiply-adds where the target has them (simd/ScalarFma.h): the
+/// cyskalyr::fast contract (core/FastMath.h), an accuracy rather than bits. Each component within
+/// 6 x 2^-24 (|c0 v.x| + |c1 v.y| + |c2 v.z| + |c3 v.w|) of m * v (3.9 measured). f64 and constant
+/// evaluation take operator*.
+template <Real T> [[nodiscard]] constexpr TVec4<T> multiply(const TMat4<T>& m, const TVec4<T>& v) noexcept {
+    if constexpr (std::same_as<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            using namespace simd;
+            using cyskalyr::detail::toFloat4;
+            Float4 r = toFloat4(m.c0) * splat(v.x);
+            r = hardware::mulAdd(toFloat4(m.c1), splat(v.y), r);
+            r = hardware::mulAdd(toFloat4(m.c2), splat(v.z), r);
+            r = hardware::mulAdd(toFloat4(m.c3), splat(v.w), r);
+            return cyskalyr::detail::toVec4(r);
+        }
+    }
+    return m * v;
+}
+
+/// inverse(m) with fused multiply-adds where the target has them (simd/ScalarFma.h), and one
+/// division (1 / det) and sixteen multiplications instead of sixteen divisions: the cyskalyr::fast
+/// contract (core/FastMath.h), an accuracy rather than bits. Error at most 8 x 2^-24 k(m)
+/// max|inverse(m)|, k the condition number in the infinity norm (2.7 measured on a million
+/// matrices, 4.3 for inverse(m) itself); where the target does not fuse, each element within 2
+/// units in the last place of inverse(m). f64 and constant evaluation take cyskalyr::inverse.
+template <Real T> [[nodiscard]] constexpr TMat4<T> inverse(const TMat4<T>& m) noexcept {
+    if constexpr (std::same_as<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            return cyskalyr::detail::inverseLanes<true>(m);
+        }
+    }
+    return cyskalyr::inverse(m);
+}
+
+} // namespace fast
 
 } // namespace cyskalyr
 

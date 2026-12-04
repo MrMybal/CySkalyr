@@ -36,6 +36,7 @@
 #include "cyskalyr/core/detail/DoubleDouble.h"
 #include "cyskalyr/core/detail/FloatBits.h"
 #include "cyskalyr/core/detail/MathTables.h"
+#include "cyskalyr/simd/ScalarFma.h"
 
 #include <bit>
 #include <cmath>
@@ -410,6 +411,186 @@ struct LogParts {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// f32 kernels with a rounding test (exp, exp2, log, log2, pow of f32)
+// ---------------------------------------------------------------------------------------------------
+// The f32 functions round an f64 value to f32. These kernels compute that f64 value faster and a
+// little less accurately (relative error below 2^-51, table and short polynomial), then check that
+// it is not within the error bound of the middle of two f32 values: when it is not, the true value,
+// the earlier more accurate f64 value and this one all round to the same f32, which is returned.
+// Otherwise (about once in 2^24 arguments, 2^17 for pow) the earlier algorithm runs. The result is
+// therefore the same as before on every argument; for the unary functions this was also checked
+// on all 2^32 arguments.
+
+/// True when the f32 rounding of y is the one of every value within `margin` f64 ulps of it.
+[[nodiscard]] CY_FORCEINLINE constexpr bool roundsToF32Safely(f64 y, u64 margin) noexcept {
+    constexpr u64 kHalf = u64(1) << 28; // the 29 bits f32 drops: 1 << 28 is a midpoint
+    // |low - kHalf| > margin, as one unsigned compare: low - kHalf + margin, taken modulo 2^29, is
+    // at most 2 margin exactly when |low - kHalf| <= margin.
+    return ((toBits(y) + (margin - kHalf)) & ((kHalf << 1) - 1)) > 2 * margin;
+}
+
+inline constexpr f64 kRoundingShift = 0x1.8p52; ///< x + shift - shift rounds x to an integer
+
+/// 2^(k/32) e^r for |r| <= ln2/64 + tiny, where `shifted` holds k (|k| < 2^14) in its low bits:
+/// relative error below 2^-51.5 (table entry 2^-53, polynomial 2^-58, three roundings).
+[[nodiscard]] CY_FORCEINLINE constexpr f64 exp2TableTimes(f64 shifted, f64 r) noexcept {
+    const f64 r2 = r * r;
+    const f64 q = r + r2 * ((0.5 + r * 0x1.5555555555555p-3) +
+                            r2 * ((0x1.5555555555555p-5 + r * 0x1.1111111111111p-7) + r2 * 0x1.6c16c16c16c17p-10));
+    const i32 k = static_cast<i32>(static_cast<u32>(toBits(shifted)));
+    const f64 t = tables::kExp2Table32[k & 31];
+    return (t + t * q) * pow2(k >> 5);
+}
+
+/// e^x for -87.3 <= x <= 88.7 (any f64 x), relative error below 2^-51.5.
+[[nodiscard]] CY_FORCEINLINE constexpr f64 expShort(f64 x) noexcept {
+    const f64 shifted = x * tables::kInvLn2Times32 + kRoundingShift;
+    const f64 kd = shifted - kRoundingShift;
+    const f64 r = (x - kd * tables::kLn2Over32Hi) - kd * tables::kLn2Over32Lo; // the first subtraction is exact
+    return exp2TableTimes(shifted, r);
+}
+
+/// x = 2^k m for a positive normal f32 x, with r = m c_i - 1 (exact, |r| <= 2^-7).
+struct LogSplit {
+    f64 k = 0.0;
+    f64 r = 0.0;
+    u32 index = 0;
+};
+[[nodiscard]] CY_FORCEINLINE constexpr bool isPositiveNormal(f32 x) noexcept {
+    return toBits(x) - 0x00800000u < 0x7f000000u;
+}
+[[nodiscard]] CY_FORCEINLINE constexpr LogSplit splitForLog(f32 x) noexcept {
+    const u32 bits = toBits(x);
+    const u32 offset = bits - 0x3f350000u;
+    const i32 k = static_cast<i32>(offset) >> 23;
+    const u32 index = (offset >> 16) & 127u;
+    const f32 m = fromBits<f32>(bits - (static_cast<u32>(k) << 23));
+    return {static_cast<f64>(k), static_cast<f64>(m) * tables::kLogInvC[index] - 1.0, index};
+}
+
+/// log(1 + r) for |r| <= 2^-7: Taylor through r^8 (relative error 2^-59).
+[[nodiscard]] CY_FORCEINLINE constexpr f64 log1pSmall(f64 r) noexcept {
+    const f64 r2 = r * r;
+    const f64 q = ((-0.5 + r * 0x1.5555555555555p-2) + r2 * (-0.25 + r * 0x1.999999999999ap-3)) +
+                  (r2 * r2) * ((-0x1.5555555555555p-3 + r * 0x1.2492492492492p-3) + r2 * -0.125);
+    return r + r2 * q;
+}
+
+/// log(x) for a positive normal f32 x, relative error below 2^-52 (the largest relative difference
+/// with logPositive over all those x is 2^-52.0, measured on every one of them).
+[[nodiscard]] CY_FORCEINLINE constexpr f64 logShort(f32 x) noexcept {
+    const LogSplit s = splitForLog(x);
+    return (s.k * tables::kLn2Hi + tables::kLogC[s.index]) + (s.k * tables::kLn2Lo + log1pSmall(s.r));
+}
+
+/// x = q pi + r, |r| <= pi/2 (+ rounding), q in the low bits of the returned `shifted`; with
+/// half = true, x = (q - 1/2) pi + r instead. pi in three pieces: q * kPiPart1 and q * kPiPart2
+/// are exact for |q| <= 2^13, so r keeps a relative error near 2^-53 next to the zeros too.
+struct HalfTurns {
+    f64 shifted = 0.0;
+    f64 r = 0.0;
+};
+inline constexpr f64 kInvPiF64 = 0x1.45f306dc9c883p-2;
+inline constexpr f64 kPiPart1 = 0x1.921fb54440000p+1; // 37 bits
+inline constexpr f64 kPiPart2 = 0x1.68c234c4c0000p-38; // 37 bits
+inline constexpr f64 kPiPart3 = 0x1.98a2e03707345p-76;
+template <bool Half> [[nodiscard]] CY_FORCEINLINE constexpr HalfTurns halfTurns(f64 x) noexcept {
+    const f64 shifted = Half ? (x * kInvPiF64 + 0.5) + kRoundingShift : x * kInvPiF64 + kRoundingShift;
+    const f64 q = Half ? (shifted - kRoundingShift) - 0.5 : shifted - kRoundingShift; // exact
+    return {shifted, ((x - q * kPiPart1) - q * kPiPart2) - q * kPiPart3};
+}
+
+/// (-1)^q sin(r) for the result of halfTurns: r + r^3 P(r^2), P a Chebyshev fit on |r| <= pi/2
+/// (mpmath; relative error 2^-50.3), the sign of the parity of q applied on the bits.
+inline constexpr f64 kSinShortCoefficients[7] = {-0x1.555555555554fp-3, 0x1.1111111110064p-7, -0x1.a01a019e695f4p-13,
+                                                 0x1.71de394e3dc0dp-19, -0x1.ae63bdeee4c6cp-26, 0x1.60f6ee88df77ap-33,
+                                                 -0x1.a108fba8478aap-41};
+[[nodiscard]] CY_FORCEINLINE constexpr f64 sinOfHalfTurns(HalfTurns h) noexcept {
+    const f64* c = kSinShortCoefficients;
+    const f64 r = h.r;
+    const f64 z = r * r;
+    const f64 z2 = z * z;
+    const f64 p = ((c[0] + z * c[1]) + z2 * (c[2] + z * c[3])) + (z2 * z2) * ((c[4] + z * c[5]) + z2 * c[6]);
+    return fromBits<f64>(toBits(r + (r * z) * p) ^ (toBits(h.shifted) << 63));
+}
+
+/// Arguments the short sin / cos kernels take: 0 < |x| <= 2^13. The margin of their rounding test
+/// is 256 f64 ulps (2^-45 relative), far above their error: wide enough that the four arguments on
+/// which the earlier sin() is not the correctly rounded value (0.4999999 ulp from a midpoint) take
+/// the earlier algorithm, so that every result stays the same (checked on all 2^32 arguments).
+[[nodiscard]] CY_FORCEINLINE constexpr bool inShortTrigDomain(f64 x) noexcept {
+    return 0x1.0p13 >= abs(x) && x != 0.0;
+}
+inline constexpr u64 kShortTrigMargin = 256;
+
+/// a * b + c in the short kernels: fused where the target has the instruction (simd/ScalarFma.h),
+/// two roundings otherwise and in constant evaluation. A short kernel's value only has to be
+/// within its error bound, which holds either way: whether the rounding test passes may depend on
+/// the target, the f32 result does not.
+[[nodiscard]] CY_FORCEINLINE constexpr f64 shortMulAdd(f64 a, f64 b, f64 c) noexcept {
+    if (std::is_constant_evaluated()) {
+        return a * b + c;
+    }
+    return simd::hardware::mulAdd(a, b, c);
+}
+
+/// The reductions of atan2Short: c = 0, tan(pi/8) or 1.
+inline constexpr f64 kAtanShortC[3] = {0.0, tables::kTanPiOver8, 1.0};
+
+/// The sign and offset of the result for each octant and reduction, index reduction + 3 octant:
+/// with v = atan(t), the angle is s (atan(c) + v) + o, where the octant gives (s, o) = (1, 0),
+/// (-1, pi/2), (-1, pi), (1, pi/2) (v, pi/2 - v, pi - v, pi/2 + v), so the offset s atan(c) + o is
+/// one constant, read by index rather than chosen by branches or masks.
+struct Atan2Octants {
+    f64 sign[12];
+    f64 offset[12];
+};
+inline constexpr Atan2Octants kAtan2Octants = [] {
+    constexpr f64 sign[4] = {1.0, -1.0, -1.0, 1.0};
+    constexpr f64 offset[4] = {0.0, tables::kHalfPiF64, tables::kPiF64, tables::kHalfPiF64};
+    constexpr f64 reductionOffset[3] = {0.0, tables::kAtanOfTanPiOver8, tables::kQuarterPiF64};
+    Atan2Octants table{};
+    for (int octant = 0; octant < 4; ++octant) {
+        for (int reduction = 0; reduction < 3; ++reduction) {
+            table.sign[reduction + 3 * octant] = sign[octant];
+            table.offset[reduction + 3 * octant] = sign[octant] * reductionOffset[reduction] + offset[octant];
+        }
+    }
+    return table;
+}();
+
+/// f32 bits of a normal, positive value to the same value in f64, by integer operations: unlike a
+/// conversion instruction (cvtss2sd), they never wait on the earlier content of a register.
+[[nodiscard]] CY_FORCEINLINE constexpr f64 widenNormalBits(u32 bits) noexcept {
+    return fromBits<f64>((static_cast<u64>(bits) << 29) + (u64{1023 - 127} << 52));
+}
+
+/// atan2 of normal f32 values, given as a = min(|y|, |x|), b = max(|y|, |x|) (in f64) and the
+/// octant (1 if |y| > |x|, plus 2 if x < 0), with a relative error below 2^-35.6: the angle of
+/// (b, a) is reduced around 0, pi/8 or pi/4 (c = 0, tan(pi/8) or 1, chosen by two comparisons),
+/// t = (a - c b) / (b + c a) with |t| <= tan(pi/16), one division, a polynomial of degree 9 in t
+/// (2^-35.7), then the octant by one multiply-add with a sign and an offset read by index (the
+/// result is never below 0.19 |v|, so the relative error of v carries over). The earlier algorithm
+/// (atanFirstOctantFast) is itself within 2^-43.3 of the true value (its series stops at t^9 on
+/// |t| <= 1/16), so the two differ by at most 2^-35.6 relative: below 2^17.5 f64 ulps of the result
+/// (147403, 2^17.17, measured on 2.1 billion pairs).
+[[nodiscard]] CY_FORCEINLINE constexpr f64 atan2Short(f64 a, f64 b, int octant) noexcept {
+    const int reduction =
+        static_cast<int>(a > tables::kTanPiOver16 * b) + static_cast<int>(a > tables::kTan3PiOver16 * b);
+    const f64 c = kAtanShortC[reduction];
+    const f64 t = shortMulAdd(-c, b, a) / shortMulAdd(c, a, b);
+    const f64 z = t * t;
+    const f64* k = tables::kAtanShortCoefficients;
+    const f64 p = shortMulAdd(z * z, shortMulAdd(z, k[3], k[2]), shortMulAdd(z, k[1], k[0]));
+    const f64 v = shortMulAdd(t * z, p, t);
+    const int index = reduction + 3 * octant;
+    return shortMulAdd(kAtan2Octants.sign[index], v, kAtan2Octants.offset[index]);
+}
+/// The margin of its rounding test: 2^19 f64 ulps, over three times the largest possible gap (the
+/// test sends about 0.13 % of the pairs to the earlier algorithm).
+inline constexpr u64 kAtan2Margin = u64{1} << 19;
+
+// ---------------------------------------------------------------------------------------------------
 // Inverse tangent
 // ---------------------------------------------------------------------------------------------------
 /// atan(y / x) for 0 <= y <= x, x > 0, as a double-double. The quotient is split around the
@@ -442,6 +623,17 @@ struct LogParts {
     return tables::kAtanTableHi[index] + (t + t * z * horner(tables::kAtanCoefficients, 4, z));
 }
 
+/// (asin(s) - s) / (s w) for w = s^2 in [0, 1/4], by Estrin's scheme (short dependency chain; the
+/// order of operations is part of the specified result of acos(f32)).
+[[nodiscard]] CY_FORCEINLINE constexpr f64 asinPolynomial(f64 w) noexcept {
+    const f64* c = tables::kAsinCoefficients;
+    const f64 w2 = w * w;
+    const f64 w4 = w2 * w2;
+    const f64 low = (c[0] + w * c[1]) + w2 * (c[2] + w * c[3]);
+    const f64 high = (c[4] + w * c[5]) + w2 * (c[6] + w * c[7]);
+    return (low + w4 * high) + (w4 * w4) * (c[8] + w * c[9]);
+}
+
 inline constexpr DoubleDouble kPio2DD{tables::kPio2Hi, tables::kPio2Lo};
 inline constexpr DoubleDouble kPiDD{tables::kPiHi, tables::kPiLo};
 
@@ -469,12 +661,28 @@ template <Real T> [[nodiscard]] constexpr bool isOddInteger(T value) noexcept {
 // ===================================================================================================
 // Square root
 // ===================================================================================================
+// With Clang, std::sqrt keeps a call to sqrtf for errno where the C library sets it (Linux's
+// default -fmath-errno), which also stops the loop vectoriser. The element-wise builtin is the
+// IEEE square root without errno: the same instruction, the same bits, vectorisable.
+#if defined(__clang__) && defined(__has_builtin)
+#if __has_builtin(__builtin_elementwise_sqrt)
+#define CYSKALYR_HAS_ELEMENTWISE_SQRT 1
+#endif
+#endif
+#ifndef CYSKALYR_HAS_ELEMENTWISE_SQRT
+#define CYSKALYR_HAS_ELEMENTWISE_SQRT 0
+#endif
+
 /// Correctly rounded square root. NaN for negative arguments, sqrt(-0) == -0.
 [[nodiscard]] constexpr f64 sqrt(f64 x) noexcept {
     if (std::is_constant_evaluated()) {
         return detail::sqrtExact(x);
     }
+#if CYSKALYR_HAS_ELEMENTWISE_SQRT
+    return __builtin_elementwise_sqrt(x);
+#else
     return std::sqrt(x);
+#endif
 }
 
 [[nodiscard]] constexpr f32 sqrt(f32 x) noexcept {
@@ -482,7 +690,11 @@ template <Real T> [[nodiscard]] constexpr bool isOddInteger(T value) noexcept {
         // Rounding the f64 square root to f32 is still a correct rounding (53 >= 2 * 24 + 2).
         return static_cast<f32>(detail::sqrtExact(static_cast<f64>(x)));
     }
+#if CYSKALYR_HAS_ELEMENTWISE_SQRT
+    return __builtin_elementwise_sqrt(x);
+#else
     return std::sqrt(x);
+#endif
 }
 
 namespace detail {
@@ -643,6 +855,13 @@ template <Real T> [[nodiscard]] constexpr T rsqrt(T x) noexcept {
 // Trigonometry (f32)
 // ===================================================================================================
 [[nodiscard]] constexpr f32 sin(f32 x) noexcept {
+    const f64 wide = static_cast<f64>(x);
+    if (detail::inShortTrigDomain(wide)) { // short kernel and rounding test (see detail above)
+        const f64 y = detail::sinOfHalfTurns(detail::halfTurns<false>(wide));
+        if (detail::roundsToF32Safely(y, detail::kShortTrigMargin)) {
+            return static_cast<f32>(y);
+        }
+    }
     if (!isFinite(x)) {
         return detail::kNaN32;
     }
@@ -666,6 +885,13 @@ template <Real T> [[nodiscard]] constexpr T rsqrt(T x) noexcept {
 }
 
 [[nodiscard]] constexpr f32 cos(f32 x) noexcept {
+    const f64 wide = static_cast<f64>(x);
+    if (detail::inShortTrigDomain(wide)) { // cos x = sin(x + pi/2): short kernel and rounding test
+        const f64 y = detail::sinOfHalfTurns(detail::halfTurns<true>(wide));
+        if (detail::roundsToF32Safely(y, detail::kShortTrigMargin)) {
+            return static_cast<f32>(y);
+        }
+    }
     if (!isFinite(x)) {
         return detail::kNaN32;
     }
@@ -687,6 +913,15 @@ template <Real T> [[nodiscard]] constexpr T rsqrt(T x) noexcept {
 
 /// sin(x) and cos(x) with a single argument reduction. Same values as sin() and cos().
 [[nodiscard]] constexpr SinCos<f32> sinCos(f32 x) noexcept {
+    const f64 wide = static_cast<f64>(x);
+    if (detail::inShortTrigDomain(wide)) { // the short kernels of sin and cos
+        const f64 s = detail::sinOfHalfTurns(detail::halfTurns<false>(wide));
+        const f64 c = detail::sinOfHalfTurns(detail::halfTurns<true>(wide));
+        if (detail::roundsToF32Safely(s, detail::kShortTrigMargin) &&
+            detail::roundsToF32Safely(c, detail::kShortTrigMargin)) {
+            return {static_cast<f32>(s), static_cast<f32>(c)};
+        }
+    }
     if (!isFinite(x)) {
         return {detail::kNaN32, detail::kNaN32};
     }
@@ -941,11 +1176,13 @@ template <Real T> [[nodiscard]] constexpr SinCos<T> sinCosOfRightAngle(int quadr
     return copySign(static_cast<f32>(r), x);
 }
 
-/// Angle of the vector (x, y), in [-pi, pi]. Note the argument order: y first.
-[[nodiscard]] constexpr f32 atan2(f32 y, f32 x) noexcept {
-    namespace tables = detail::tables;
+namespace detail {
+
+/// The earlier atan2(f32): special values, and the arguments whose rounding the short kernel
+/// leaves open. Out of line, so that the short path stays small enough to be inlined.
+[[nodiscard]] CY_NOINLINE constexpr f32 atan2Earlier(f32 y, f32 x) noexcept {
     if (isNaN(x) || isNaN(y)) {
-        return detail::kNaN32;
+        return kNaN32;
     }
     const f64 ax = static_cast<f64>(abs(x));
     const f64 ay = static_cast<f64>(abs(y));
@@ -964,11 +1201,35 @@ template <Real T> [[nodiscard]] constexpr SinCos<T> sinCosOfRightAngle(int quadr
     if (isInf(y)) {
         return copySign(tables::kHalfPiF32, y);
     }
-    f64 r = ax >= ay ? detail::atanFirstOctantFast(ay, ax) : tables::kPio2Hi - detail::atanFirstOctantFast(ax, ay);
+    f64 r = ax >= ay ? atanFirstOctantFast(ay, ax) : tables::kPio2Hi - atanFirstOctantFast(ax, ay);
     if (signBit(x)) {
         r = tables::kPiHi - r;
     }
     return copySign(static_cast<f32>(r), y);
+}
+
+} // namespace detail
+
+/// Angle of the vector (x, y), in [-pi, pi]. Note the argument order: y first.
+[[nodiscard]] CY_FORCEINLINE constexpr f32 atan2(f32 y, f32 x) noexcept {
+    // Normal both (f32 bits of |x| and |y| in [2^-126, 2^128)): the short kernel and its rounding
+    // test (see detail above), with min, max and the octant chosen on the bits. A result below
+    // 2^-126 is left to the earlier algorithm (f32 subnormals round coarser), and so are zeros,
+    // subnormals, infinities and NaNs.
+    const u32 bitsY = detail::toBits(y) & 0x7fffffffu;
+    const u32 bitsX = detail::toBits(x) & 0x7fffffffu;
+    const bool steep = bitsY > bitsX;
+    const u32 high = steep ? bitsY : bitsX;
+    const u32 low = steep ? bitsX : bitsY;
+    if (high - 0x00800000u < 0x7f000000u && low >= 0x00800000u) { // both normal (low <= high)
+        const f64 r = detail::atan2Short(detail::widenNormalBits(low), detail::widenNormalBits(high),
+                                         static_cast<int>(steep) + 2 * static_cast<int>(signBit(x)));
+        if (r >= 0x1.0p-126 && detail::roundsToF32Safely(r, detail::kAtan2Margin)) {
+            // r > 0: the sign of y is or-ed into its bits.
+            return detail::fromBits<f32>(detail::toBits(static_cast<f32>(r)) | (detail::toBits(y) & 0x80000000u));
+        }
+    }
+    return detail::atan2Earlier(y, x);
 }
 
 [[nodiscard]] constexpr f32 asin(f32 x) noexcept {
@@ -988,21 +1249,67 @@ template <Real T> [[nodiscard]] constexpr SinCos<T> sinCosOfRightAngle(int quadr
     return copySign(static_cast<f32>(r), x);
 }
 
+/// acos(|x|) = pi/2 - asin(|x|) up to 1/2, 2 asin(sqrt((1 - |x|) / 2)) above: one polynomial, no
+/// division. Same bits as the atan-based algorithm of earlier versions on all 2^32 arguments.
+namespace detail {
+/// The result of acos(f32) from v (see acos): index 2 small + negative.
+inline constexpr f64 kAcosOffset[4] = {0.0, tables::kPiHi, tables::kPio2Hi, tables::kPio2Hi};
+inline constexpr f64 kAcosScale[4] = {2.0, -2.0, -1.0, 1.0};
+} // namespace detail
+
 [[nodiscard]] constexpr f32 acos(f32 x) noexcept {
+    namespace tables = detail::tables;
     const f64 ax = static_cast<f64>(abs(x));
     if (!(1.0 >= ax)) {
         return detail::kNaN32;
     }
     if (ax == 1.0) {
-        return signBit(x) ? detail::tables::kPiF32 : 0.0f;
+        return signBit(x) ? tables::kPiF32 : 0.0f;
     }
-    const f64 s = sqrt((1.0 - ax) * (1.0 + ax));
-    f64 r = ax >= s ? detail::atanFirstOctantFast(s, ax) : detail::tables::kPio2Hi - detail::atanFirstOctantFast(ax, s);
-    if (signBit(x)) {
-        r = detail::tables::kPiHi - r;
-    }
-    return static_cast<f32>(r);
+    const bool small = 0.5 >= ax;
+    const f64 half = (1.0 - ax) * 0.5; // exact
+    const f64 root = sqrt(half);        // computed on both sides: selects, not a branch
+    const f64 w = small ? ax * ax : half;
+    const f64 s = small ? ax : root;
+    const f64 v = s + (s * w) * detail::asinPolynomial(w);
+    // pi/2 + v, pi/2 - v, pi - 2 v or 2 v, as offset + scale * v read by index (the same values:
+    // scaling by 1, -1, 2 and -2 and adding 0 are exact): no floating-point select.
+    const int index = 2 * static_cast<int>(small) + static_cast<int>(signBit(x));
+    return static_cast<f32>(detail::kAcosOffset[index] + detail::kAcosScale[index] * v);
 }
+
+namespace detail {
+/// acos(c) for f32 c in [0, 1), for slerp: the operations of acos(f32) rearranged for a shorter
+/// dependency chain (v = s (1 + w P(w)), the result one multiply-add with s), fused where the
+/// target has FMA, then the rounding test of the short kernels; otherwise acos(c). The margin, 64
+/// f64 ulps, is far above the few by which the two values can differ (the same polynomial, a few
+/// roundings apart). Without FMA (CYSKALYR_SCALAR_FMA 0) acos(c) itself, which is then faster.
+inline constexpr u64 kAcosShortMargin = 64;
+[[nodiscard]] CY_FORCEINLINE f32 acosShortUnit(f32 x) noexcept {
+#if !CYSKALYR_SCALAR_FMA
+    return acos(x);
+#else
+    const f64 c = static_cast<f64>(x);
+    const bool small = 0.5 >= c;
+    const f64 half = shortMulAdd(c, -0.5, 0.5); // exact
+    const f64 root = sqrt(half);
+    const f64 w = small ? c * c : half;
+    const f64 s = small ? c : root;
+    const f64* k = tables::kAsinCoefficients;
+    const f64 w2 = w * w;
+    const f64 w4 = w2 * w2;
+    const f64 low = shortMulAdd(w2, shortMulAdd(w, k[3], k[2]), shortMulAdd(w, k[1], k[0]));
+    const f64 high = shortMulAdd(w2, shortMulAdd(w, k[7], k[6]), shortMulAdd(w, k[5], k[4]));
+    const f64 p = shortMulAdd(w4 * w4, shortMulAdd(w, k[9], k[8]), shortMulAdd(w4, high, low));
+    const int index = 2 * static_cast<int>(small);
+    const f64 r = shortMulAdd(s, kAcosScale[index] * shortMulAdd(w, p, 1.0), kAcosOffset[index]);
+    if (roundsToF32Safely(r, kAcosShortMargin)) {
+        return static_cast<f32>(r);
+    }
+    return acos(x);
+#endif
+}
+} // namespace detail
 
 // ===================================================================================================
 // Exponential, logarithm, power
@@ -1024,8 +1331,16 @@ template <Real T> [[nodiscard]] constexpr SinCos<T> sinCosOfRightAngle(int quadr
     return detail::expCore(x, 0.0);
 }
 
+/// The f64 exponential rounded to f32, by a short kernel and a rounding test (see detail above).
 [[nodiscard]] constexpr f32 exp(f32 x) noexcept {
-    return detail::narrowToF32(exp(static_cast<f64>(x)));
+    const f64 wide = static_cast<f64>(x);
+    if (wide >= -87.3 && 88.7 >= wide) { // normal f32 results
+        const f64 y = detail::expShort(wide);
+        if (detail::roundsToF32Safely(y, 16)) {
+            return static_cast<f32>(y);
+        }
+    }
+    return detail::narrowToF32(exp(wide));
 }
 
 /// Natural logarithm. log(0) == -infinity, NaN for negative arguments.
@@ -1045,7 +1360,14 @@ template <Real T> [[nodiscard]] constexpr SinCos<T> sinCosOfRightAngle(int quadr
     return detail::logPositive(x);
 }
 
+/// The f64 logarithm rounded to f32, by a short kernel and a rounding test (see detail above).
 [[nodiscard]] constexpr f32 log(f32 x) noexcept {
+    if (detail::isPositiveNormal(x)) {
+        const f64 y = detail::logShort(x);
+        if (detail::roundsToF32Safely(y, 16)) {
+            return static_cast<f32>(y);
+        }
+    }
     return detail::narrowToF32(log(static_cast<f64>(x)));
 }
 
@@ -1112,8 +1434,18 @@ namespace detail {
     return detail::exp2Finite(x);
 }
 
+/// The f64 exp2 rounded to f32, by a short kernel and a rounding test (see detail above).
 [[nodiscard]] constexpr f32 exp2(f32 x) noexcept {
-    return detail::narrowToF32(exp2(static_cast<f64>(x)));
+    const f64 wide = static_cast<f64>(x);
+    if (wide >= -126.0 && 127.99 >= wide) { // normal f32 results
+        const f64 shifted = wide * 32.0 + detail::kRoundingShift; // exact for an f32 in this range
+        const f64 fraction = wide - (shifted - detail::kRoundingShift) * 0x1.0p-5; // exact, at most 1/64
+        const f64 y = detail::exp2TableTimes(shifted, fraction * detail::tables::kLn2PairHi);
+        if (detail::roundsToF32Safely(y, 16)) {
+            return static_cast<f32>(y);
+        }
+    }
+    return detail::narrowToF32(exp2(wide));
 }
 
 /// Logarithm in base 2. Exact for a power of two (log2(1024) == 10); log2(0) == -infinity, NaN
@@ -1140,6 +1472,13 @@ namespace detail {
     const f64 wide = static_cast<f64>(x);
     if (!(wide > 0.0) || isInf(wide)) {
         return detail::narrowToF32(log2(wide)); // zero, negative numbers, infinity, NaN
+    }
+    if (detail::isPositiveNormal(x)) { // short kernel and rounding test (see detail above)
+        const detail::LogSplit s = detail::splitForLog(x);
+        const f64 y = s.k + (detail::tables::kLog2C[s.index] + detail::log1pSmall(s.r) * detail::tables::kInvLn2PairHi);
+        if (detail::roundsToF32Safely(y, 16)) {
+            return static_cast<f32>(y);
+        }
     }
     return detail::narrowToF32(detail::logPositive(wide) * detail::tables::kInvLn2PairHi);
 }
@@ -1366,6 +1705,19 @@ template <Real T, typename Core> [[nodiscard]] constexpr T powWithSpecialCases(T
     }
     if (y == 0.5f) {
         return cyskalyr::sqrt(ax);
+    }
+    // Short kernels first: t' = y logShort(ax) differs from t = y logPositive(ax) by at most
+    // 88.7 x 2^-52 + 2 roundings (2^-44.5, from the exhaustively measured difference of the two
+    // logarithms) where |t| <= 88.7, so e^t' and the f64 e^t differ by less than 2^-44.4 relative:
+    // 390 f64 ulps, tested with a margin of 1024 (rounding test, see detail above).
+    if (isPositiveNormal(ax)) {
+        const f64 t = static_cast<f64>(y) * logShort(ax);
+        if (t >= -87.2 && 88.6 >= t) {
+            const f64 v = expShort(t);
+            if (roundsToF32Safely(v, 1024)) {
+                return static_cast<f32>(v);
+            }
+        }
     }
     // The f64 logarithm leaves an error of about 2^-45 on the result: far below one f32 ulp.
     return narrowToF32(cyskalyr::exp(static_cast<f64>(y) * logPositive(axd)));

@@ -1497,6 +1497,246 @@ device. "Loop" is the scalar function called on each element (for `fast::`, the 
   `benchmarks/versus`; `benchmarks/versus/RESULTS.md` against a published package; Windows ARM64
   beyond syntax; macOS.
 
+## Jalon 18 — 2026-12-03 (unreleased)
+
+Faster with the same bits, and fast variants of the rotation operations (convention 4.14 of the
+execution plan). **No exact result changes**: every digest of the regression tests is the one of
+Jalon 17, on x86-64 and on the ARM64 device.
+
+`python scripts/validate.py --wsl --no-publish`, then `python scripts/build_android.py --run-tests
+--measure --no-publish`: **every step passes** (17 configurations on Windows and Linux, install
+and consumer, Windows ARM64 syntax check, 20 of 20 programs on the Android ARM64 device).
+
+| What | Reference | Result |
+|---|---|---|
+| `exp`, `exp2`, `log`, `log2`, `sin`, `cos`, `acos` (f32), short kernel and rounding test | the installed headers of Jalon 17, on all 2^32 f32 arguments (a digest of each function, outside the tests) | the same bits on every argument |
+| `pow` (f32) | the earlier algorithm, on 2.4 billion random pairs (any bits, bases near 1, integer and small exponents, negative bases); the margin covers the measured largest gap between the two logarithms (2^-52, on every positive normal f32) | the same bits |
+| the four arguments where the earlier `sin(f32)` is not correctly rounded (±0x1.c847eap+8, ±0x1.c716dcp+12) | their earlier bits, pinned in the tests | the same bits, at compile time and at run time |
+| `slerp(Quat)` (three sines in f64 lanes) | the earlier version on 40 million random pairs (SSE2, AVX2, AVX-512 builds, outside the tests); in the tests, the compile-time result, for t = 0, 1/4, 1/2, 15/16, 1, 5/4, a negative dot and `slerp(q, q)` | the same bits |
+| `sinLanes` (`simd/SinLanes.h`) | `sin(f32)` on every f32 of [-2.25, 2.25] once, a stride of 4093 patterns in the tests | the same bits on every backend |
+| `fast::sin`, `fast::cos` (f32) | the exact functions, every f32 of \|x\| ≤ 2^13 | 0.6025 ulp at most, with and without FMA; the sign of zero kept |
+| `fast::normalize` (`Vec3`, `Quat`), relative per component | `normalize` | 2.12 and 2.20 × 2^-23 (x64), 1.99 and 2.00 (ARM64); bound 5 × 2^-23 |
+| `fast::slerp` | `slerp` | 4.00 × 2^-24; bound 6 × 2^-24 |
+| `fast::inverse(Mat4)` | `inverse` | 1 ulp; bound 2 |
+| refined reciprocal square root (`simd/Estimate.h`) | 1 / sqrt in f64 | 1.71 × 2^-23 (x64), 1.10 (ARM64); bound 4 × 2^-23 |
+
+### Speed
+
+`benchmarks/versus`, ns per value, 1024 values, AMD Ryzen 9 7900X, clang-cl and AVX-512, on a
+development package; best of three runs. "Best other" is the fastest of DirectXMath, Eigen, GLM,
+Jolt, fpm, lyah and rtm on that line.
+
+| | before (Jalon 17) | exact | fast | best other |
+|---|---|---|---|---|
+| `exp` | 8.3 | 2.82 | 1.72 | rtm 3.38 |
+| `log` | 10.2 | 2.64 | 2.54 | rtm 4.69 |
+| `pow` | 32.9 | 11.04 | 4.31 | fpm 18.6 |
+| `sin` | 4.2 | 3.29 | 1.53 | DirectXMath 1.84 |
+| `cos` | 3.8 | 3.57 | 1.89 | DirectXMath 1.66 |
+| `atan2` | 5.3 | 5.24 | 4.33 | rtm 3.89 |
+| `quat.slerp` | 32 | 16.67 | 6.26 | rtm 11.06 |
+| `vec3.normalize` | — | 1.53 | 1.28 | GLM simd 1.40 |
+| `mat4.inverse` | — | 6.48 | 6.33 | Jolt det 6.40 |
+
+The same programs under Linux (Clang 18, AVX-512, WSL): exact `exp` 2.97, `log` 2.89, `pow`
+11.5, `slerp` 17.3; fast `slerp` 7.14 against 11.5 for rtm.
+
+On the ARM64 device (measurement program, ns per call of the f32 function, Jalon 17 in
+brackets): `exp` 9.03 (23.6), `log` 8.65 (28.6), `log2` 10.4 (28.7), `sin` 12.2 (17.3).
+
+### Findings worth knowing
+
+- **The rounding test is what makes a shorter kernel free.** The f32 functions round an f64
+  value: a kernel with a relative error of 2^-51 instead of 2^-60 gives the same f32 unless its
+  value falls within that error of the middle of two f32, which the 29 dropped bits tell
+  exactly. The earlier algorithm then runs, about once in 2^24 arguments.
+- **The earlier `sin(f32)` is not correctly rounded on four arguments.** A first margin of 16
+  f64 ulps returned the correctly rounded value there, which is a change of bits; the margin is
+  now 256, and those four keep the earlier result. `asin` was left as it was for the same reason
+  (a new form changed the result at ±1).
+- **With two f64 lanes the exact array kernels became slower than the scalar function** for
+  `exp`, `exp2`, `log` and `log2` (x0.5 to x0.9 on SSE2, SSE4.2 and NEON), since the scalar
+  function now uses a table the lanes do not: those tiers call the scalar function. AVX2 and
+  AVX-512 keep the kernels (x1.5 to x3).
+- **`r + r^3 P` turns -0 into +0.** The first form of the `fast::sin` polynomial did; it is now
+  `r (1 + r^2 P)`, the same number of operations, the same bound.
+- **What stays behind another library, and why**: `atan2` exact (5.2 ns against 3.9 for rtm and 4.0
+  for Jolt deterministic, which are not correctly rounded; not reworked in this jalon); `slerp`
+  exact (16.7 against 11.1 for rtm: an arc cosine and three sines with the bits of the exact
+  functions);
+  `quat.toMatrix`, `vec3.cross`, `vec3.dot` (0.1 to 0.6 ns: the 12-byte `Vec3` is loaded in two
+  parts, a layout fixed by convention 4.6); DirectXMath's scalar `sin` and `cos` loops are
+  vectorized by Clang under Linux (0.25 ns), ours call a function that the compiler does not
+  vectorize.
+
+### What is verified, and what is not
+
+- Verified: everything above on MSVC, clang-cl, GCC, Clang (Linux) and NDK Clang, with the SIMD
+  layer and with the scalar fallback, under ASan, UBSan and TSan, static and shared, through the
+  installed package, and on the Android device.
+- Not verified: the exhaustive bit identity on ARM64 (checked on x86-64; the device runs the
+  digests and the pinned cases); `pow` on all pairs (2^32 random pairs and the bound);
+  `benchmarks/versus/RESULTS.md` against a published package; Windows ARM64 beyond syntax; macOS.
+
+## Jalon 20 — 2026-12-04 (unreleased)
+
+The gaps left by Jalon 19: `atan2` and `quat.toMatrix` under Linux, `quat.mul`, `quat.rotate`,
+`fast::cos`, `fast::normalize`, `mat4.inverse`, `mat4.mulVec4`, `vec3.cross`. **No exact result
+changes**: every digest of the regression tests is the one of Jalon 17.
+
+`python scripts/validate.py --wsl --no-publish`, then `python scripts/build_android.py --run-tests
+--measure --no-publish` and `--shared --run-tests --no-publish`: **every step passes** (17
+configurations on Windows and Linux, install and consumer, Windows ARM64 syntax check, 20 of 20
+and 19 of 19 programs on the Android ARM64 device). A first run failed on GCC and Clang under
+Linux only: the new accuracy test promoted f32 to f64 implicitly (`-Wdouble-promotion`); fixed.
+
+| What | Reference | Result |
+|---|---|---|
+| `atan2` (f32), degree-3 kernel, margin 2^19 | the earlier algorithm, outside the tests: 4 billion random pairs (bit patterns, half of them with close exponents, an eighth with tiny or subnormal y), the integer grid -2048..2048 squared, 18.9 billion pairs within 4096 ulps of the ratios tan(π/16), tan(3π/16), tan(π/8), 1 and their inverses; in the tests, the pairs of Jalon 19 | the same bits; gap between the short kernel and the earlier algorithm at most 147 403 f64 ulps (2^17.17) on 2.1 billion pairs, bound 2^17.5 |
+| `fast::atan2` (f32) | `std::atan2` in f64, 4 billion pairs | 0.5383 ulp; the same f32 as `atan2` for 99.83 % of them |
+| `fast::multiply(Quat, Quat)` | `a * b`, unit quaternions | 3.00 x 2^-24 (x64 FMA, 2 million pairs), 2.00 on the device; bound 6 |
+| `fast::rotate(Quat, Vec3)` | `rotate`, unit quaternions | 8.09 x 2^-24 \|v\| (x64 FMA), 7.21 on the device, the same bits without FMA; bound 12 |
+| `fast::multiply(Mat4, Vec4)` | `m * v`, relative to the sum of the absolute terms | 3.91 x 2^-24 (x64 FMA), 3.76 on the device; bound 6 |
+| `fast::inverse(Mat4)` | the f64 inverse, relative to k max\|inverse\| (k the condition number in the infinity norm), entries in [-4, 4], \|det\| > 10^-3 | 2.65 x 2^-24 (x64 FMA; `inverse` itself 4.25), 1.88 on the device; bound 8; without FMA within 1 ulp of `inverse` (bound 2) |
+
+### Speed
+
+`benchmarks/versus`, ns per value, 1024 values, AMD Ryzen 9 7900X, AVX-512, smallest of six
+interleaved runs (Windows, clang-cl) and of five (Linux, Clang 18, WSL).
+
+| | Jalon 19 | exact | fast | best other (Windows) | Linux exact / fast | best other (Linux) |
+|---|---|---|---|---|---|---|
+| `atan2` | 3.85 / 3.73 | 3.50 | 2.82 | rtm 3.86 | 3.47 / 2.86 | Jolt 3.26 |
+| `sin` | 3.3 / 1.6 | 3.15 | 1.49 | DirectXMath 1.50 | 3.13 / 1.62 | DirectXMath 0.23 (loop vectorized by Clang) |
+| `cos` | — / 1.72 | 3.45 | 1.70 | DirectXMath 1.50 | 3.46 / 1.89 | DirectXMath 0.25 (the same) |
+| `quat.mul` | 0.96 | 0.95 | 0.88 | Jolt 0.83 (det 0.92) | 1.08 / 0.89 | Jolt 0.89 |
+| `quat.rotate` | 1.38 | 1.35 | 1.11 | Jolt 1.14 | 1.46 / 1.14 | Jolt 1.00 (det 1.15) |
+| `quat.toMatrix` | 1.37 | 1.39 | — | DirectXMath 1.48 | 1.37 | Jolt 1.20 |
+| `mat4.mulVec4` | 1.28 | 1.30 | 1.25 | DirectXMath 1.24 | 1.25 / 1.24 | Eigen 1.24 |
+| `mat4.inverse` | 6.28 / 6.11 | 6.34 | 5.55 | Eigen 5.84 | 6.11 / 5.63 | Jolt 5.11 |
+| `vec3.normalize` | 1.52 / 1.18 | 1.52 | 1.17 | GLM simd 1.09 | 1.54 / 1.17 | GLM simd 1.08 |
+| `vec3.cross` | 0.98 | 0.95 | — | rtm 0.72 | 1.05 | GLM simd 0.74 |
+
+### Findings worth knowing
+
+- **A shorter polynomial under the same rounding test still gives the same bits**: the test only
+  needs a bound on the gap to the earlier algorithm. One coefficient less in `atan2` (2^-40.5 →
+  2^-35.6) moves 0.13 % of the pairs to the earlier algorithm and saves 10 %; one test of the
+  domain on max(|y|, |x|) and min(|y|, |x|) instead of two, and the sign or-ed in, another 5 %.
+- **`fast::atan2` was slow for its branches, not its arithmetic**: three tests of the domain
+  (two transfers to integer registers each) took about a third of its time; one test on the
+  maximum of the bits, then a degree-2 polynomial: 3.6 → 2.8 ns.
+- **The bench reloads its pointers on every turn**, so a form that loads less wins there: four
+  broadcasts of `a` cost `quat.mul` the gap to Jolt. `fast::multiply` uses two loads and six
+  shuffles instead; the exact product keeps the order that fixes its bits (rewriting the
+  broadcasts as shuffles changes nothing: Clang folds them back into loads).
+- **With fused minors, an inverse is no longer within a few ulps of the other one**: on badly
+  conditioned matrices the elements differ by millions of ulps, both being that far from the true
+  inverse. Measured against the f64 inverse and the condition number, the fused one is the more
+  accurate (2.65 against 4.25), which is the contract `fast::inverse` now states.
+- **What stays behind**: the formats (`Vec3` of 12 bytes, `Mat3` of 36, against 16-byte vectors
+  and an aligned 4 x 4 matrix in Jolt, DirectXMath and rtm; GLM, with the same formats, is
+  behind): `vec3.cross`, `quat.rotate` exact, `quat.toMatrix` under Linux; `fast::cos` (two
+  additions more than `fast::sin`, DirectXMath computes in f32); `fast::normalize` against GLM
+  simd (no Newton step, 12 bits); under Linux `fast::inverse` against Jolt (5.63 against 5.11),
+  and the loops of DirectXMath's `sin` and `cos`, which Clang vectorizes.
+
+### What is verified, and what is not
+
+- Verified: everything above on MSVC, clang-cl, GCC, Clang (Linux) and NDK Clang, with the SIMD
+  layer and with the scalar fallback, under ASan, UBSan and TSan, static and shared, through the
+  installed package, and on the Android device.
+- Not verified: `atan2` on all pairs (about 27 billion checked); the new fast functions under
+  MSVC with `/arch:AVX2` (compiled in the matrix without it: the unfused path); Windows ARM64
+  beyond syntax; macOS.
+
+## Jalon 19 — 2026-12-04 (unreleased)
+
+The last gaps of Jalon 18 behind another library: `atan2` and `slerp` exact, `quat.toMatrix`, and
+the fast functions over arrays. **No exact result changes**: every digest of the regression
+tests is the one of Jalon 17.
+
+`python scripts/validate.py --wsl --no-publish`, then `python scripts/build_android.py --run-tests
+--measure --no-publish`: **every step passes** (17 configurations on Windows and Linux, install
+and consumer, Windows ARM64 syntax check, 20 of 20 programs on the Android ARM64 device). A first
+run failed on two points, both fixed (see the findings): GCC on `simd/SinLanes.h`, and
+`fast::log2` under MSVC on the AVX-512 tier.
+
+| What | Reference | Result |
+|---|---|---|
+| `atan2` (f32), short kernel and rounding test | the earlier algorithm, on about 2.4 billion (y, x) pairs outside the tests (random bit patterns, ratios near the boundaries of the octants and of the reductions, integer grids); in the tests, 400 000 random pairs, ratios near 1, tan(π/8) and tan(3π/8), zeros, subnormals, FLT_MIN, FLT_MAX, infinities and NaN in every sign combination | the same bits |
+| `atan` (f32) | the earlier algorithm, on all 2^32 arguments | the same bits |
+| the sines and the arc cosine inside `slerp` | the earlier algorithm on all 2^32 arguments of their ranges; the short `acos` against `acos` in the tests | the same bits |
+| `Mat3::fromQuat` (f32, SIMD lanes) | the formula written with the exact `add`, `mul`, `sub`, also on random bit patterns | the same bits |
+| `fast::sin`, `fast::cos`, `fast::sinCos` over arrays | the exact function, every f32 of \|x\| ≤ 8192, every tier | 1.3848 and 1.3706 ulp without FMA (scalar, SSE2, SSE4.2), 1.1505 and 1.1455 with (AVX2, AVX-512); were 1.255 and 1.248; bound 1.5 |
+| `fast::exp`, `exp2`, `log`, `log2` over arrays (select removed; logarithms reduced without a mask) | the same, every f32 of their domains, every tier | unchanged: 0.990 / 1.010, 1.227 / 0.952, 0.893 / 0.879, 1.941 / 1.029 |
+
+### Speed
+
+`benchmarks/versus`, ns per value, 1024 values, AMD Ryzen 9 7900X, clang-cl and AVX-512, on a
+development package; best of three runs (the arrays: the smallest of ten interleaved runs).
+
+| | before (Jalon 18) | exact | fast | best other |
+|---|---|---|---|---|
+| `atan2` | 5.24 | 3.85 | 3.73 | rtm 3.91 |
+| `quat.slerp` | 16.67 | 10.26 | 5.92 | rtm 11.16 |
+| `quat.toMatrix` | — | 1.37 | — | Jolt det 1.43 |
+| `array.sin` | 0.35 | 1.44 | 0.216 | Eigen 0.189 |
+| `array.cos` | — | 1.32 | 0.218 | Eigen 0.189 |
+| `array.exp` | 0.18 | 1.34 | 0.141 | Eigen 0.141 |
+| `array.log` | 0.29 | 1.26 | 0.200 | Eigen 0.340 |
+
+The same programs under Linux (Clang 18, AVX-512, WSL; best of three runs): `atan2` exact 4.49
+and fast 3.95 against 3.54 for Jolt; `slerp` 11.16 against 11.52 for rtm; `quat.toMatrix` 1.52
+against 1.35 for Jolt; over arrays, fast `sin` 0.269, `cos` 0.285, `exp` 0.201, `log` 0.330
+against 0.229, 0.231, 0.154 and 0.362 for Eigen; the loop of DirectXMath's `sin`, which Clang
+vectorizes, 0.253.
+
+On the ARM64 device (NEON, ns per element, Jalon 17 in brackets): `fast::sin` 2.49 (5.2),
+`fast::cos` 2.61, `fast::exp` 1.85 (2.2), `fast::log` 2.92 (3.5).
+
+### Findings worth knowing
+
+- **A select at the head of a dependency chain costs about 10 %.** The fast array kernels used
+  to replace the lanes outside the domain by 0 before computing; they now compute every lane
+  and let the scalar function overwrite those, out of line (`unaryPartialF`), so the main loop
+  holds no call.
+- **One compensated rounding is enough for the reduction by π/2.** With a fused multiply-add,
+  x - q (π/2)_f32 is exact; the next piece is added with one rounding, whose error is kept with
+  Fast2Sum, and the last piece goes into the correction term instead of into r: 1.15 ulp. The
+  Jalon 17 form (TwoSum on the last two steps) reached 1.26 and cost more.
+- **Eigen is faster on sin and cos over arrays because it keeps no correction term** (three
+  fused multiply-adds, 1.495 ulp over the same domain). Measured here: the same reduction gives
+  0.191 ns, equal to Eigen; the correction term costs about 17 %, the domain test about 10 %.
+  Kept at 1.15 ulp by decision of 2026-12-04.
+- **MSVC 19.4x mixed up two AVX-512 masks again.** Once the select of the inputs was gone,
+  `fast::log2` (MSVC release, AVX-512 tier only) took the exponent of the wrong lanes near
+  2^-126: the mask `above`, used by two selects, was replaced by the domain mask. The
+  logarithms now reduce the significand with integer additions on the bits (the form of musl),
+  which needs no mask and gives the same m and e (0.24 → 0.20 ns); `sinCos` takes the cosine's
+  value with two exclusive ors instead of a second select on the same mask.
+- **GCC refuses a forward declaration that is both `inline` and `noinline`** (`-Werror=attributes`,
+  in `simd/SinLanes.h`); the definitions now come first.
+- **Shorter dependency chains did not help the throughput** (Estrin forms of the polynomials,
+  two vectors per loop turn): the Horner forms were as fast or faster.
+- **What stays behind**: under Linux, `atan2` and `quat.toMatrix` (Jolt is ahead there with
+  Clang 18, behind with clang-cl); `vec3.cross` and `vec3.dot` (0.1 to 0.25 ns, the 12-byte `Vec3`,
+  convention 4.6); `sin` and `cos` over arrays (above); operations 0.03 to 0.35 ns behind the
+  best in this run, not part of this jalon: `fast::cos` (1.85 against 1.51 for DirectXMath),
+  `quat.mul` (1.01 against 0.87 for Jolt),
+  `quat.rotate` (1.38 against 1.19 for Jolt), `fast::normalize(Vec3)` (1.20 against 1.10 for
+  GLM simd), `mat4.inverse` (6.28 against 6.15 for GLM simd), `mat4.mulVec4` (1.28 against
+  1.25 for DirectXMath).
+
+### What is verified, and what is not
+
+- Verified: everything above on MSVC, clang-cl, GCC, Clang (Linux) and NDK Clang, with the SIMD
+  layer and with the scalar fallback, under ASan, UBSan and TSan, static and shared, through the
+  installed package, and on the Android device.
+- Not verified: the exhaustive accuracy of the fast array functions on ARM64 (measured on
+  x86-64; the tests check the bound on their inputs on the device); `atan2` on all pairs;
+  `benchmarks/versus/RESULTS.md` against a published package; Windows ARM64 beyond syntax; macOS.
+
 ## Exhaustive f32 sweep — 2026-11-29
 
 `CYSKALYR_TEST_EXHAUSTIVE=1 cyskalyr_scalar_math_regression` (MSVC Release, 35 minutes) evaluates

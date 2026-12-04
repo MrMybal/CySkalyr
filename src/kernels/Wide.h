@@ -16,8 +16,9 @@
 // Isolation rule: a translation unit built with AVX flags must not instantiate any inline
 // function that another translation unit could also emit (the linker keeps one copy, possibly
 // the VEX-encoded one, and the baseline code would then run it on a CPU without AVX). Hence:
-// everything here has internal linkage and is force-inlined, and nothing from the standard
-// library or from the public headers is used. scripts/check_kernel_symbols.py checks the
+// everything here has internal linkage and is force-inlined (or, for the rare paths kept out of a
+// loop, CYSKALYR_KERNEL_NOINLINE: static all the same), and nothing from the standard library or
+// from the public headers is used. scripts/check_kernel_symbols.py checks the
 // resulting object files.
 //
 // Determinism: only IEEE-754 additions, subtractions, multiplications, square roots (correctly
@@ -62,8 +63,10 @@
 // MSVC before 17.0 fused a * b + c under /arch:AVX2 even with /fp:precise.
 #pragma fp_contract(off)
 #define CYSKALYR_KERNEL_INLINE static __forceinline
+#define CYSKALYR_KERNEL_NOINLINE static __declspec(noinline)
 #else
 #define CYSKALYR_KERNEL_INLINE static inline __attribute__((always_inline))
+#define CYSKALYR_KERNEL_NOINLINE static __attribute__((noinline))
 #endif
 
 namespace cyskalyr::kernels::CYSKALYR_KERNEL_NAMESPACE {
@@ -348,6 +351,14 @@ CYSKALYR_KERNEL_INLINE WideF addBitsF(WideF a, WideF b) noexcept {
 /// The 32-bit pattern shifted left / right (logically) by 23 bits.
 CYSKALYR_KERNEL_INLINE WideF shiftLeft23F(WideF a) noexcept {
     return fromBitsF(bitsOfF(a) << 23);
+}
+/// The 32-bit pattern shifted left by 30 bits: its second bit lands in the sign bit.
+CYSKALYR_KERNEL_INLINE WideF shiftLeft30F(WideF a) noexcept {
+    return fromBitsF(bitsOfF(a) << 30);
+}
+/// The lanes whose 32-bit pattern has its lowest bit set (an odd integer).
+CYSKALYR_KERNEL_INLINE MaskF oddBitsF(WideF a) noexcept {
+    return bitsOfF(a) & 1u;
 }
 CYSKALYR_KERNEL_INLINE WideF shiftRight23F(WideF a) noexcept {
     return fromBitsF(bitsOfF(a) >> 23);
@@ -1022,6 +1033,22 @@ CYSKALYR_KERNEL_INLINE WideF addBitsF(WideF a, WideF b) noexcept {
 CYSKALYR_KERNEL_INLINE WideF shiftLeft23F(WideF a) noexcept {
     return fromBitsF(CYSKALYR_KERNEL_MM(slli_epi32)(bitsOfF(a), 23));
 }
+/// The 32-bit pattern shifted left by 30 bits: its second bit lands in the sign bit.
+CYSKALYR_KERNEL_INLINE WideF shiftLeft30F(WideF a) noexcept {
+    return fromBitsF(CYSKALYR_KERNEL_MM(slli_epi32)(bitsOfF(a), 30));
+}
+/// The lanes whose 32-bit pattern has its lowest bit set (an odd integer).
+CYSKALYR_KERNEL_INLINE MaskF oddBitsF(WideF a) noexcept {
+#if CYSKALYR_KERNEL_ISA_AVX512
+    return _mm512_test_epi32_mask(bitsOfF(a), _mm512_set1_epi32(1));
+#elif CYSKALYR_KERNEL_ISA_AVX2
+    const __m256i one = _mm256_set1_epi32(1);
+    return fromBitsF(_mm256_cmpeq_epi32(_mm256_and_si256(bitsOfF(a), one), one));
+#else
+    const __m128i one = _mm_set1_epi32(1);
+    return fromBitsF(_mm_cmpeq_epi32(_mm_and_si128(bitsOfF(a), one), one));
+#endif
+}
 CYSKALYR_KERNEL_INLINE WideF shiftRight23F(WideF a) noexcept {
     return fromBitsF(CYSKALYR_KERNEL_MM(srli_epi32)(bitsOfF(a), 23));
 }
@@ -1289,6 +1316,14 @@ CYSKALYR_KERNEL_INLINE WideF addBitsF(WideF a, WideF b) noexcept {
 /// The 32-bit pattern shifted left / right (logically) by 23 bits.
 CYSKALYR_KERNEL_INLINE WideF shiftLeft23F(WideF a) noexcept {
     return vreinterpretq_f32_u32(vshlq_n_u32(vreinterpretq_u32_f32(a), 23));
+}
+/// The 32-bit pattern shifted left by 30 bits: its second bit lands in the sign bit.
+CYSKALYR_KERNEL_INLINE WideF shiftLeft30F(WideF a) noexcept {
+    return vreinterpretq_f32_u32(vshlq_n_u32(vreinterpretq_u32_f32(a), 30));
+}
+/// The lanes whose 32-bit pattern has its lowest bit set (an odd integer).
+CYSKALYR_KERNEL_INLINE MaskF oddBitsF(WideF a) noexcept {
+    return vtstq_u32(vreinterpretq_u32_f32(a), vdupq_n_u32(1));
 }
 CYSKALYR_KERNEL_INLINE WideF shiftRight23F(WideF a) noexcept {
     return vreinterpretq_f32_u32(vshrq_n_u32(vreinterpretq_u32_f32(a), 23));

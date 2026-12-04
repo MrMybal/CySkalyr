@@ -4,7 +4,7 @@ title: Déterminisme et SIMD
 description: Préserver les résultats reproductibles et choisir le calcul exact ou rapide.
 section: CySkalyr
 order: 50
-sourceRevision: 1
+sourceRevision: 2
 parent: overview
 ---
 
@@ -30,12 +30,19 @@ global, `sin` est volontairement ambigu avec la bibliothèque C.
 | Choix | Utilisation |
 | --- | --- |
 | `cyskalyr::sin`, `cos`, `exp`, `log`, etc. | Relectures, simulation, données persistantes et empreintes |
-| `cyskalyr::fast::sin`, etc. | Bibliothèque C de la plateforme à l’exécution ; résultats variables |
+| `cyskalyr::fast::sin`, etc. | Bibliothèque C de la plateforme ou polynôme court à l’exécution ; résultats variables |
+| `cyskalyr::fast::normalize`, `multiply`, `rotate`, `slerp`, `inverse` | Estimation matérielle, multiplications-additions fusionnées ou moins de divisions ; résultats variables |
 | `KernelArithmetic::Exact` | Calcul par lots par défaut, reproductible entre niveaux SIMD |
 | `KernelArithmetic::Fused` | Demande explicite de FMA par appel, selon disponibilité |
 
 Une fonction élémentaire rapide utilise l’implémentation exacte en expression constante : les
-bits à la compilation et à l’exécution peuvent donc différer. Le calcul fusionné peut différer
+bits à la compilation et à l’exécution peuvent donc différer. En `f32`, `fast::sin`, `cos`,
+`sinCos` et `atan2` sont des polynômes courts, à 0,61 ulp au plus des fonctions exactes.
+`fast::normalize` (`Vec3`, `Quat`) reste à 5 × 2^-23 en relatif de `normalize`, et `fast::slerp`
+à 6 × 2^-24 de `slerp`. `fast::multiply` (`Quat` par `Quat`, `Mat4` par `Vec4`) et `fast::rotate`
+utilisent des multiplications-additions fusionnées là où la cible les a : à 6 × 2^-24 du produit
+exact, à 12 × 2^-24 |v| de `rotate`. `fast::inverse(Mat4)` reste à 8 × 2^-24 k max|inverse| (k le
+conditionnement), et à 2 ulp de `inverse` là où la cible ne fusionne pas. Le calcul fusionné peut différer
 d’Exact et du matériel sans FMA. Conservez une même politique pour un calcul reproductible.
 
 ## Deux étages SIMD {#simd}

@@ -27,12 +27,14 @@
 #include "cyskalyr/linear/Forward.h"
 #include "cyskalyr/linear/Quat.h"
 #include "cyskalyr/linear/Vec3.h"
+#include "cyskalyr/simd/Float4.h"
 
 #include "cysokl/diag/Assert.h"
 #include "cysokl/hash/Hasher.h"
 #include "cysokl/types/Status.h"
 #include "cysokl/types/TypeId.h"
 
+#include <cstring>
 #include <type_traits>
 
 namespace cyskalyr {
@@ -71,6 +73,11 @@ template <Real T> struct TMat3 {
     }
     /// Rotation matrix of a unit quaternion.
     [[nodiscard]] static constexpr TMat3 fromQuat(const TQuat<T>& q) noexcept {
+        if constexpr (std::is_same_v<T, f32>) {
+            if (!std::is_constant_evaluated()) {
+                return fromQuatLanes(q);
+            }
+        }
         const T x2 = q.x + q.x;
         const T y2 = q.y + q.y;
         const T z2 = q.z + q.z;
@@ -86,6 +93,30 @@ template <Real T> struct TMat3 {
         return {{T(1) - (yy + zz), xy + wz, xz - wy},
                 {xy - wz, T(1) - (xx + zz), yz + wx},
                 {xz + wy, yz - wx, T(1) - (xx + yy)}};
+    }
+    /// fromQuat(f32) in SIMD lanes, with the same operations: the nine products in three vectors,
+    /// the six sums and differences in two, the diagonal in one, then shuffled into the 36 bytes of
+    /// the three columns.
+    [[nodiscard]] static TMat3 fromQuatLanes(const TQuat<f32>& q) noexcept {
+        using namespace simd;
+        const Float4 v = load4(&q.x);
+        const Float4 v2 = v + v;                                                  // x2 y2 z2 w2
+        const Float4 squares = v * v2;                                            // xx yy zz
+        const Float4 mixed = swizzle<0, 0, 1, 1>(v) * swizzle<1, 2, 2, 2>(v2);    // xy xz yz
+        const Float4 turns = swizzle<3, 3, 3, 3>(v) * swizzle<2, 1, 0, 0>(v2);    // wz wy wx
+        const Float4 sums = mixed + turns;                                        // xy+wz xz+wy yz+wx
+        const Float4 differences = mixed - turns;                                 // xy-wz xz-wy yz-wx
+        const Float4 diagonal = splat(1.0f) - (swizzle<1, 0, 0, 0>(squares) + swizzle<2, 2, 1, 1>(squares));
+        // c0 = (d0, s0, D1), c1 = (D0, d1, s2), c2 = (s1, D2, d2), stored one after the other.
+        const Float4 head = shuffle<0, 2, 1, 0>(shuffle<0, 0, 0, 0>(diagonal, sums), differences);
+        const Float4 tail = shuffle<0, 2, 0, 2>(shuffle<1, 1, 2, 2>(diagonal, sums), shuffle<1, 1, 2, 2>(sums, differences));
+        f32 lanes[12];
+        store4(lanes, head);
+        store4(lanes + 4, tail);
+        lanes[8] = get<2>(diagonal);
+        TMat3 result;
+        std::memcpy(static_cast<void*>(&result), lanes, sizeof(TMat3));
+        return result;
     }
     /// Rotation of `angle` radians about the unit vector `axis` (see Quat.h for the sign).
     [[nodiscard]] static constexpr TMat3 fromAxisAngle(const TVec3<T>& axis, T angle) noexcept {

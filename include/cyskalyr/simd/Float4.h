@@ -544,9 +544,11 @@ template <int A0, int A1, int B2, int B3> [[nodiscard]] CY_FORCEINLINE Float4 sh
 }
 
 /// Cross product of the x, y, z lanes: (ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx). Lane w of
-/// the result is aw*bw - aw*bw (0 for finite inputs).
+/// the result is aw*bw - aw*bw (0 for finite inputs). Three shuffles: the lanes of
+/// a * b.yzx - a.yzx * b are those products in the order (z, x, y), rotated once at the end.
 [[nodiscard]] CY_FORCEINLINE Float4 cross3(Float4 a, Float4 b) noexcept {
-    return swizzle<1, 2, 0, 3>(a) * swizzle<2, 0, 1, 3>(b) - swizzle<2, 0, 1, 3>(a) * swizzle<1, 2, 0, 3>(b);
+    const Float4 rotated = a * swizzle<1, 2, 0, 3>(b) - swizzle<1, 2, 0, 3>(a) * b;
+    return swizzle<1, 2, 0, 3>(rotated);
 }
 
 } // namespace cyskalyr::simd

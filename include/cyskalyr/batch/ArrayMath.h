@@ -8,8 +8,10 @@
 //
 // Exact, the functions of this namespace: every element gets the SAME bits as the f32 function
 // of core/Math.h applied to it (sin, cos, sinCos, exp, exp2, log, log2), on every instruction set
-// and every compiler. The kernels evaluate the scalar algorithm itself in f64 lanes, so the
-// accuracy is the scalar one (correctly rounded on the tested range, see core/Math.h). Elements the
+// and every compiler. The kernels evaluate the earlier algorithm of the scalar function in f64
+// lanes (the scalar f32 functions now try a shorter kernel first and fall back to that algorithm
+// whenever the rounding could differ: same bits, see core/Math.h), so the accuracy is the scalar
+// one (correctly rounded on the tested range). Elements the
 // kernels do not handle (|x| > 2^20 for the trigonometric functions, NaN, infinities, results that
 // over- or underflow) are computed by the scalar function, with its result.
 //
@@ -51,7 +53,7 @@ namespace fast {
 //
 // Accuracy inside those domains, against the exact value: at most 1.5 ulp, and 2 ulp for log2 on
 // a CPU without fused multiply-add (SSE2, SSE4.2). Worst cases measured on every f32 of each
-// domain, without / with the fused multiply-add: sin 1.26 / 1.26, cos 1.25 / 1.25,
+// domain, without / with the fused multiply-add: sin 1.39 / 1.16, cos 1.38 / 1.15,
 // exp 0.99 / 1.01, exp2 1.23 / 0.95, log 0.89 / 0.88, log2 1.94 / 1.03 ulp.
 
 CYSKALYR_API void sin(const f32* in, f32* out, usize count) noexcept;

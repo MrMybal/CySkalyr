@@ -461,6 +461,18 @@ constexpr auto kQuatDot = evaluate<f32>([](const Case& c) { return dot(c.a, c.b)
 constexpr auto kQuatNormalize = evaluate<Quat>([](const Case& c) { return normalize(c.a * 3.0f + c.b); });
 constexpr auto kQuatNlerp = evaluate<Quat>([](const Case& c) { return nlerp(c.a, c.b, 0.25f); });
 constexpr auto kQuatSlerp = evaluate<Quat>([](const Case& c) { return slerp(c.a, c.b, 0.25f); });
+// slerp(Quat) at run time computes its three sines in SIMD lanes (Jalon 18): every t of [0, 1],
+// the other hemisphere (negative dot), and t outside [0, 1] (scalar code).
+constexpr Quat slerpAt(const Case& c, f32 t) {
+    return slerp(c.a, c.b, t);
+}
+constexpr auto kQuatSlerpStart = evaluate<Quat>([](const Case& c) { return slerpAt(c, 0.0f); });
+constexpr auto kQuatSlerpMiddle = evaluate<Quat>([](const Case& c) { return slerpAt(c, 0.5f); });
+constexpr auto kQuatSlerpLate = evaluate<Quat>([](const Case& c) { return slerpAt(c, 0.9375f); });
+constexpr auto kQuatSlerpEnd = evaluate<Quat>([](const Case& c) { return slerpAt(c, 1.0f); });
+constexpr auto kQuatSlerpBeyond = evaluate<Quat>([](const Case& c) { return slerpAt(c, 1.25f); });
+constexpr auto kQuatSlerpFlipped = evaluate<Quat>([](const Case& c) { return slerp(c.a, -c.b, 0.375f); });
+constexpr auto kQuatSlerpSelf = evaluate<Quat>([](const Case& c) { return slerp(c.a, c.a, 0.375f); });
 constexpr auto kMatVec = evaluate<Vec4>([](const Case& c) { return c.m * c.w; });
 constexpr auto kMatMat = evaluate<Mat4>([](const Case& c) { return c.m * c.n; });
 constexpr auto kMatPoint = evaluate<Vec3>([](const Case& c) { return transformPoint(c.m, c.v); });
@@ -527,6 +539,14 @@ CYSKALYR_TEST(RuntimeEqualsCompileTime) {
     expectRuntimeMatches(kQuatNormalize, [](const Case& c) { return normalize(c.a * 3.0f + c.b); }, "normalize(Quat)");
     expectRuntimeMatches(kQuatNlerp, [](const Case& c) { return nlerp(c.a, c.b, 0.25f); }, "nlerp");
     expectRuntimeMatches(kQuatSlerp, [](const Case& c) { return slerp(c.a, c.b, 0.25f); }, "slerp");
+    expectRuntimeMatches(kQuatSlerpStart, [](const Case& c) { return slerpAt(c, 0.0f); }, "slerp, t = 0");
+    expectRuntimeMatches(kQuatSlerpMiddle, [](const Case& c) { return slerpAt(c, 0.5f); }, "slerp, t = 1/2");
+    expectRuntimeMatches(kQuatSlerpLate, [](const Case& c) { return slerpAt(c, 0.9375f); }, "slerp, t = 15/16");
+    expectRuntimeMatches(kQuatSlerpEnd, [](const Case& c) { return slerpAt(c, 1.0f); }, "slerp, t = 1");
+    expectRuntimeMatches(kQuatSlerpBeyond, [](const Case& c) { return slerpAt(c, 1.25f); }, "slerp, t = 5/4");
+    expectRuntimeMatches(
+        kQuatSlerpFlipped, [](const Case& c) { return slerp(c.a, -c.b, 0.375f); }, "slerp, negative dot");
+    expectRuntimeMatches(kQuatSlerpSelf, [](const Case& c) { return slerp(c.a, c.a, 0.375f); }, "slerp(q, q)");
     expectRuntimeMatches(kMatVec, [](const Case& c) { return c.m * c.w; }, "Mat4 * Vec4");
     expectRuntimeMatches(kMatMat, [](const Case& c) { return c.m * c.n; }, "Mat4 * Mat4");
     expectRuntimeMatches(kMatPoint, [](const Case& c) { return transformPoint(c.m, c.v); }, "transformPoint(Mat4)");
@@ -643,6 +663,19 @@ CYSKALYR_TEST(SimdPathsMatchScalarReferenceFormulas) {
                                             add(mul(p.at(row, 2), r.at(2, 3)), p.at(row, 3)));
         }
         ok = ok && sameBits(p * r, expectedAffine);
+
+        // Mat3::fromQuat (computed in SIMD lanes at run time): the formula of Mat3.h, also for a
+        // quaternion that is not unit (random bit patterns included).
+        const Quat g{a.x, b.y, b.z, i % 5 == 0 ? randomBitsF32(rng) : q.w};
+        const f32 x2 = add(g.x, g.x);
+        const f32 y2 = add(g.y, g.y);
+        const f32 z2 = add(g.z, g.z);
+        const f32 xx = mul(g.x, x2), xy = mul(g.x, y2), xz = mul(g.x, z2), yy = mul(g.y, y2), yz = mul(g.y, z2);
+        const f32 zz = mul(g.z, z2), wx = mul(g.w, x2), wy = mul(g.w, y2), wz = mul(g.w, z2);
+        const Mat3 expectedRotation{{sub(1.0f, add(yy, zz)), add(xy, wz), sub(xz, wy)},
+                                    {sub(xy, wz), sub(1.0f, add(xx, zz)), add(yz, wx)},
+                                    {add(xz, wy), sub(yz, wx), sub(1.0f, add(xx, yy))}};
+        ok = ok && sameBits(Mat3::fromQuat(g), expectedRotation);
         if (!ok) {
             ++failures;
         }
@@ -1111,6 +1144,165 @@ CYSKALYR_TEST(HashingAndIdentity) {
     CHECK(cysokl::hashOf(kTurnAndMove) == kTurnAndMove.hash() && cysokl::typeInfo<RigidTransform>().size == 32 &&
           cysokl::typeInfo<DRigidTransform>().size == 56 &&
           cysokl::typeId<RigidTransform>() != cysokl::typeId<Transform>());
+}
+
+// ===================================================================================================
+// cyskalyr::fast for rotations and matrices (Jalon 18): an accuracy, not bits
+// ===================================================================================================
+CYSKALYR_TEST(FastRotationsAndInverseAccuracy) {
+    cysokl::Pcg32 rng(0xFA5718ull);
+    const auto relative = [](f32 value, f32 reference) {
+        const f64 difference = std::fabs(static_cast<f64>(value) - static_cast<f64>(reference));
+        return reference == 0.0f ? difference : difference / std::fabs(static_cast<f64>(reference));
+    };
+    const auto ulps = [](f32 a, f32 b) {
+        const auto ordered = [](f32 v) {
+            const u32 bits = detail::toBits(v);
+            const i64 magnitude = static_cast<i64>(bits & 0x7fffffffu);
+            return (bits & 0x80000000u) != 0 ? -magnitude : magnitude;
+        };
+        const i64 difference = ordered(a) - ordered(b);
+        return 0 > difference ? -difference : difference;
+    };
+    f64 worstVec3 = 0.0;
+    f64 worstQuat = 0.0;
+    f64 worstSlerp = 0.0;
+    f64 worstProduct = 0.0;
+    f64 worstRotate = 0.0;
+    f64 worstMulVec4 = 0.0;
+    f64 worstInverse = 0.0;
+    i64 worstInverseUlps = 0;
+    for (int i = 0; i < 100000 / kWorkDivisor; ++i) {
+        // Every scale whose squared length stays a normal f32.
+        const f32 scale = std::ldexp(1.0f, rng.rangeInt(-55, 55));
+        const Vec3 v = randomVec3<f32>(rng, 1.0) * scale;
+        const Quat q{static_cast<f32>(randomRange(rng, -1.0, 1.0)) * scale,
+                     static_cast<f32>(randomRange(rng, -1.0, 1.0)) * scale,
+                     static_cast<f32>(randomRange(rng, -1.0, 1.0)) * scale,
+                     static_cast<f32>(randomRange(rng, -1.0, 1.0)) * scale};
+        if (lengthSquared(v) >= Constants<f32>::minPositive) {
+            const Vec3 exactV = normalize(v);
+            const Vec3 fastV = fast::normalize(v);
+            for (usize k = 0; k < 3; ++k) {
+                const f64 e = exactV[k] != 0.0f ? relative(fastV[k], exactV[k]) : 0.0;
+                worstVec3 = e > worstVec3 ? e : worstVec3;
+            }
+        }
+        if (lengthSquared(q) >= Constants<f32>::minPositive) {
+            const Quat exactQ = normalize(q);
+            const Quat fastQ = fast::normalize(q);
+            const f32 exactLanes[4] = {exactQ.x, exactQ.y, exactQ.z, exactQ.w};
+            const f32 fastLanes[4] = {fastQ.x, fastQ.y, fastQ.z, fastQ.w};
+            for (usize k = 0; k < 4; ++k) {
+                const f64 e = exactLanes[k] != 0.0f ? relative(fastLanes[k], exactLanes[k]) : 0.0;
+                worstQuat = e > worstQuat ? e : worstQuat;
+            }
+        }
+        // slerp: unit quaternions, both hemispheres, t in [0, 1].
+        const Quat a = randomUnitQuat<f32>(rng);
+        const Quat b = randomUnitQuat<f32>(rng);
+        const f32 t = static_cast<f32>(rng.nextDouble());
+        const Quat exactS = slerp(a, b, t);
+        const Quat fastS = fast::slerp(a, b, t);
+        const f64 slerpError = static_cast<f64>((max)((max)(abs(fastS.x - exactS.x), abs(fastS.y - exactS.y)),
+                                                      (max)(abs(fastS.z - exactS.z), abs(fastS.w - exactS.w))));
+        worstSlerp = slerpError > worstSlerp ? slerpError : worstSlerp;
+        // Products and rotation by fused multiply-adds (unit quaternions).
+        const Quat exactP = a * b;
+        const Quat fastP = fast::multiply(a, b);
+        const f64 productError = static_cast<f64>((max)((max)(abs(fastP.x - exactP.x), abs(fastP.y - exactP.y)),
+                                                        (max)(abs(fastP.z - exactP.z), abs(fastP.w - exactP.w))));
+        worstProduct = productError > worstProduct ? productError : worstProduct;
+        const Vec3 exactR = rotate(a, v);
+        const Vec3 fastR = fast::rotate(a, v);
+        const f64 rotateError =
+            static_cast<f64>((max)((max)(abs(fastR.x - exactR.x), abs(fastR.y - exactR.y)), abs(fastR.z - exactR.z)));
+        const f64 vx = static_cast<f64>(v.x);
+        const f64 vy = static_cast<f64>(v.y);
+        const f64 vz = static_cast<f64>(v.z);
+        const f64 vLength = std::sqrt(vx * vx + vy * vy + vz * vz);
+        if (vLength > 0.0) {
+            worstRotate = rotateError / vLength > worstRotate ? rotateError / vLength : worstRotate;
+        }
+        const Mat4 m = randomMat4<f32>(rng, 4.0);
+        const Vec4 w{static_cast<f32>(randomRange(rng, -1.0, 1.0)), static_cast<f32>(randomRange(rng, -1.0, 1.0)),
+                     static_cast<f32>(randomRange(rng, -1.0, 1.0)), static_cast<f32>(randomRange(rng, -1.0, 1.0))};
+        const Vec4 exactM = m * w;
+        const Vec4 fastM = fast::multiply(m, w);
+        for (usize r = 0; r < 4; ++r) {
+            f64 terms = 0.0;
+            for (usize c = 0; c < 4; ++c) {
+                terms += std::fabs(static_cast<f64>(m.at(r, c)) * static_cast<f64>(w[c]));
+            }
+            const f64 e = std::fabs(static_cast<f64>(fastM[r]) - static_cast<f64>(exactM[r])) / terms;
+            worstMulVec4 = e > worstMulVec4 ? e : worstMulVec4;
+        }
+        // inverse: fused multiply-adds, one reciprocal and sixteen multiplications. Measured against
+        // the f64 inverse, relative to the condition number (infinity norm) and the largest element.
+        if (std::fabs(determinant(m)) > 1.0e-3f) {
+            const Mat4 exactInverse = inverse(m);
+            const Mat4 fastInverse = fast::inverse(m);
+            DMat4 wide;
+            for (usize c = 0; c < 4; ++c) {
+                for (usize r = 0; r < 4; ++r) {
+                    wide.at(r, c) = static_cast<f64>(m.at(r, c));
+                }
+            }
+            const DMat4 reference = inverse(wide);
+            f64 normM = 0.0;
+            f64 normInverse = 0.0;
+            f64 largest = 0.0;
+            for (usize r = 0; r < 4; ++r) {
+                f64 rowM = 0.0;
+                f64 rowInverse = 0.0;
+                for (usize c = 0; c < 4; ++c) {
+                    rowM += std::fabs(static_cast<f64>(m.at(r, c)));
+                    rowInverse += std::fabs(reference.at(r, c));
+                    largest = (max)(largest, std::fabs(reference.at(r, c)));
+                }
+                normM = (max)(normM, rowM);
+                normInverse = (max)(normInverse, rowInverse);
+            }
+            for (usize c = 0; c < 4; ++c) {
+                for (usize r = 0; r < 4; ++r) {
+                    const f64 e = std::fabs(static_cast<f64>(fastInverse.at(r, c)) - reference.at(r, c)) /
+                                  (normM * normInverse * largest);
+                    worstInverse = e > worstInverse ? e : worstInverse;
+                    const i64 d = ulps(fastInverse.at(r, c), exactInverse.at(r, c));
+                    worstInverseUlps = d > worstInverseUlps ? d : worstInverseUlps;
+                }
+            }
+        }
+    }
+    std::printf("       fast::normalize: %.2f (Vec3) and %.2f (Quat) x 2^-23 relative; fast::slerp: %.2f x 2^-24; "
+                "fast::multiply: %.2f (Quat), %.2f (Mat4 Vec4) x 2^-24; fast::rotate: %.2f x 2^-24 |v|; "
+                "fast::inverse: %.2f x 2^-24 k max|inverse| (%lld ulp from inverse)\n",
+                worstVec3 / 0x1.0p-23, worstQuat / 0x1.0p-23, worstSlerp / 0x1.0p-24, worstProduct / 0x1.0p-24,
+                worstMulVec4 / 0x1.0p-24, worstRotate / 0x1.0p-24, worstInverse / 0x1.0p-24,
+                static_cast<long long>(worstInverseUlps));
+    CHECK(5.0 * 0x1.0p-23 >= worstVec3);
+    CHECK(5.0 * 0x1.0p-23 >= worstQuat);
+    CHECK(6.0 * 0x1.0p-24 >= worstSlerp);
+    CHECK(6.0 * 0x1.0p-24 >= worstProduct);
+    CHECK(6.0 * 0x1.0p-24 >= worstMulVec4);
+    CHECK(12.0 * 0x1.0p-24 >= worstRotate);
+    CHECK(8.0 * 0x1.0p-24 >= worstInverse);
+#if !CYSKALYR_SCALAR_FMA
+    // Without the fused instruction: the same terms as inverse(m), only the scaling differs.
+    CHECK(2 >= worstInverseUlps);
+#endif
+    // Outside the fast domain: the exact functions, to the bit.
+    const Quat a = Quat::fromAxisAngle(Vec3::up(), 0.3f);
+    const Quat b = Quat::fromAxisAngle(Vec3::up(), 0.3001f);
+    CHECK(sameBits(fast::slerp(hidden(a), hidden(b), 0.5f), slerp(a, b, 0.5f)));
+    CHECK(sameBits(fast::slerp(hidden(a), hidden(-b), 1.5f), slerp(a, -b, 1.5f)));
+    // In a constant expression the fast functions are the exact ones.
+    static_assert(fast::normalize(Vec3{3.0f, 0.0f, 4.0f}) == normalize(Vec3{3.0f, 0.0f, 4.0f}));
+    static_assert(fast::normalize(Quat{0.0f, 0.0f, 0.0f, 2.0f}) == Quat::identity());
+    static_assert(fast::inverse(Mat4::identity()) == Mat4::identity());
+    static_assert(fast::multiply(Quat::identity(), Quat::identity()) == Quat::identity());
+    static_assert(fast::rotate(Quat::identity(), Vec3::up()) == Vec3::up());
+    static_assert(fast::multiply(Mat4::identity(), Vec4{1.0f, 2.0f, 3.0f, 4.0f}) == Vec4{1.0f, 2.0f, 3.0f, 4.0f});
 }
 
 } // namespace cyskalyr::tests

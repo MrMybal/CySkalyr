@@ -11,6 +11,7 @@ Development-time tool only: needs mpmath (arbitrary precision). The build never 
 
 from __future__ import annotations
 
+import struct
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -180,6 +181,83 @@ def emit() -> str:
           (mpmath.mpf(2) / (2 * n + 1) for n in range(1, 14)))
     table("kAtanCoefficients", "atan(t) = t + t^3 * (c0 + c1 t^2 + ...): (-1)^n / (2n+1), n = 1..8",
           (mpmath.mpf((-1) ** n) / (2 * n + 1) for n in range(1, 9)))
+
+    def rows(name: str, values: list[str]) -> None:
+        """An f64 table, four literals per line."""
+        w(f"inline constexpr f64 {name}[{len(values)}] = {{")
+        for start in range(0, len(values), 4):
+            w("    " + ", ".join(values[start:start + 4]) + ",")
+        w("};")
+
+    # Fitted once with mpmath.chebyfit (degree 9 on [0, 1/4], 200 bits) and kept as data, so that
+    # the header does not depend on the fitting routine of one mpmath version.
+    asin_coefficients = [
+        "0x1.5555555554f05p-3", "0x1.33333335a9cd6p-4", "0x1.6db6d8e71341bp-5", "0x1.f1c81c59ea536p-6",
+        "0x1.6e72146fda29ep-6", "0x1.1dc2ef640046fp-6", "0x1.b02442413f6bap-7", "0x1.00d47e7966d94p-6",
+        "-0x1.815314c864b09p-9", "0x1.c93a92d53b4f1p-6",
+    ]
+    w("// asin(s) = s + s w * (c0 + c1 w + ... + c9 w^9), w = s^2, 0 <= w <= 1/4: Chebyshev fit of")
+    w("// (asin(s) - s) / (s w) on [0, 1/4] (mpmath, 200 bits), relative error of asin about 2^-46.")
+    w("// For acos(f32) only: with it, acos(f32) has the bits of the earlier atan-based algorithm on every")
+    w("// f32 argument (checked on all 2^32 of them).")
+    w(f"inline constexpr f64 kAsinCoefficients[{len(asin_coefficients)}] = {{")
+    for value in asin_coefficients:
+        w(f"    {value},")
+    w("};")
+    w("")
+
+    w("// --- f32 exponential and logarithm: short f64 kernels (core/Math.h, \"f32 kernels with a rounding")
+    w("// test\"). Generated with mpmath (300 bits); every f64 value below is the nearest double. ---------")
+    w("// e^x = 2^(k/32) e^r, k = round(x 32 / ln 2), r = x - k ln2/32: kExp2Table32[j] = 2^(j/32).")
+    ln2_32 = frac(ln2) / 32
+    ln2_32_hi = round_bits(ln2_32, 39)
+    w(f"inline constexpr f64 kInvLn2Times32 = {f64(32 / ln2)};")
+    w(f"inline constexpr f64 kLn2Over32Hi = {exact_f64(ln2_32_hi)}; "
+      "// 39 bits: k * kLn2Over32Hi exact for |k| <= 2^14")
+    w(f"inline constexpr f64 kLn2Over32Lo = {exact_f64(round_bits(ln2_32 - ln2_32_hi, 53))};")
+    rows("kExp2Table32", [f64(mpmath.mpf(2) ** (mpmath.mpf(j) / 32)) for j in range(32)])
+    w("")
+
+    w("// log x = k ln 2 + log m, m in [0x3f350000, 0x3fb50000) as f32 bits (about [0.707, 1.414)), split in")
+    w("// 128 intervals of 2^16 bit patterns: kLogInvC[i] (9 significant bits, 1 for the two intervals")
+    w("// next to m = 1) makes r = m c - 1 exact and |r| <= 2^-7; kLogC[i] = -log(c), kLog2C[i] = -log2(c).")
+
+    def f32_of_bits(pattern: int) -> Fraction:
+        return Fraction(struct.unpack("<f", struct.pack("<I", pattern))[0])
+
+    inverses: list[Fraction] = []
+    for i in range(128):
+        low = f32_of_bits(0x3F350000 + i * 65536)
+        high = f32_of_bits(0x3F350000 + i * 65536 + 65535)
+        # c = 1 next to m = 1 (intervals 74 and 75), so that log m is computed without a table term.
+        c = Fraction(1) if low <= 1 <= high or i in (74, 75) else round_bits(2 / (low + high), 9)
+        assert abs(low * c - 1) <= Fraction(1, 128) and abs(high * c - 1) <= Fraction(1, 128)
+        inverses.append(c)
+    rows("kLogInvC", [exact_f64(c) for c in inverses])
+    rows("kLogC", [f64(-mpmath.log(mpmath.mpf(c.numerator) / c.denominator)) for c in inverses])
+    rows("kLog2C", [f64(-mpmath.log(mpmath.mpf(c.numerator) / c.denominator) / ln2) for c in inverses])
+    w("")
+
+    # Fitted once (degree 3 in z = t^2 on [0, (1.0005 tan(pi/16))^2], least squares on Chebyshev
+    # nodes reweighted toward the minimax of the relative error) and kept as data.
+    atan_short = [
+        "-0x1.555554606756bp-2", "0x1.9997c0be915c1p-3", "-0x1.2403f964cd93bp-3", "0x1.a50ef2b469e1bp-4",
+    ]
+    w("// --- f32 inverse tangent: short f64 kernel (core/Math.h, atan2Short) --------------------------")
+    w("// atan(t) = t + t z * (c0 + c1 z + c2 z^2 + c3 z^3), z = t^2 <= 0.04 (|t| <= tan(pi/16) and a")
+    w("// little more): near-minimax fit of the relative error of atan, 2^-35.7 (checked with mpmath).")
+    w(f"inline constexpr f64 kAtanShortCoefficients[{len(atan_short)}] = {{")
+    for value in atan_short:
+        w(f"    {value},")
+    w("};")
+    tan_pi8 = round_bits(frac(mpmath.tan(pi / 8)), 53)
+    w("// The reduction: c = 0, tan(pi/8) or 1 by comparing with tan(pi/16) and tan(3pi/16) (any nearby")
+    w("// threshold would do), and atan(c) for the double c actually used.")
+    w(f"inline constexpr f64 kTanPiOver16 = {f64(mpmath.tan(pi / 16))};")
+    w(f"inline constexpr f64 kTan3PiOver16 = {f64(mpmath.tan(3 * pi / 16))};")
+    w(f"inline constexpr f64 kTanPiOver8 = {exact_f64(tan_pi8)};")
+    w(f"inline constexpr f64 kAtanOfTanPiOver8 = {f64(mpmath.atan(mpmath.mpf(tan_pi8.numerator) / tan_pi8.denominator))};")
+    w("")
 
     hi, lo = double_double(mpmath.mpf(-1) / 6)
     w("// -1/6 as a double-double (kMinusSixthHi == kSinCoefficients[0]).")

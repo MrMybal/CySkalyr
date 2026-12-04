@@ -418,7 +418,8 @@ choisit, appel par appel :
 
 | Domaine | Exact (défaut) | Rapide (sur demande) |
 |---|---|---|
-| Fonctions élémentaires | `cyskalyr::sin(x)`… (`core/Math.h`) | `cyskalyr::fast::sin(x)`… (`core/FastMath.h`) : la bibliothèque C de la plateforme |
+| Fonctions élémentaires | `cyskalyr::sin(x)`… (`core/Math.h`) | `cyskalyr::fast::sin(x)`… (`core/FastMath.h`) : la bibliothèque C de la plateforme, ou un polynôme court (4.14) |
+| Vecteurs, quaternions, matrices (ajout du jalon 18) | `normalize`, `a * b`, `rotate`, `slerp`, `inverse` | `fast::normalize`, `fast::multiply`, `fast::rotate` (jalon 20), `fast::slerp`, `fast::inverse` (4.14) |
 | Noyaux par lots | `KernelArithmetic::Exact` | `KernelArithmetic::Fused` (4.11) |
 
 * Le choix est toujours explicite et local : ni option de compilation, ni état global, ni
@@ -452,6 +453,36 @@ retenus sur sa recommandation.
 * Tableaux : toute longueur, tout alignement, `out` peut être `in` ; pas d'autre recouvrement.
 * **Périmètre du jalon 17** : `sin`, `cos`, `sinCos`, `exp`, `exp2`, `log`, `log2`, en f32.
   `tan`, `atan`, `atan2` et `pow` viendront après mesure ; f64 sur demande.
+
+### 4.14 Plus vite à bits égaux, et des versions rapides en plus ✅ (ajout du jalon 18)
+Demande du 2026-12-03, après le comparatif `benchmarks/versus` : « être pratiquement au-dessus
+partout, donc plus rapide ou égal partout si possible ». Plan proposé par l'agent et accepté tel
+quel (« Oui, lance-le »).
+* **Les bits exacts ne changent pas.** Toute accélération des fonctions exactes donne les mêmes
+  bits qu'avant, sur chaque palier et à la compilation : les empreintes des tests de régression
+  restent celles du jalon 17.
+* **Noyau court et test d'arrondi** pour les fonctions f32 qui arrondissent un résultat f64
+  (`exp`, `exp2`, `log`, `log2`, `pow`, `sin`, `cos`, `sinCos`) : un noyau f64 plus court (table
+  et polynôme, erreur relative sous 2^-51) ; si sa valeur n'est pas à moins de la borne d'erreur
+  du milieu de deux f32, son arrondi est celui de l'ancien calcul et il est rendu ; sinon
+  l'ancien algorithme tourne (une fois sur 2^24 environ, 2^17 pour `pow`). Vérifié sur les 2^32
+  arguments pour les fonctions à un argument ; pour `pow`, borne prouvée par une mesure
+  exhaustive de l'écart des deux logarithmes (2^-52) plus une marge.
+* **Même calcul, autrement organisé** quand c'est possible : `acos(f32)` par un seul polynôme de
+  `asin` (schéma d'Estrin, sans division), `slerp(Quat)` avec ses trois sinus dans des voies f64
+  (`simd/SinLanes.h`) ; mêmes bits, vérifiés sur tous les arguments concernés ou sur
+  l'ensemble des cas de régression.
+* **Versions rapides** (contrat 4.12 : une précision, pas des bits) :
+  * `fast::sin`, `fast::cos`, `fast::sinCos`, `fast::atan2` en f32 : un polynôme court en f64,
+    à 0,61 ulp au plus de l'exacte, la bibliothèque C au-delà de |x| = 2^13 et pour les valeurs
+    spéciales ;
+  * `fast::normalize(Vec3)` et `fast::normalize(Quat)` : estimation de la racine carrée inverse
+    du processeur et un pas de Newton (`simd/Estimate.h`, espace `simd::hardware` : le contrat de
+    `Float4` interdit ces instructions) ; 5 × 2^-23 en relatif au plus ;
+  * `fast::inverse(Mat4)` : une division et seize multiplications ; 2 ulp au plus ;
+  * `fast::slerp(Quat)` : polynômes f32 courts pour l'arc cosinus et les trois sinus ; à
+    6 × 2^-24 au plus de `slerp`.
+* Ce qui reste derrière d'autres bibliothèques est dit, avec la raison, dans le bilan du jalon.
 
 ## 5. Spécifications techniques clés
 
@@ -912,7 +943,7 @@ Ce que Cyphys a mesuré en mettant les poses rigides de la 0.9.0 dans ses chemin
   chaque appel ; aller-retour à 10 000 km ; `normalizedOr`), `RotationAndMatrixRegression.cpp`
   (`normalizedOr`), `Measurements.cpp` (section `poses`).
 
-### Jalon 17 — Fonctions élémentaires sur des tableaux (en cours)
+### Jalon 17 — Fonctions élémentaires sur des tableaux ✅
 Demande du 2026-12-03 (convention 4.13). Le comparatif `benchmarks/versus` mesurait, pour 1024
 valeurs en AVX-512 : `sin` exact 3,9 ns par valeur contre 0,80 pour Jolt déterministe, `exp`
 exact 7,8 ns ; en rapide, 2,8 et 1,6 ns contre 0,24 et 0,17 pour Eigen. Un prototype en voies f64
@@ -932,6 +963,92 @@ a donné 0,94 ns pour `sin` et 1,32 ns pour `exp`, avec les bits des fonctions s
   restent dans leur borne et gardent les valeurs spéciales ; mesures ; `benchmarks/versus`
   rejoué (fait sur un paquet de développement en clang-cl AVX-512, `RESULTS.md` à rejouer après
   publication).
+
+### Jalon 18 — Plus vite à bits égaux, versions rapides des opérations de rotation ✅
+Demande du 2026-12-03 (convention 4.14). Le comparatif `benchmarks/versus` (clang-cl, AVX-512,
+1024 valeurs) plaçait CySkalyr derrière sur `slerp` (32 ns contre 16,8 pour GLM), `exp` (8,3
+contre 3,4 à 3,8 pour rtm), `log` (10,2 contre 4,7), `pow` (32,9 contre 16,8 pour fpm), et sans
+version rapide pour `normalize`, `inverse` et `slerp`.
+* [x] Partie A, mêmes bits : `exp`, `exp2`, `log`, `log2`, `pow` en f32 par noyau court et test
+  d'arrondi (tables `kExp2Table32`, `kLogInvC`, `kLogC`, `kLog2C` dans `detail/MathTables.h`) ;
+  `sin`, `cos`, `sinCos` en f32 de même, marge 256 pour laisser à l'ancien algorithme les quatre
+  arguments où il n'est pas correctement arrondi ; `acos(f32)` par un seul polynôme ;
+  `slerp(Quat)` en voies (`simd/SinLanes.h`). Vérifié sur les 2^32 arguments (empreinte de
+  l'ancien en-tête installé contre le nouveau) ; `asin` laissé tel quel (la nouvelle forme
+  changeait le résultat en ±1).
+* [x] Partie B, versions rapides : `fast::sin`, `fast::cos`, `fast::sinCos`, `fast::atan2`
+  (polynômes f32), `fast::normalize` (Vec3, Quat), `fast::inverse(Mat4)`, `fast::slerp(Quat)` ;
+  `simd/Estimate.h`, `simd/ScalarFma.h`.
+* [x] Noyaux exacts sur tableaux : avec deux voies f64 (SSE2, SSE4.2, NEON), `exp`, `exp2`, `log`,
+  `log2` appellent la fonction scalaire, devenue plus rapide que ces noyaux (mêmes bits).
+* [x] **Validation** : les empreintes de `ScalarMathRegression.cpp` inchangées ; nouveaux tests
+  `ShortKernelsKeepTheEarlierBits` (les quatre arguments difficiles de `sin`, signe de zéro,
+  bornes des domaines), `SinLanesIsTheScalarSine`, `RefinedReciprocalSquareRootAccuracy`,
+  `FastRotationsAndInverseAccuracy` ; `slerp` comparé à sa valeur de compilation pour t = 0, 1/4,
+  1/2, 15/16, 1, 5/4, un produit scalaire négatif et `slerp(q, q)` ; matrice complète, Android.
+* [x] `benchmarks/versus` rejoué (paquet de développement, clang-cl AVX-512 et Clang 18 sous Linux).
+
+### Jalon 19 — Les derniers retards : `atan2`, `slerp`, `toMatrix`, sinus et exponentielle sur tableaux
+Demande du 2026-12-03, à la suite du jalon 18 (convention 4.14) : être au moins aussi rapide que
+les autres bibliothèques partout où c'est possible, les fonctions exactes gardant leurs bits.
+Restaient derrière : `atan2` exact (5,2 ns contre 3,9 pour rtm), `slerp` exact (16,7 contre 11,1),
+`quat.toMatrix`, `vec3.cross`, `vec3.dot` (0,1 à 0,6 ns), `sin` et `cos` rapides sur tableaux
+(0,33 ns contre 0,20 pour Eigen ; sous Linux, Clang vectorise les boucles de DirectXMath).
+* [x] Mêmes bits : `atan2(f32)` par noyau court et test d'arrondi (une division, un polynôme de
+  degré 4 en t^2) ; dans `slerp`, les trois sinus par le noyau court en voies et l'arc cosinus par
+  le polynôme d'`acos` en forme d'Estrin (avec FMA) ; `Mat3::fromQuat(f32)` en voies SIMD, mêmes
+  opérations. Les noyaux courts peuvent utiliser le FMA (`simd/ScalarFma.h`) : la borne du test
+  d'arrondi le couvre.
+* [x] Rapide sur tableaux : réduction de sin et cos par π/2 avec une seule addition arrondie, dont
+  l'erreur est gardée (Fast2Sum) avec le dernier morceau de π/2 dans le terme correctif ; quadrant
+  lu dans les bits de l'arrondi ; plus de sélection des entrées en tête de chaîne (les voies hors
+  domaine sont calculées, puis remplacées par la fonction scalaire, hors de la boucle principale),
+  de même pour `exp`, `exp2`, `log` et `log2`. Précision : 1,15 ulp au pire avec FMA, 1,39 sans (borne 1,5),
+  mesurée sur chaque f32 du domaine, à chaque palier.
+* [x] Laissé tel quel : `vec3.cross` et `vec3.dot` (le `Vec3` de 12 octets, convention 4.6) ;
+  la réduction d'Eigen à trois FMA sans terme correctif, qui égalerait Eigen sur sin et cos en
+  tableau (0,19 ns) mais à 1,50 ulp, refusée le 2026-12-04 au profit de 1,15 ulp ; sous Linux
+  (Clang 18), `atan2` et `quat.toMatrix` restent derrière Jolt.
+* [x] Corrigé en route : MSVC 19.4x confondait deux masques AVX-512 dans `fast::log2` (réduction
+  du significande désormais sans masque, mêmes résultats, 0,24 → 0,20 ns) ; GCC refusait une
+  déclaration anticipée `inline` et `noinline` dans `simd/SinLanes.h`.
+* [x] **Validation** : nouveau test `Atan2AndAcosShortKernelsKeepTheEarlierBits` (l'ancien
+  `atan2` sur paires aléatoires, rapports proches des bornes des octants, valeurs limites ;
+  `acos` court sur [0, 1)) ; `Mat3::fromQuat` comparé à la formule écrite opération par
+  opération ; empreintes inchangées ; matrice complète, Android.
+
+### Jalon 20 — Les écarts restants
+Demande du 2026-12-04, à la suite du jalon 19 (« fix ce qu'il reste ») : `atan2` et
+`quat.toMatrix` sous Linux, `quat.mul`, `quat.rotate`, `fast::cos`, `fast::normalize`,
+`mat4.inverse`, `mat4.mulVec4`, `vec3.cross`. Même règle (convention 4.14) : les fonctions exactes
+gardent leurs bits ; chaque chemin exact coûteux a une version rapide explicite.
+* [x] Mêmes bits : `atan2(f32)` avec un polynôme de degré 3 en t^2 au lieu de 4 (erreur relative
+  2^-35,6 au lieu de 2^-40,5), une marge de test d'arrondi de 2^19 ulps f64 (écart mesuré 2^17,17
+  sur 2,1 milliards de paires, borne 2^17,5 ; environ 0,13 % des paires prennent l'ancien
+  algorithme), un seul test de domaine sur le minimum et le maximum des bits, le signe posé par un
+  ou binaire. Aucune différence sur 4 milliards de paires contre l'ancien algorithme.
+* [x] Rapides : `fast::atan2` avec son propre polynôme de degré 2 en t^2 (2^-28,7) et un seul test
+  de domaine (0,5383 ulp au pire sur 4 milliards de paires) ; `fast::sin`, `fast::cos` changent le
+  signe dans les registres vectoriels (plus d'aller-retour par un registre entier).
+* [x] Nouvelles versions rapides par multiplications-additions fusionnées (`simd/ScalarFma.h`,
+  `hardware::mulAdd` et `negMulAdd` sur `Float4`) : `fast::multiply(Quat, Quat)` (deux
+  chargements, six permutations, un seul changement de signe : 6 × 2^-24, 3,0 mesuré),
+  `fast::rotate(Quat, Vec3)` (v + 2 (w c + u × c) : 12 × 2^-24 |v|, 8,1 mesuré),
+  `fast::multiply(Mat4, Vec4)` (6 × 2^-24 de la somme des termes, 3,9 mesuré) ; `fast::inverse`
+  fusionne ses mineurs, ses cofacteurs et son déterminant : 8 × 2^-24 k max|inverse| avec k le
+  conditionnement (2,7 mesuré, 4,3 pour `inverse` exacte), toujours à 2 ulp d'`inverse` sans
+  fusion.
+* [x] Laissé tel quel : `vec3.cross`, `quat.rotate` exact et `quat.toMatrix` (formats : `Vec3` de
+  12 octets, `Mat3` de 36 octets, contre des vecteurs de 16 octets et une matrice 4 × 4 alignée
+  chez Jolt, DirectXMath et rtm ; GLM, au même format, est derrière) ; `quat.mul` exact (le banc
+  recharge ses pointeurs à chaque tour et pénalise les quatre diffusions de `a` ; dans une boucle
+  ordinaire la forme actuelle est la plus rapide) ; `fast::cos` (deux additions de plus que
+  `fast::sin` pour la réduction par π/2 décalée ; DirectXMath calcule en f32, moins précis) ;
+  `fast::normalize` contre GLM simd (sans pas de Newton, 12 bits) ; sous Linux, `fast::inverse`
+  contre Jolt (5,63 contre 5,11 ns).
+* [x] **Validation** : `FastRotationsAndInverseAccuracy` étendu (produits, rotation, inverse
+  contre l'inverse f64 rapportée au conditionnement) ; valeurs nulles et sous-normales de
+  `fast::atan2` ; empreintes inchangées ; matrice complète, Android.
 
 ---
 
@@ -991,6 +1108,10 @@ a donné 0,94 ns pour `sin` et 1,32 ns pour `exp`, avec les bits des fonctions s
 | Jalon 8 — hiérarchies de boîtes et articulations (Cyphys) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 9 — groupes de triangles (Cyprism) | ✅ terminé le 2026-11-30 : matrice entièrement verte (17 configurations à 18 tests, installation et consommateur) ; Android ARM64 sur appareil : 17 programmes sur 17 |
 | Jalon 10 — manques relevés par les dix audits de migration | ✅ terminé le 2026-11-30 (blocs A et B, sauf les noyaux d'animation) : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 |
+| Jalon 20 — écarts restants : `atan2`, produits et rotation rapides, `fast::inverse` | ✅ terminé le 2026-12-04 : matrice entièrement verte (17 configurations, installation et consommateur) ; Android ARM64 sur appareil : 20 programmes sur 20 (19 sur 19 en partagé) ; empreintes inchangées ; `atan2` exact : mêmes bits sur environ 27 milliards de paires ; clang-cl AVX-512 : `atan2` 3,50 ns (rtm 3,86), `fast::atan2` 2,82, `fast::multiply(Quat)` 0,88 (Jolt 0,83), `fast::rotate` 1,11 (Jolt 1,14), `fast::inverse` 5,55 (Eigen 5,84) ; restent derrière : les formats (`Vec3` de 12 octets, `Mat3` de 36), `fast::cos` contre DirectXMath, sous Linux `fast::inverse` contre Jolt ; détail dans [Validation.md](Validation.md) |
+| Jalon 19 — derniers retards : `atan2`, `slerp`, `toMatrix`, fonctions rapides sur tableaux | ✅ terminé le 2026-12-04 : matrice entièrement verte (17 configurations, installation et consommateur) ; Android ARM64 sur appareil : 20 programmes sur 20 ; empreintes inchangées ; clang-cl AVX-512 : `atan2` 3,85 ns (rtm 3,91), `slerp` 10,3 (rtm 11,2), `toMatrix` 1,37 (Jolt 1,43), tableaux `fast::exp` 0,141 (Eigen 0,141), `fast::log` 0,20 (Eigen 0,34), `fast::sin` 0,216 (Eigen 0,189, à 1,15 ulp contre 1,50) ; sous Linux `atan2` et `toMatrix` restent derrière Jolt ; détail dans [Validation.md](Validation.md) |
+| Jalon 18 — plus vite à bits égaux, versions rapides des rotations | ✅ terminé le 2026-12-03 : matrice entièrement verte (17 configurations, installation et consommateur) ; Android ARM64 sur appareil : 20 programmes sur 20 ; empreintes inchangées ; `exp` exact 2,8 ns contre 8,3, `log` 2,6 contre 10,2, `pow` 11,0 contre 32,9, `slerp` 16,7 contre 32 (clang-cl, AVX-512) ; `fast::slerp` 6,3 ns ; détail dans [Validation.md](Validation.md) |
+| Jalon 17 — fonctions élémentaires sur des tableaux | ✅ terminé le 2026-12-03 : matrice entièrement verte (17 configurations à 20 tests, installation et consommateur) ; Android ARM64 sur appareil : 20 programmes sur 20 ; `sin` exact 1,52 ns par élément contre 13,3 pour la boucle scalaire (AVX-512), `fast::exp` 0,18 ns ; détail dans [Validation.md](Validation.md) |
 | Jalon 16 — poses de monde au coût d'avant, poses dans un repère | ✅ terminé le 2026-12-01 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 19 programmes sur 19 en statique, 18 sur 18 en partagé ; mêmes empreintes que la 0.9.0 ; bornes de monde 16,9 ns contre 30,6 (x86-64) et 31 à 35 contre 51 à 59 (Quest 3) ; somme de trois points avec `+=` sous MSVC : 6,05 ns contre 7,0 |
 | Jalon 15 — poses rigides (Cyphys) | ✅ terminé le 2026-12-01 : matrice entièrement verte (17 configurations à 19 tests, installation et consommateur) ; Android ARM64 sur appareil : 18 programmes sur 18 en statique et en partagé ; mêmes empreintes que la 0.8.0 ; `relativeTo` à 10 km de l'origine : 3,4e-5 cm d'erreur contre 0,41 cm par l'inverse |
 | Préfixe Android partagé (`build/install-android-arm64-v8a-shared`), sans changement de source ni de version | ✅ publié le 2026-12-01 : 18 programmes sur 18 sur le Quest 3 en partagé et en statique, mêmes empreintes dans les deux ; le projet consommateur est désormais construit contre le paquet Android installé et lancé sur l'appareil. Le préfixe Android partagé de CySokl, resté en 0.1.0, a été refait en 0.2.0 le 2026-12-01 par son propre script, sur demande explicite (9 tests sur 9 sur le Quest 3, aucun fichier suivi modifié) ; le paquet partagé de CySkalyr 0.10.0 est depuis construit contre lui |

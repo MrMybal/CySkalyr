@@ -120,7 +120,8 @@ picks one:
 | Elementary functions | `cyskalyr::sin(x)` ... (`core/Math.h`) | `cyskalyr::fast::sin(x)` ... (`core/FastMath.h`) |
 | Batch kernels | `KernelArithmetic::Exact` | `KernelArithmetic::Fused` |
 | Elementary functions over arrays | `cyskalyr::sin(in, out, count)` ... (`batch/ArrayMath.h`) | `cyskalyr::fast::sin(in, out, count)` ... |
-| Same bits on every machine | yes | no (the C library, or a fused multiply-add) |
+| Vectors, quaternions, matrices | `normalize`, `a * b`, `rotate`, `slerp`, `inverse` | `fast::normalize` (`Vec3`, `Quat`), `fast::multiply` (`Quat` by `Quat`, `Mat4` by `Vec4`), `fast::rotate`, `fast::slerp`, `fast::inverse(Mat4)` |
+| Same bits on every machine | yes | no (the C library, a fused multiply-add, or a CPU estimate instruction) |
 | Same at compile time and run time | yes | no for `fast::` (a constant gets the exact value) |
 | Cost | 1.2 to 8 times the fast one (elementary functions) | the speed of the platform |
 
@@ -638,8 +639,10 @@ anything that must replay.
 - `log2`, `log10`, `log1p` and `tanh` in f64 keep a double-double evaluation (25 to 55 ns): use
   the f32 overloads (10 to 15 ns) where f32 is enough, or `cyskalyr::fast::` where the result need
   not be reproduced.
-- The types always use the exact functions (`Quat::fromAxisAngle`, `slerp`, `rotationVector`,
-  `Rotator`...): there is no fast variant of them. A hot path that wants one calls
+- The types use the exact functions (`Quat::fromAxisAngle`, `rotationVector`, `Rotator`...).
+  Only `normalize`, the quaternion product, `rotate`, `Mat4` by `Vec4`, `slerp` and `Mat4`
+  `inverse` have a fast variant (`fast::normalize`, `fast::multiply`, `fast::rotate`,
+  `fast::slerp`, `fast::inverse`); another hot path that wants one calls
   `cyskalyr::fast::sinCos` and builds the value itself.
 - The bounding-volume queries are f32 only (`intersect(RaySlabs, Aabb)` exists in f64, one box at
   a time), take one ray or one box per call (no packet of rays), and report boxes, not triangles.

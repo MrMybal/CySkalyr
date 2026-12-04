@@ -55,7 +55,13 @@ CYSKALYR_KERNEL_INLINE WideD roundHalfAwayD(WideD v) noexcept {
 // ---------------------------------------------------------------------------------------------------
 /// out[i] = f32(op(in[i])). `op(x, outside)` evaluates kLanesD elements widened to f64 and sets
 /// `outside` to the lanes it cannot compute; `scalar` computes those.
-template <typename Op>
+///
+/// `ScalarOnTwoLanes`: exp, exp2, log and log2 of f32 first try a short kernel with a table
+/// (core/Math.h, Jalon 18), and fall back to the algorithm these kernels evaluate only when the
+/// rounding could differ. With two f64 lanes (SSE2, SSE4.2, NEON) that algorithm in lanes is
+/// slower than the scalar function (measured: x0.5 to x0.9 on x86-64 and ARM64), so those tiers
+/// call it; its bits are the contract.
+template <bool ScalarOnTwoLanes = false, typename Op>
 CYSKALYR_KERNEL_INLINE void unaryStream(const float* in, float* out, std::size_t count, UnaryF32 scalar,
                                         const Op& op) noexcept {
 #if CYSKALYR_KERNEL_ISA_SCALAR
@@ -66,37 +72,44 @@ CYSKALYR_KERNEL_INLINE void unaryStream(const float* in, float* out, std::size_t
         out[i] = scalar(in[i]);
     }
 #else
-    std::size_t i = 0;
-    for (; i + kLanesD <= count; i += kLanesD) {
-        unsigned outside = 0;
-        const WideD v = op(loadWidenD(in + i), outside);
-        if (outside == 0) {
+    if constexpr (ScalarOnTwoLanes && kLanesD <= 2) {
+        (void)op;
+        for (std::size_t i = 0; i < count; ++i) {
+            out[i] = scalar(in[i]);
+        }
+    } else {
+        std::size_t i = 0;
+        for (; i + kLanesD <= count; i += kLanesD) {
+            unsigned outside = 0;
+            const WideD v = op(loadWidenD(in + i), outside);
+            if (outside == 0) {
+                storeNarrowD(out + i, v);
+                continue;
+            }
+            float saved[kLanesD];
+            for (std::size_t k = 0; k < kLanesD; ++k) {
+                saved[k] = in[i + k];
+            }
             storeNarrowD(out + i, v);
-            continue;
-        }
-        float saved[kLanesD];
-        for (std::size_t k = 0; k < kLanesD; ++k) {
-            saved[k] = in[i + k];
-        }
-        storeNarrowD(out + i, v);
-        for (std::size_t k = 0; k < kLanesD; ++k) {
-            if (((outside >> k) & 1u) != 0) {
-                out[i + k] = scalar(saved[k]);
+            for (std::size_t k = 0; k < kLanesD; ++k) {
+                if (((outside >> k) & 1u) != 0) {
+                    out[i + k] = scalar(saved[k]);
+                }
             }
         }
-    }
-    if (i < count) {
-        const std::size_t n = count - i;
-        float lanes[kLanesD] = {};
-        for (std::size_t k = 0; k < n; ++k) {
-            lanes[k] = in[i + k];
-        }
-        unsigned outside = 0;
-        const WideD v = op(loadWidenD(lanes), outside);
-        float results[kLanesD];
-        storeNarrowD(results, v);
-        for (std::size_t k = 0; k < n; ++k) {
-            out[i + k] = ((outside >> k) & 1u) != 0 ? scalar(lanes[k]) : results[k];
+        if (i < count) {
+            const std::size_t n = count - i;
+            float lanes[kLanesD] = {};
+            for (std::size_t k = 0; k < n; ++k) {
+                lanes[k] = in[i + k];
+            }
+            unsigned outside = 0;
+            const WideD v = op(loadWidenD(lanes), outside);
+            float results[kLanesD];
+            storeNarrowD(results, v);
+            for (std::size_t k = 0; k < n; ++k) {
+                out[i + k] = ((outside >> k) & 1u) != 0 ? scalar(lanes[k]) : results[k];
+            }
         }
     }
 #endif
@@ -303,7 +316,7 @@ CYSKALYR_KERNEL_INLINE WideD expCoreD(const ExpD& e, WideD x, const WideD* xLo) 
 void expArray(const ElementaryConstants& c, const float* in, float* out, std::size_t count,
               UnaryF32 scalar) noexcept {
     const ExpD e = expConstants(c);
-    unaryStream(in, out, count, scalar, [&](WideD x, unsigned& outside) noexcept {
+    unaryStream<true>(in, out, count, scalar, [&](WideD x, unsigned& outside) noexcept {
         const MaskD ok = cmpLeD(absD(x), splatD(700.0)); // beyond: the scaling leaves the normal range
         outside = outsideBits(ok);
         x = selectD(ok, x, splatD(0.0));
@@ -317,7 +330,7 @@ void exp2Array(const ElementaryConstants& c, const float* in, float* out, std::s
     const ExpD e = expConstants(c);
     const WideD ln2PairHi = splatD(c.ln2PairHi);
     const WideD ln2PairLo = splatD(c.ln2PairLo);
-    unaryStream(in, out, count, scalar, [&](WideD x, unsigned& outside) noexcept {
+    unaryStream<true>(in, out, count, scalar, [&](WideD x, unsigned& outside) noexcept {
         const MaskD ok = cmpLeD(absD(x), splatD(1000.0));
         outside = outsideBits(ok);
         x = selectD(ok, x, splatD(0.0));
@@ -384,7 +397,7 @@ CYSKALYR_KERNEL_INLINE MaskD positiveFinite(WideD x) noexcept {
 void logArray(const ElementaryConstants& c, const float* in, float* out, std::size_t count,
               UnaryF32 scalar) noexcept {
     const LogD l = logConstants(c);
-    unaryStream(in, out, count, scalar, [&](WideD x, unsigned& outside) noexcept {
+    unaryStream<true>(in, out, count, scalar, [&](WideD x, unsigned& outside) noexcept {
         const MaskD ok = positiveFinite(x);
         outside = outsideBits(ok);
         return logPositiveD(l, selectD(ok, x, splatD(1.0)));
@@ -395,7 +408,7 @@ void log2Array(const ElementaryConstants& c, const float* in, float* out, std::s
                UnaryF32 scalar) noexcept {
     const LogD l = logConstants(c);
     const WideD invLn2 = splatD(c.invLn2PairHi);
-    unaryStream(in, out, count, scalar, [&](WideD x, unsigned& outside) noexcept {
+    unaryStream<true>(in, out, count, scalar, [&](WideD x, unsigned& outside) noexcept {
         const MaskD ok = positiveFinite(x);
         outside = outsideBits(ok);
         return mulD(logPositiveD(l, selectD(ok, x, splatD(1.0))), invLn2);
@@ -409,8 +422,10 @@ void log2Array(const ElementaryConstants& c, const float* in, float* out, std::s
 // (mulAddF). Accuracy, not bits, is the contract: a few ulps (tests/ArrayMathRegression.cpp
 // measures the worst case on the whole domain of each kernel); the results may differ between
 // tiers. The argument reductions are exact by construction (Cody-Waite pieces whose products with
-// the quotient are exact), whatever the tier. Elements outside a kernel's domain go to the scalar
-// function passed in (cyskalyr::fast::, the C library), like in the exact kernels.
+// the quotient are exact) or keep their rounding error, whatever the tier. Elements outside a
+// kernel's domain go to the scalar function passed in (cyskalyr::fast::, the C library), like in
+// the exact kernels; their lanes are computed anyway (whatever they hold is replaced), which
+// spares a selection at the head of the dependency chain.
 //
 // The polynomials are those of Cephes (S. L. Moshier, public domain) for single precision.
 
@@ -423,18 +438,28 @@ CYSKALYR_KERNEL_INLINE unsigned outsideBitsF(MaskF ok) noexcept {
 CYSKALYR_KERNEL_INLINE WideF absF(WideF a) noexcept {
     return andF(a, splatF(__builtin_bit_cast(float, 0x7FFFFFFFu)));
 }
-/// a + b = sum + error exactly (Knuth's TwoSum, any magnitudes).
-CYSKALYR_KERNEL_INLINE WideF twoSumF(WideF a, WideF b, WideF& error) noexcept {
-    const WideF sum = addF(a, b);
-    const WideF bPart = subF(sum, a);
-    const WideF aPart = subF(sum, bPart);
-    error = addF(subF(a, aPart), subF(b, bPart));
-    return sum;
-}
 /// The nearest integer (ties to even), for |v| < 2^22: v + 1.5 * 2^23 drops the fraction.
 CYSKALYR_KERNEL_INLINE WideF roundMagicF(WideF v, WideF& shifted) noexcept {
     shifted = addF(v, splatF(0x1.8p23f));
     return subF(shifted, splatF(0x1.8p23f));
+}
+
+/// The rare half of unaryStreamF, out of line so that the main loop holds no call (and no register
+/// saved around one): `n` <= kLanes elements, either the tail of the array or a vector with lanes
+/// outside the domain. The inputs are copied first, so `out` may be `in`.
+template <typename Op>
+CYSKALYR_KERNEL_NOINLINE void unaryPartialF(const float* in, float* out, std::size_t n, UnaryF32 scalar,
+                                            const Op& op) noexcept {
+    float lanes[kLanes] = {};
+    for (std::size_t k = 0; k < n; ++k) {
+        lanes[k] = in[k];
+    }
+    unsigned outside = 0;
+    float results[kLanes];
+    storeF(results, op(loadF(lanes), outside));
+    for (std::size_t k = 0; k < n; ++k) {
+        out[k] = ((outside >> k) & 1u) != 0 ? scalar(lanes[k]) : results[k];
+    }
 }
 
 /// out[i] = op(in[i]) in kLanes f32 lanes; `op(x, outside)` sets `outside` to the lanes it cannot
@@ -446,32 +471,37 @@ CYSKALYR_KERNEL_INLINE void unaryStreamF(const float* in, float* out, std::size_
     for (; i + kLanes <= count; i += kLanes) {
         unsigned outside = 0;
         const WideF v = op(loadF(in + i), outside);
-        if (outside == 0) {
-            storeF(out + i, v);
+        if (outside != 0) {
+            unaryPartialF(in + i, out + i, kLanes, scalar, op);
             continue;
         }
-        float saved[kLanes];
-        for (std::size_t k = 0; k < kLanes; ++k) {
-            saved[k] = in[i + k];
-        }
         storeF(out + i, v);
-        for (std::size_t k = 0; k < kLanes; ++k) {
-            if (((outside >> k) & 1u) != 0) {
-                out[i + k] = scalar(saved[k]);
-            }
-        }
     }
     if (i < count) {
-        const std::size_t n = count - i;
-        float lanes[kLanes] = {};
-        for (std::size_t k = 0; k < n; ++k) {
-            lanes[k] = in[i + k];
-        }
-        unsigned outside = 0;
-        float results[kLanes];
-        storeF(results, op(loadF(lanes), outside));
-        for (std::size_t k = 0; k < n; ++k) {
-            out[i + k] = ((outside >> k) & 1u) != 0 ? scalar(lanes[k]) : results[k];
+        unaryPartialF(in + i, out + i, count - i, scalar, op);
+    }
+}
+
+/// The rare half of binaryStreamF (see unaryPartialF).
+template <typename Op>
+CYSKALYR_KERNEL_NOINLINE void binaryPartialF(const float* in, float* outA, float* outB, std::size_t n,
+                                             SinCosF32 scalar, const Op& op) noexcept {
+    float lanes[kLanes] = {};
+    for (std::size_t k = 0; k < n; ++k) {
+        lanes[k] = in[k];
+    }
+    unsigned outside = 0;
+    WideF b;
+    float resultsA[kLanes];
+    float resultsB[kLanes];
+    storeF(resultsA, op(loadF(lanes), b, outside));
+    storeF(resultsB, b);
+    for (std::size_t k = 0; k < n; ++k) {
+        if (((outside >> k) & 1u) != 0) {
+            scalar(lanes[k], outA + k, outB + k);
+        } else {
+            outA[k] = resultsA[k];
+            outB[k] = resultsB[k];
         }
     }
 }
@@ -484,99 +514,90 @@ CYSKALYR_KERNEL_INLINE void binaryStreamF(const float* in, float* outA, float* o
         unsigned outside = 0;
         WideF b;
         const WideF a = op(loadF(in + i), b, outside);
-        if (outside == 0) {
-            storeF(outA + i, a);
-            storeF(outB + i, b);
+        if (outside != 0) {
+            binaryPartialF(in + i, outA + i, outB + i, kLanes, scalar, op);
             continue;
-        }
-        float saved[kLanes];
-        for (std::size_t k = 0; k < kLanes; ++k) {
-            saved[k] = in[i + k];
         }
         storeF(outA + i, a);
         storeF(outB + i, b);
-        for (std::size_t k = 0; k < kLanes; ++k) {
-            if (((outside >> k) & 1u) != 0) {
-                scalar(saved[k], outA + i + k, outB + i + k);
-            }
-        }
     }
     if (i < count) {
-        const std::size_t n = count - i;
-        float lanes[kLanes] = {};
-        for (std::size_t k = 0; k < n; ++k) {
-            lanes[k] = in[i + k];
-        }
-        unsigned outside = 0;
-        WideF b;
-        float resultsA[kLanes];
-        float resultsB[kLanes];
-        storeF(resultsA, op(loadF(lanes), b, outside));
-        storeF(resultsB, b);
-        for (std::size_t k = 0; k < n; ++k) {
-            if (((outside >> k) & 1u) != 0) {
-                scalar(lanes[k], outA + i + k, outB + i + k);
-            } else {
-                outA[i + k] = resultsA[k];
-                outB[i + k] = resultsB[k];
-            }
-        }
+        binaryPartialF(in + i, outA + i, outB + i, count - i, scalar, op);
     }
 }
 
 // ---------------------------------------------------------------------------------------------------
 // sin, cos, sinCos: |x| <= 2^13
 // ---------------------------------------------------------------------------------------------------
-/// x = q pi/2 + r with |r| <~ pi/4: pi/2 in four f32 pieces, whose products with q are exact for
-/// |q| <= 2^13 (11 significant bits each) except the last one (pi/2 to 2^-62).
+/// x = q pi/2 + r + lo with |r| <~ pi/4 and lo tiny, so that r + lo is x - q pi/2 to about 2^-48
+/// relative, whether r is large or close to zero.
+///
+/// q is rounded in `shifted` = q + 1.5 * 2^23, whose low bits hold q (also negative): they give the
+/// quadrant without converting q to an integer. pi/2 is cut into exact pieces and a last f32 one:
+///  - fused units: (pi/2)_f32 (24 bits), then a 9-bit piece. In the fused multiply-add,
+///    x - q (pi/2)_f32 is exact: both are multiples of 2^-24 and the difference is below 1;
+///  - other units: an 8-bit and an 11-bit piece, whose products with q and differences are exact,
+///    then an 11-bit piece.
+/// The product of q (|q| <= 2^13 * 2/pi) with the next-to-last piece is exact; its addition is
+/// rounded, and its error is kept with Fast2Sum (Dekker), which assumes the first operand the
+/// larger: the other case occurs only near a multiple of pi/2, where the sum is exact and the
+/// error found is zero, as it should be. The last piece (q times it is at most 2^-26) goes into lo
+/// with that error, not into r: r then carries a single rounding. The accuracy is measured on
+/// every f32 of the domain, on every tier (batch/ArrayMath.h gives the worst cases).
 struct FastTrigParts {
-    WideF sine;   ///< sin(r)
-    WideF cosine; ///< cos(r)
-    WideF rem;    ///< q - 4 round(q / 4), in {-2, -1, 0, 1, 2}: the quadrant
+    WideF sine;    ///< sin(r + lo)
+    WideF cosine;  ///< cos(r + lo)
+    WideF shifted; ///< q + 1.5 * 2^23
 };
 CYSKALYR_KERNEL_INLINE FastTrigParts fastTrigParts(WideF x) noexcept {
-    WideF shifted;
-    const WideF q = roundMagicF(mulF(x, splatF(0x1.45f306p-1f)), shifted);
-    const WideF negQ = subF(splatF(0.0f), q);
+    const WideF shifted = mulAddF(x, splatF(0x1.45f306p-1f), splatF(0x1.8p23f));
+    const WideF negQ = subF(splatF(0x1.8p23f), shifted);
+#if CYSKALYR_KERNEL_FUSED
+    const WideF hi = mulAddF(negQ, splatF(0x1.921fb6p+0f), x);
+    const WideF third = mulF(negQ, splatF(-0x1.778p-25f));
+#else
     WideF hi = mulAddF(negQ, splatF(0x1.92p+0f), x);
     hi = mulAddF(negQ, splatF(0x1.fb4p-12f), hi);
-    // The two last pieces, each subtraction with its exact rounding error (TwoSum): r + lo is
-    // x - q pi/2 to about 2^-48 relative, whether r is large or close to zero. lo goes back into
-    // the sine (r + lo) and the cosine (- lo r).
-    WideF lo3;
-    const WideF r3 = twoSumF(hi, mulF(negQ, splatF(0x1.444p-24f)), lo3);
-    WideF lo4;
-    const WideF r = twoSumF(r3, mulF(negQ, splatF(0x1.68c234p-39f)), lo4);
-    const WideF lo = addF(lo3, lo4);
+    const WideF third = mulF(negQ, splatF(0x1.444p-24f));
+#endif
+    const WideF r = addF(hi, third);
+    // -lo: the rounding error of r (Fast2Sum), negated, minus q times the last piece.
+    const WideF negLo = mulAddF(negQ, splatF(-0x1.68c234p-39f), subF(subF(r, hi), third));
     const WideF z = mulF(r, r);
     FastTrigParts p;
-    WideF s = mulAddF(splatF(-1.9515295891e-4f), z, splatF(8.3321608736e-3f));
-    s = mulAddF(s, z, splatF(-1.6666654611e-1f));
-    p.sine = addF(r, mulAddF(mulF(s, z), r, lo));
+    // sin(r + lo) = r + lo + r^3 s(z): s negated, so that -lo enters as it is.
+    WideF s = mulAddF(splatF(1.9515295891e-4f), z, splatF(-8.3321608736e-3f));
+    s = mulAddF(s, z, splatF(1.6666654611e-1f));
+    p.sine = subF(r, mulAddF(mulF(s, z), r, negLo));
+    // cos(r + lo) = 1 + z c(z) - lo r, c(z) = -1/2 + z (...).
     WideF c = mulAddF(splatF(2.443315711809948e-5f), z, splatF(-1.388731625493765e-3f));
     c = mulAddF(c, z, splatF(4.166664568298827e-2f));
-    const WideF small = subF(mulF(splatF(-0.5f), z), mulF(lo, r));
-    p.cosine = addF(mulAddF(mulF(c, z), z, small), splatF(1.0f));
-    WideF unused;
-    p.rem = subF(q, mulF(splatF(4.0f), roundMagicF(mulF(q, splatF(0.25f)), unused)));
-    (void)shifted;
+    c = mulAddF(c, z, splatF(-0.5f));
+    p.cosine = addF(mulAddF(c, z, mulF(negLo, r)), splatF(1.0f));
+    p.shifted = shifted;
     return p;
+}
+/// The sign of the quadrant held in `shifted`: bit 1 of q (q = 2 or 3 modulo 4) in the sign bit.
+CYSKALYR_KERNEL_INLINE WideF quadrantSignF(WideF shifted) noexcept {
+    return andF(shiftLeft30F(shifted), splatF(-0.0f));
 }
 /// sin(x) from the parts: sin(r), cos(r), -sin(r), -cos(r) for the quadrants 0, 1, 2, 3.
 CYSKALYR_KERNEL_INLINE WideF fastSineOf(const FastTrigParts& p) noexcept {
-    const WideF square = mulF(p.rem, p.rem); // 0, 1 or 4
-    const MaskF odd = andM(cmpGtF(square, splatF(0.5f)), cmpGtF(splatF(2.0f), square));
-    const MaskF negative = orM(cmpGeF(p.rem, splatF(1.5f)), cmpGeF(splatF(-0.5f), p.rem)); // 2, -2, -1
-    const WideF v = selectF(odd, p.cosine, p.sine);
-    return selectF(negative, subF(splatF(0.0f), v), v);
+    return xorF(selectF(oddBitsF(p.shifted), p.cosine, p.sine), quadrantSignF(p.shifted));
 }
-/// cos(x): cos(r), -sin(r), -cos(r), sin(r).
+/// cos(x): cos(r), -sin(r), -cos(r), sin(r), the sign of the quadrant q + 1.
 CYSKALYR_KERNEL_INLINE WideF fastCosineOf(const FastTrigParts& p) noexcept {
-    const WideF square = mulF(p.rem, p.rem);
-    const MaskF odd = andM(cmpGtF(square, splatF(0.5f)), cmpGtF(splatF(2.0f), square));
-    const MaskF negative = orM(cmpGeF(p.rem, splatF(0.5f)), cmpGeF(splatF(-1.5f), p.rem)); // 1, 2, -2
-    const WideF v = selectF(odd, p.sine, p.cosine);
-    return selectF(negative, subF(splatF(0.0f), v), v);
+    const WideF next = addBitsF(p.shifted, splatF(__builtin_bit_cast(float, 1u)));
+    return xorF(selectF(oddBitsF(p.shifted), p.sine, p.cosine), quadrantSignF(next));
+}
+/// Both, with one select: MSVC 19.4x can mix up an AVX-512 mask that serves two selects (Jalon 19,
+/// in fastLogParts). The value not taken for the sine is the cosine's: cosine ^ sine ^ that one.
+CYSKALYR_KERNEL_INLINE WideF fastSineAndCosineOf(const FastTrigParts& p, WideF& cosine) noexcept {
+    const WideF forSine = selectF(oddBitsF(p.shifted), p.cosine, p.sine);
+    const WideF forCosine = xorF(xorF(p.cosine, p.sine), forSine);
+    const WideF next = addBitsF(p.shifted, splatF(__builtin_bit_cast(float, 1u)));
+    cosine = xorF(forCosine, quadrantSignF(next));
+    return xorF(forSine, quadrantSignF(p.shifted));
 }
 /// |x| <= 2^13 (NaN excluded).
 CYSKALYR_KERNEL_INLINE MaskF fastTrigDomain(WideF x) noexcept {
@@ -587,7 +608,7 @@ void fastSinArray(const float* in, float* out, std::size_t count, UnaryF32 scala
     unaryStreamF(in, out, count, scalar, [](WideF x, unsigned& outside) noexcept {
         const MaskF ok = fastTrigDomain(x);
         outside = outsideBitsF(ok);
-        return fastSineOf(fastTrigParts(selectF(ok, x, splatF(0.0f))));
+        return fastSineOf(fastTrigParts(x));
     });
 }
 
@@ -595,7 +616,7 @@ void fastCosArray(const float* in, float* out, std::size_t count, UnaryF32 scala
     unaryStreamF(in, out, count, scalar, [](WideF x, unsigned& outside) noexcept {
         const MaskF ok = fastTrigDomain(x);
         outside = outsideBitsF(ok);
-        return fastCosineOf(fastTrigParts(selectF(ok, x, splatF(0.0f))));
+        return fastCosineOf(fastTrigParts(x));
     });
 }
 
@@ -603,9 +624,7 @@ void fastSinCosArray(const float* in, float* sines, float* cosines, std::size_t 
     binaryStreamF(in, sines, cosines, count, scalar, [](WideF x, WideF& cosine, unsigned& outside) noexcept {
         const MaskF ok = fastTrigDomain(x);
         outside = outsideBitsF(ok);
-        const FastTrigParts p = fastTrigParts(selectF(ok, x, splatF(0.0f)));
-        cosine = fastCosineOf(p);
-        return fastSineOf(p);
+        return fastSineAndCosineOf(fastTrigParts(x), cosine);
     });
 }
 
@@ -618,14 +637,12 @@ CYSKALYR_KERNEL_INLINE WideF scaleByPow2F(WideF p, WideF shifted) noexcept {
 }
 
 void fastExpArray(const float* in, float* out, std::size_t count, UnaryF32 scalar) noexcept {
-    unaryStreamF(in, out, count, scalar, [](WideF xIn, unsigned& outside) noexcept {
-        const MaskF ok = cmpGeF(splatF(86.0f), absF(xIn));
-        outside = outsideBitsF(ok);
-        const WideF x = selectF(ok, xIn, splatF(0.0f));
-        // x = k ln 2 + r, |r| <~ ln 2 / 2; k * 0x1.63p-1 is exact (9 significant bits).
-        WideF shifted;
-        const WideF k = roundMagicF(mulF(x, splatF(0x1.715476p+0f)), shifted);
-        const WideF negK = subF(splatF(0.0f), k);
+    unaryStreamF(in, out, count, scalar, [](WideF x, unsigned& outside) noexcept {
+        outside = outsideBitsF(cmpGeF(splatF(86.0f), absF(x)));
+        // x = k ln 2 + r, |r| <~ ln 2 / 2; k * 0x1.63p-1 is exact (9 significant bits). k is rounded
+        // in `shifted` = k + 1.5 * 2^23 (with the fused units, x / ln 2 is not rounded before).
+        const WideF shifted = mulAddF(x, splatF(0x1.715476p+0f), splatF(0x1.8p23f));
+        const WideF negK = subF(splatF(0x1.8p23f), shifted);
         WideF r = mulAddF(negK, splatF(0x1.63p-1f), x);
         r = mulAddF(negK, splatF(-0x1.bd0106p-13f), r);
         const WideF z = mulF(r, r);
@@ -640,10 +657,8 @@ void fastExpArray(const float* in, float* out, std::size_t count, UnaryF32 scala
 }
 
 void fastExp2Array(const float* in, float* out, std::size_t count, UnaryF32 scalar) noexcept {
-    unaryStreamF(in, out, count, scalar, [](WideF xIn, unsigned& outside) noexcept {
-        const MaskF ok = cmpGeF(splatF(124.0f), absF(xIn));
-        outside = outsideBitsF(ok);
-        const WideF x = selectF(ok, xIn, splatF(0.0f));
+    unaryStreamF(in, out, count, scalar, [](WideF x, unsigned& outside) noexcept {
+        outside = outsideBitsF(cmpGeF(splatF(124.0f), absF(x)));
         WideF shifted;
         const WideF r = subF(x, roundMagicF(x, shifted)); // exact, |r| <= 1/2
         WideF p = mulAddF(splatF(1.535336188319500e-4f), r, splatF(1.339887440266574e-3f));
@@ -661,11 +676,15 @@ void fastExp2Array(const float* in, float* out, std::size_t count, UnaryF32 scal
 // ---------------------------------------------------------------------------------------------------
 /// x = 2^e (1 + f), f in [sqrt(1/2) - 1, sqrt(2) - 1): e as an f32, f, and log(1 + f) - f.
 CYSKALYR_KERNEL_INLINE WideF fastLogParts(WideF x, WideF& e, WideF& f) noexcept {
-    const WideF field = subF(orF(shiftRight23F(x), splatF(0x1.0p23f)), splatF(0x1.0p23f)); // exact
-    WideF m = orF(andF(x, splatF(__builtin_bit_cast(float, 0x007FFFFFu))), splatF(1.0f));
-    const MaskF above = cmpGtF(m, splatF(0x1.6a09e6p+0f));
-    m = selectF(above, mulF(m, splatF(0.5f)), m);
-    e = subF(field, selectF(above, splatF(126.0f), splatF(127.0f)));
+    // The significand m in (0x1.6a09e6p-1, 0x1.6a09e6p+0] without a mask: adding the bits of 1
+    // minus those of 0x1.6a09e8p-1 carries into the exponent exactly when m would be halved
+    // (above 0x1.6a09e6p+0); the low 23 bits plus those of 0x1.6a09e8p-1 are then m. MSVC
+    // 19.4x mixed up two AVX-512 masks when one served two selects here (Jalon 19).
+    const WideF moved = addBitsF(x, splatF(__builtin_bit_cast(float, 0x3F800000u - 0x3F3504F4u)));
+    const WideF field = subF(orF(shiftRight23F(moved), splatF(0x1.0p23f)), splatF(0x1.0p23f)); // exact
+    const WideF m = addBitsF(andF(moved, splatF(__builtin_bit_cast(float, 0x007FFFFFu))),
+                             splatF(__builtin_bit_cast(float, 0x3F3504F4u)));
+    e = subF(field, splatF(127.0f));
     f = subF(m, splatF(1.0f));
     const WideF z = mulF(f, f);
     WideF p = mulAddF(splatF(7.0376836292e-2f), f, splatF(-1.1514610310e-1f));
@@ -689,7 +708,7 @@ void fastLogArray(const float* in, float* out, std::size_t count, UnaryF32 scala
         outside = outsideBitsF(ok);
         WideF e;
         WideF f;
-        const WideF y = fastLogParts(selectF(ok, x, splatF(1.0f)), e, f);
+        const WideF y = fastLogParts(x, e, f);
         // e ln 2 + f + y, ln 2 = 0x1.63p-1 - 0x1.bd0106p-13 (e * 0x1.63p-1 is exact).
         const WideF low = mulAddF(e, splatF(-0x1.bd0106p-13f), y);
         return mulAddF(e, splatF(0x1.63p-1f), addF(f, low));
@@ -702,7 +721,7 @@ void fastLog2Array(const float* in, float* out, std::size_t count, UnaryF32 scal
         outside = outsideBitsF(ok);
         WideF e;
         WideF f;
-        const WideF y = fastLogParts(selectF(ok, x, splatF(1.0f)), e, f);
+        const WideF y = fastLogParts(x, e, f);
         // e + (f + y) / ln 2, 1 / ln 2 = 0x1.715476p+0 + 0x1.4ae0cp-26. f is exact: it is scaled on its
         // own (f + y would be rounded first), the small terms are summed before it.
         const WideF invLn2Hi = splatF(0x1.715476p+0f);

@@ -9,7 +9,10 @@
 // Copyright (c) 2026 MrMybal CyberAlien - MIT License
 #include "TestSupport.h"
 
+#include "cyskalyr/core/Math.h"
+#include "cyskalyr/simd/Estimate.h"
 #include "cyskalyr/simd/Float4.h"
+#include "cyskalyr/simd/SinLanes.h"
 
 #include <cmath>
 #include <cstring>
@@ -326,6 +329,72 @@ CYSKALYR_TEST(HorizontalSumsHaveAFixedOrder) {
     CHECK_BITS(sum4(tricky), 0.0f); // (2^25 + 1) + (-2^25 + 0)
     CHECK_BITS(sum4(set(1.0f, 0x1.0p25f, -0x1.0p25f, 1.0f)), 0.0f);
     CHECK_BITS(sum3(set(0x1.0p25f, -0x1.0p25f, 1.0f, 99.0f)), 1.0f); // lane w is ignored
+}
+
+// ===================================================================================================
+// Jalon 18: helpers of slerp(Quat) and fast::normalize
+// ===================================================================================================
+// sinLanes gives every lane the bits of cyskalyr::sin(f32), on every backend. All the f32 values
+// of [-kSinLanesLimit, kSinLanesLimit] were checked when it was written; here a regular stride
+// over their bit patterns, the ends and the change of reduction constant.
+CYSKALYR_TEST(SinLanesIsTheScalarSine) {
+    const u32 limitBits = cyskalyr::detail::toBits(kSinLanesLimit);
+    const u32 stride = 4093u * static_cast<u32>(kWorkDivisor);
+    int failures = 0;
+    f32 batch[4] = {};
+    int filled = 0;
+    const auto flush = [&] {
+        const Lanes got = lanesOf(sinLanes(load4(batch)));
+        for (int lane = 0; lane < 4; ++lane) {
+            if (!sameBits(got.v[lane], cyskalyr::sin(batch[lane]))) {
+                ++failures;
+            }
+        }
+        filled = 0;
+    };
+    const auto add = [&](f32 x) {
+        batch[filled++] = x;
+        if (filled == 4) {
+            flush();
+        }
+    };
+    for (u32 bits = 0; bits <= limitBits; bits += stride) {
+        const f32 x = cyskalyr::detail::fromBits<f32>(bits);
+        add(x);
+        add(-x);
+    }
+    // pi / 4 (where the reduction constant becomes 1), the end of the range, zero and tiny values.
+    constexpr f32 kEdges[] = {0x1.921fb4p-1f, 0x1.921fb6p-1f, 0x1.921fb8p-1f, kSinLanesLimit, 0x1.1ffffep+1f,
+                              0.0f,           -0.0f,          0x1.0p-12f,     0x1.0p-149f,    0x1.fffffep-13f,
+                              1.0f,           0x1.921fb6p+0f};
+    for (const f32 x : kEdges) {
+        add(x);
+        add(-x);
+    }
+    while (filled != 0) {
+        add(0.5f);
+    }
+    CHECK_EQ(failures, 0);
+}
+
+// The refined reciprocal square root is an accuracy, not bits (simd/Estimate.h).
+CYSKALYR_TEST(RefinedReciprocalSquareRootAccuracy) {
+    cysokl::Pcg32 rng(0x125Bull);
+    f64 worst = 0.0;
+    for (int i = 0; i < 200000 / kWorkDivisor; ++i) {
+        Lanes x{};
+        for (f32& lane : x.v) {
+            lane = static_cast<f32>(std::fabs(randomLogUniform(rng, -120, 120)));
+        }
+        const Lanes r = lanesOf(hardware::rsqrtRefined(toFloat4(x)));
+        for (int lane = 0; lane < 4; ++lane) {
+            const f64 reference = 1.0 / std::sqrt(static_cast<f64>(x.v[lane]));
+            const f64 error = std::fabs(static_cast<f64>(r.v[lane]) - reference) / reference;
+            worst = error > worst ? error : worst;
+        }
+    }
+    std::printf("       rsqrtRefined: worst relative error %.3f x 2^-23\n", worst / 0x1.0p-23);
+    CHECK(4.0 * 0x1.0p-23 >= worst);
 }
 
 } // namespace cyskalyr::tests

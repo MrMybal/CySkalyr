@@ -34,7 +34,10 @@
 #include "cyskalyr/linear/Forward.h"
 #include "cyskalyr/linear/Vec3.h"
 #include "cyskalyr/linear/Vec4.h"
+#include "cyskalyr/simd/Estimate.h"
 #include "cyskalyr/simd/Float4.h"
+#include "cyskalyr/simd/ScalarFma.h"
+#include "cyskalyr/simd/SinLanes.h"
 
 #include "cysokl/diag/Assert.h"
 #include "cysokl/hash/Hasher.h"
@@ -380,8 +383,7 @@ template <Real T> [[nodiscard]] constexpr TVec3<T> rotationVector(const TQuat<T>
 template <Real T> [[nodiscard]] constexpr TQuat<T> fromRotationVector(const TVec3<T>& v) noexcept {
     const T angleSquared = lengthSquared(v);
     if (!(angleSquared >= Constants<T>::minPositive) || !isFinite(angleSquared)) {
-        return isFinite(angleSquared) ? TQuat<T>{v.x * T(0.5), v.y * T(0.5), v.z * T(0.5), T(1)}
-                                      : TQuat<T>::identity();
+        return isFinite(angleSquared) ? TQuat<T>{v.x * T(0.5), v.y * T(0.5), v.z * T(0.5), T(1)} : TQuat<T>::identity();
     }
     const T angle = sqrt(angleSquared);
     const SinCos<T> half = sinCos(angle * T(0.5));
@@ -420,8 +422,54 @@ template <Real T> [[nodiscard]] constexpr TQuat<T> nlerp(const TQuat<T>& a, cons
     const TQuat<T> target = T(0) > dot(a, b) ? -b : b;
     return normalizeOr(a * (T(1) - t) + target * t, a);
 }
-/// Spherical linear interpolation along the shortest arc: constant angular speed.
-template <Real T> [[nodiscard]] constexpr TQuat<T> slerp(const TQuat<T>& a, const TQuat<T>& b, T t) noexcept {
+
+namespace detail {
+
+/// acos(c) for 0 <= c <= 1 in f32: sqrt(1 - c) P(c), P of degree 7 (Chebyshev fit of
+/// acos(c) / sqrt(1 - c), relative error 2^-25.6). For fast::slerp only.
+[[nodiscard]] CY_FORCEINLINE f32 acosFastUnit(f32 c) noexcept {
+    const f32 c2 = c * c;
+    const f32 low = (0x1.921fb4c983868p+0f + c * -0x1.b77f3cdf743dap-3f) +
+                    c2 * (0x1.6c6a9aadbfbc1p-4f + c * -0x1.9a894f9cab1c4p-5f);
+    const f32 high = (0x1.f759ebc335749p-6f + c * -0x1.13ec7e56bf6eap-6f) +
+                     c2 * (0x1.a96da83c86035p-8f + c * -0x1.3da6585ee3a12p-10f);
+    return sqrt(1.0f - c) * (low + (c2 * c2) * high);
+}
+
+/// sin of lanes in [0, pi/2] in f32: x + x^3 P(x^2), the coefficients of fast::sin (relative error
+/// 2^-27.3 before the f32 rounding). For fast::slerp only.
+[[nodiscard]] CY_FORCEINLINE simd::Float4 sinQuadrantFast(simd::Float4 x) noexcept {
+    using namespace simd;
+    const Float4 z = x * x;
+    const Float4 p = (z * z) * (z * splat(0x1.5dc6bdf6ac679p-19f) + splat(-0x1.9f70b43546a18p-13f)) +
+                     (z * splat(0x1.110ed810594eep-7f) + splat(-0x1.55554bebf6fd0p-3f));
+    return (x * z) * p + x;
+}
+
+/// slerp(Quat) for |cosine| <= 0.9995 and 0 <= t <= 1. Exact (Fast false): the bits of the scalar
+/// code of slerp below, with the same operations: the three sines in one sinLanes call (their
+/// arguments are at most pi/2), the two divisions and the final combination lane-wise, and no
+/// branch on the hemisphere. Fast: f32 polynomials for the arc cosine and the sines.
+template <bool Fast>
+[[nodiscard]] CY_FORCEINLINE TQuat<f32> slerpLanes(const TQuat<f32>& a, const TQuat<f32>& b, f32 t,
+                                                   f32 cosine) noexcept {
+    using namespace simd;
+    const Float4 flip = select(cmpGt(zero(), splat(cosine)), splat(-0.0f), zero());
+    const Float4 target = bitXor(load4(&b.x), flip);
+    const f32 unsignedCosine = abs(cosine); // the bits of -cosine when flipped, +0 for -0 (same arc cosine)
+    const f32 theta = Fast ? acosFastUnit(unsignedCosine) : detail::acosShortUnit(unsignedCosine);
+    const Float4 angles = set(1.0f, 1.0f - t, t, 0.0f) * splat(theta); // theta, (1-t) theta, t theta
+    const Float4 sines = Fast ? sinQuadrantFast(angles) : sinLanes(angles);
+    const Float4 weights = sines / swizzle<0, 0, 0, 0>(sines);
+    TQuat<f32> result;
+    store4(&result.x, load4(&a.x) * swizzle<1, 1, 1, 1>(weights) + target * swizzle<2, 2, 2, 2>(weights));
+    return result;
+}
+
+/// slerp by its scalar formula: f64, constant evaluation, and the f32 arguments slerpLanes does
+/// not take. Out of line, so that the f32 path of slerp stays short where it is inlined.
+template <Real T>
+[[nodiscard]] CY_NOINLINE constexpr TQuat<T> slerpScalar(const TQuat<T>& a, const TQuat<T>& b, T t) noexcept {
     T cosine = dot(a, b);
     TQuat<T> target = b;
     if (T(0) > cosine) {
@@ -437,6 +485,109 @@ template <Real T> [[nodiscard]] constexpr TQuat<T> slerp(const TQuat<T>& a, cons
     const T weightB = sin(t * theta) / sine;
     return a * weightA + target * weightB;
 }
+
+} // namespace detail
+
+/// Spherical linear interpolation along the shortest arc: constant angular speed.
+template <Real T>
+[[nodiscard]] CY_FORCEINLINE constexpr TQuat<T> slerp(const TQuat<T>& a, const TQuat<T>& b, T t) noexcept {
+    if constexpr (std::same_as<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            const f32 cosine = dot(a, b);
+            if (0.9995f >= abs(cosine) && t >= 0.0f && 1.0f >= t) {
+                return detail::slerpLanes<false>(a, b, t, cosine);
+            }
+        }
+    }
+    return detail::slerpScalar(a, b, t);
+}
+
+namespace fast {
+
+/// q / length(q) with the reciprocal square root estimate of the CPU, refined once
+/// (simd/Estimate.h): the cyskalyr::fast contract, like fast::normalize(Vec3). Each component
+/// within 5 x 2^-23 of normalize(q) relative (2.47 x 2^-23 measured on x64), for a squared length
+/// that is a positive normal f32 (checked in debug builds).
+template <Real T> [[nodiscard]] constexpr TQuat<T> normalize(const TQuat<T>& q) noexcept {
+    if constexpr (std::same_as<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            using namespace simd;
+            const Float4 lanes = load4(&q.x);
+            const Float4 squares = lanes * lanes;
+            const Float4 pairs = squares + swizzle<1, 0, 3, 2>(squares);
+            const Float4 sum = pairs + swizzle<2, 3, 0, 1>(pairs);
+            CY_ASSERT_MSG(getX(sum) >= Constants<f32>::minPositive, "fast::normalize: zero, tiny or NaN quaternion");
+            TQuat<f32> result;
+            store4(&result.x, lanes * hardware::rsqrtRefined(sum));
+            return result;
+        }
+    }
+    return cyskalyr::normalize(q);
+}
+
+/// a * b with fused multiply-adds where the target has them (simd/ScalarFma.h): the
+/// cyskalyr::fast contract (core/FastMath.h), an accuracy rather than bits. Each component within
+/// 6 x 2^-24 |a| |b| of a * b (3.0 measured on unit quaternions). f64 and constant evaluation take
+/// operator*.
+template <Real T> [[nodiscard]] constexpr TQuat<T> multiply(const TQuat<T>& a, const TQuat<T>& b) noexcept {
+    if constexpr (std::same_as<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            using namespace simd;
+            // Lanes x, y, z: a.w b + (a.x, a.y, a.z) b.w + a.yzx b.zxy - a.zxy b.yzx; lane w:
+            // a.w b.w - (a.x b.x + a.y b.y) - a.z b.z. Two loads, six shuffles, one sign flip.
+            const Float4 fa = cyskalyr::detail::toFloat4(a);
+            const Float4 fb = cyskalyr::detail::toFloat4(b);
+            const Float4 pair = hardware::mulAdd(swizzle<0, 1, 2, 0>(fa), swizzle<3, 3, 3, 0>(fb),
+                                                 swizzle<1, 2, 0, 1>(fa) * swizzle<2, 0, 1, 1>(fb));
+            const Float4 r = hardware::negMulAdd(swizzle<2, 0, 1, 2>(fa), swizzle<1, 2, 0, 2>(fb),
+                                                 bitXor(pair, set(0.0f, 0.0f, 0.0f, -0.0f)));
+            return cyskalyr::detail::toQuat(hardware::mulAdd(splat(a.w), fb, r));
+        }
+    }
+    return a * b;
+}
+
+/// rotate(q, v) as v + 2 (w c + u x c), c = u x v, with fused multiply-adds where the target has
+/// them (simd/ScalarFma.h): the cyskalyr::fast contract, an accuracy rather than bits. For a unit
+/// q, each component within 12 x 2^-24 |v| of rotate(q, v) (8.1 measured). f64 and constant
+/// evaluation take cyskalyr::rotate.
+template <Real T> [[nodiscard]] constexpr TVec3<T> rotate(const TQuat<T>& q, const TVec3<T>& v) noexcept {
+    if constexpr (std::same_as<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            using namespace simd;
+            const Float4 u = cyskalyr::detail::toFloat4(q); // lane w (q.w) does not reach the x, y, z results
+            const Float4 fv = load3(&v.x);
+            const Float4 ru = swizzle<1, 2, 0, 3>(u);
+            // u x a = rotation of (u * a.yzx - u.yzx * a) (simd::cross3).
+            const Float4 c = swizzle<1, 2, 0, 3>(hardware::negMulAdd(ru, fv, u * swizzle<1, 2, 0, 3>(fv)));
+            const Float4 uc = swizzle<1, 2, 0, 3>(hardware::negMulAdd(ru, c, u * swizzle<1, 2, 0, 3>(c)));
+            const Float4 r = hardware::mulAdd(hardware::mulAdd(c, splat(q.w), uc), splat(2.0f), fv);
+            TVec3<f32> result;
+            store3(&result.x, r);
+            return result;
+        }
+    }
+    return cyskalyr::rotate(q, v);
+}
+
+/// slerp with short f32 polynomials for the arc cosine and the three sines: the cyskalyr::fast
+/// contract (core/FastMath.h), an accuracy rather than bits. On unit quaternions, each component
+/// is within 6 x 2^-24 of cyskalyr::slerp, and no further from the exact value than slerp itself
+/// (4.5e-7, measured on 20 million random pairs). Nearly parallel arguments (|dot| > 0.9995), t
+/// outside [0, 1], f64 and constant evaluation take cyskalyr::slerp.
+template <Real T> [[nodiscard]] constexpr TQuat<T> slerp(const TQuat<T>& a, const TQuat<T>& b, T t) noexcept {
+    if constexpr (std::same_as<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            const f32 cosine = dot(a, b);
+            if (0.9995f >= cyskalyr::abs(cosine) && t >= 0.0f && 1.0f >= t) {
+                return cyskalyr::detail::slerpLanes<true>(a, b, t, cosine);
+            }
+        }
+    }
+    return cyskalyr::slerp(a, b, t);
+}
+
+} // namespace fast
 
 } // namespace cyskalyr
 

@@ -25,6 +25,8 @@
 #include "cyskalyr/core/Scalar.h"
 #include "cyskalyr/linear/Forward.h"
 #include "cyskalyr/linear/Vec2.h"
+#include "cyskalyr/simd/Estimate.h"
+#include "cyskalyr/simd/Float4.h"
 
 #include "cysokl/diag/Assert.h"
 #include "cysokl/hash/Hasher.h"
@@ -166,6 +168,13 @@ template <VecComponent T> [[nodiscard]] constexpr T dot(const TVec3<T>& a, const
 /// (a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x). In Cyngine's left-handed frame,
 /// cross(forward, right) == up.
 template <VecComponent T> [[nodiscard]] constexpr TVec3<T> cross(const TVec3<T>& a, const TVec3<T>& b) noexcept {
+    if constexpr (std::is_same_v<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            TVec3<f32> result;
+            simd::store3(&result.x, simd::cross3(simd::load3(&a.x), simd::load3(&b.x)));
+            return result;
+        }
+    }
     return {static_cast<T>(a.y * b.z - a.z * b.y), static_cast<T>(a.z * b.x - a.x * b.z),
             static_cast<T>(a.x * b.y - a.y * b.x)};
 }
@@ -184,6 +193,21 @@ template <Real T> [[nodiscard]] constexpr T distance(const TVec3<T>& a, const TV
 
 /// v / length(v). Requires a non-zero, finite vector (checked in debug builds).
 template <Real T> [[nodiscard]] constexpr TVec3<T> normalize(const TVec3<T>& v) noexcept {
+    if constexpr (std::is_same_v<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            // The same operations on the 128-bit layer: (x*x + y*y) + z*z and its square root in
+            // every lane, then one division of the three components at once.
+            using namespace simd;
+            const Float4 lanes = load3(&v.x);
+            const Float4 squares = lanes * lanes;
+            const Float4 l = sqrt((swizzle<0, 0, 0, 0>(squares) + swizzle<1, 1, 1, 1>(squares)) +
+                                  swizzle<2, 2, 2, 2>(squares));
+            CY_ASSERT_MSG(getX(l) > 0.0f, "normalize: zero-length or NaN vector");
+            TVec3<f32> result;
+            store3(&result.x, lanes / l);
+            return result;
+        }
+    }
     const T l = length(v);
     CY_ASSERT_MSG(l > T(0), "normalize: zero-length or NaN vector");
     return v / l;
@@ -357,6 +381,31 @@ template <Real T>
 template <Real T> [[nodiscard]] constexpr TVec3<T> reject(const TVec3<T>& v, const TVec3<T>& onto) noexcept {
     return v - project(v, onto);
 }
+
+namespace fast {
+
+/// v / length(v) with the reciprocal square root estimate of the CPU, refined once
+/// (simd/Estimate.h), and three multiplications: the cyskalyr::fast contract (core/FastMath.h),
+/// an accuracy rather than bits. Each component within 5 x 2^-23 of normalize(v) relative
+/// (2.65 x 2^-23 measured on x64), for a squared length that is a positive normal f32 (checked in
+/// debug builds). f64 and constant evaluation take cyskalyr::normalize.
+template <Real T> [[nodiscard]] constexpr TVec3<T> normalize(const TVec3<T>& v) noexcept {
+    if constexpr (std::is_same_v<T, f32>) {
+        if (!std::is_constant_evaluated()) {
+            using namespace simd;
+            const Float4 lanes = load3(&v.x);
+            const Float4 squares = lanes * lanes;
+            const Float4 sum = (swizzle<0, 0, 0, 0>(squares) + swizzle<1, 1, 1, 1>(squares)) + swizzle<2, 2, 2, 2>(squares);
+            CY_ASSERT_MSG(getX(sum) >= Constants<f32>::minPositive, "fast::normalize: zero, tiny or NaN vector");
+            TVec3<f32> result;
+            store3(&result.x, lanes * hardware::rsqrtRefined(sum));
+            return result;
+        }
+    }
+    return cyskalyr::normalize(v);
+}
+
+} // namespace fast
 
 // The handedness of the frame, fixed at compile time.
 static_assert(cross(Vec3::forward(), Vec3::right()) == Vec3::up());

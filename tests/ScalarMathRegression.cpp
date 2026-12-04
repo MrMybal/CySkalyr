@@ -538,6 +538,95 @@ CYSKALYR_TEST(LdexpAndFrexpAreExact) {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// Short kernels with a rounding test (Jalon 18): the earlier bits, faster
+// ---------------------------------------------------------------------------------------------------
+// The f32 functions first try a short f64 kernel and keep its result only when it is far from the
+// middle of two f32 values; otherwise the earlier algorithm decides. The earlier sin is not
+// correctly rounded at these four inputs: the short kernel must leave them to it (margin 256).
+static_assert(detail::toBits(sin(0x1.c847eap+8f)) == detail::toBits(-0x1.5cfdccp-1f));
+static_assert(detail::toBits(sin(-0x1.c847eap+8f)) == detail::toBits(0x1.5cfdccp-1f));
+static_assert(detail::toBits(sin(0x1.c716dcp+12f)) == detail::toBits(-0x1.6930f4p-1f));
+static_assert(detail::toBits(sin(-0x1.c716dcp+12f)) == detail::toBits(0x1.6930f4p-1f));
+
+/// A value the compiler evaluates (the run-time result is compared with it).
+#define CYSKALYR_COMPILE_TIME(expression) ([] { constexpr auto value = (expression); return value; }())
+
+CYSKALYR_TEST(ShortKernelsKeepTheEarlierBits) {
+    struct Pinned {
+        f32 x;
+        f32 sinX;
+    };
+    constexpr Pinned kHardCases[] = {{0x1.c847eap+8f, -0x1.5cfdccp-1f},
+                                     {-0x1.c847eap+8f, 0x1.5cfdccp-1f},
+                                     {0x1.c716dcp+12f, -0x1.6930f4p-1f},
+                                     {-0x1.c716dcp+12f, 0x1.6930f4p-1f}};
+    for (const Pinned& c : kHardCases) {
+        CHECK_BITS(sin(opaque(c.x)), c.sinX);
+        CHECK_BITS(sinCos(opaque(c.x)).sin, c.sinX);
+    }
+    // The sign of zero is the one of the argument (the short kernel leaves 0 to the earlier code).
+    CHECK_BITS(sin(opaque(-0.0f)), -0.0f);
+    CHECK_BITS(sinCos(opaque(-0.0f)).sin, -0.0f);
+    CHECK_BITS(cos(opaque(-0.0f)), 1.0f);
+    // Ends of the domains of the short kernels, and just outside.
+    CHECK_BITS(sin(opaque(0x1.0p13f)), CYSKALYR_COMPILE_TIME(sin(0x1.0p13f)));
+    CHECK_BITS(sin(opaque(0x1.000002p13f)), CYSKALYR_COMPILE_TIME(sin(0x1.000002p13f)));
+    CHECK_BITS(exp(opaque(88.7f)), CYSKALYR_COMPILE_TIME(exp(88.7f)));
+    CHECK_BITS(exp(opaque(-87.3f)), CYSKALYR_COMPILE_TIME(exp(-87.3f)));
+    CHECK_BITS(exp2(opaque(127.99f)), CYSKALYR_COMPILE_TIME(exp2(127.99f)));
+    CHECK_BITS(exp2(opaque(-126.0f)), CYSKALYR_COMPILE_TIME(exp2(-126.0f)));
+    CHECK_BITS(log(opaque(0x1.0p-126f)), CYSKALYR_COMPILE_TIME(log(0x1.0p-126f)));
+    CHECK_BITS(log(opaque(0x1.fffffep127f)), CYSKALYR_COMPILE_TIME(log(0x1.fffffep127f)));
+    CHECK_BITS(log2(opaque(0x1.0p-127f)), -127.0f); // subnormal: the earlier code
+    CHECK_BITS(log2(opaque(1.0f)), 0.0f);
+    CHECK_BITS(log(opaque(1.0f)), 0.0f);
+    CHECK_BITS(pow(opaque(2.0f), opaque(0.5f)), CYSKALYR_COMPILE_TIME(pow(2.0f, 0.5f)));
+}
+
+CYSKALYR_TEST(Atan2AndAcosShortKernelsKeepTheEarlierBits) {
+    // atan2(f32): the short kernel takes normal |y| and |x| (Jalon 19), the earlier algorithm the
+    // rest. Random bit patterns, ratios close to 1 (where the octant changes), to tan(pi/8) and
+    // tan(3 pi/8) (where the reduction changes), and the boundaries of the domain.
+    cysokl::Pcg32 rng(0xA7A2ull);
+    int wrong = 0;
+    const auto check = [&](f32 y, f32 x) {
+        wrong += sameBits(atan2(opaque(y), opaque(x)), detail::atan2Earlier(y, x)) ? 0 : 1;
+    };
+    const int count = 400000 / kWorkDivisor;
+    for (int i = 0; i < count; ++i) {
+        const f32 a = randomBitsF32(rng);
+        const f32 b = randomBitsF32(rng);
+        check(a, b);
+        const f32 x = static_cast<f32>(randomLogUniform(rng, -130, 130)) * (i % 2 == 0 ? 1.0f : -1.0f);
+        constexpr f32 kRatios[] = {1.0f, 0x1.a827ap-2f, 0x1.3504f4p+1f, 0x1.fffffep-1f, 0x1.000002p+0f};
+        const f32 ratio = kRatios[i % 5] * static_cast<f32>(randomRange(rng, 0.999, 1.001));
+        check(x * ratio * (i % 3 == 0 ? -1.0f : 1.0f), x);
+    }
+    constexpr f32 kEdges[] = {0.0f,         0x1.0p-149f,   0x1.fffffcp-127f, 0x1.0p-126f, 0x1.000002p-126f, 1.0f,
+                              0x1.fffffep127f, 0x1.0p127f, kInfF,            kNaNF,       0x1.0p-64f,       0x1.0p64f};
+    for (const f32 y : kEdges) {
+        for (const f32 x : kEdges) {
+            check(y, x);
+            check(-y, x);
+            check(y, -x);
+            check(-y, -x);
+        }
+    }
+    CHECK_EQ(wrong, 0);
+    // acos on [0, 1): the short kernel of slerp (with FMA; acos itself without).
+    int wrongAcos = 0;
+    const u32 stride = 61u * static_cast<u32>(kWorkDivisor);
+    for (u32 bits = 0; bits < 0x3f800000u; bits += stride) {
+        const f32 c = detail::fromBits<f32>(bits);
+        wrongAcos += sameBits(detail::acosShortUnit(opaque(c)), acos(c)) ? 0 : 1;
+    }
+    for (const f32 c : {0.5f, 0x1.fffffep-2f, 0x1.000002p-1f, 0x1.fffffep-1f, 0.0f}) {
+        wrongAcos += sameBits(detail::acosShortUnit(opaque(c)), acos(c)) ? 0 : 1;
+    }
+    CHECK_EQ(wrongAcos, 0);
+}
+
+// ---------------------------------------------------------------------------------------------------
 // cyskalyr::fast: the functions of the platform, as a choice
 // ---------------------------------------------------------------------------------------------------
 // In a constant expression there is no C library: the exact function is what is evaluated.
@@ -636,6 +725,18 @@ CYSKALYR_TEST(FastFunctionsAreTheSameFunctions) {
     CHECK(fast::log(opaque(0.0f)) == -kInfF && isNaN(fast::acos(opaque(2.0f))) && fast::exp(opaque(-kInfD)) == 0.0);
     CHECK(isNaN(fast::log(opaque(-1.0))) && 1 >= lastPlaceDistance(fast::atan(opaque(kInfF)), atan(kInfF)) &&
           1 >= lastPlaceDistance(fast::cbrt(opaque(-27.0f)), -3.0f));
+    // The polynomials of fast::sin, cos and atan2 (f32) keep the sign of zero.
+    CHECK_BITS(fast::sin(opaque(-0.0f)), -0.0f);
+    CHECK_BITS(fast::sinCos(opaque(-0.0f)).sin, -0.0f);
+    CHECK_BITS(fast::sin(opaque(0.0f)), 0.0f);
+    CHECK_BITS(fast::cos(opaque(-0.0f)), 1.0f);
+    CHECK_BITS(fast::atan2(opaque(-0.0f), opaque(1.0f)), -0.0f);
+    CHECK_BITS(fast::atan2(opaque(0.0f), opaque(2.0f)), 0.0f);
+    // Zero and subnormal arguments take the polynomial too: same results as the exact function.
+    CHECK_BITS(fast::atan2(opaque(-0.0f), opaque(-2.0f)), atan2(-0.0f, -2.0f));
+    CHECK_BITS(fast::atan2(opaque(3.0f), opaque(-0.0f)), atan2(3.0f, -0.0f));
+    CHECK(1 >= lastPlaceDistance(fast::atan2(opaque(-1.0e-40f), opaque(1.0f)), atan2(-1.0e-40f, 1.0f)) &&
+          1 >= lastPlaceDistance(fast::atan2(opaque(1.0f), opaque(-1.0e-40f)), atan2(1.0f, -1.0e-40f)));
     CHECK(isNaN(fast::sin(opaque(kNaND))) && 1 >= lastPlaceDistance(fast::pow(opaque(2.0), 10.0), 1024.0) &&
           1 >= lastPlaceDistance(fast::exp2(opaque(-1.0f)), 0.5f));
 }

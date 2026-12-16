@@ -19,7 +19,7 @@ du logiciel. Celui-ci est fourni sans garantie. Les conditions complètes figure
 
 | Bibliothèque / sources | Licence / texte | Utilisation / périmètre |
 | --- | --- | --- |
-| [CySokl 0.3.1+](https://github.com/MrMybal/CySokl) | [Notice MIT](assets/notices/CySokl-MIT.txt) | Fondation C++ requise du même écosystème ; installée séparément, non embarquée dans les sources. |
+| [CySokl 0.4.0+](https://github.com/MrMybal/CySokl) | [Notice MIT](assets/notices/CySokl-MIT.txt) | Fondation C++ requise du même écosystème ; installée séparément, non embarquée dans les sources. |
 | [CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib) | [Notice MIT](assets/notices/CyInsightLib-MIT.txt) | Runtime partagé optionnel pour `CYSKALYR_TRACE=ON` ; un seul runtime par application. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [Notice MIT](assets/notices/CyDoc-MIT.txt) | Lecteur de ce manuel et outils de génération ; aucune dépendance d’exécution pour CySkalyr. |
 

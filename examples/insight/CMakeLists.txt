@@ -25,7 +25,7 @@ endif()
 # One application-owned switch and shared runtime for all participating modules.
 set(CYSKALYR_INSTALL OFF)
 enable_testing()
-find_package(CySokl 0.3.1 CONFIG REQUIRED)
+find_package(CySokl 0.4.0 CONFIG REQUIRED)
 if(CYSKALYR_INSIGHT_INSTALLED)
     find_package(CySkalyr 0.10 CONFIG REQUIRED)
     if((CYSKALYR_TRACE AND NOT CySkalyr_TRACE_ENABLED) OR

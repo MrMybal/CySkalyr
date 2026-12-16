@@ -6,6 +6,21 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## 0.12.1 — dependency update
+
+Patch release: no interface change, **no result changes**, same SOVERSION 0.12.
+
+- Requires CySokl 0.4.0 (`find_package(CySokl 0.4.0)`, built with CySokl `19bd887`): its fixes
+  (`String` assignment and `appendFormat`, `thisThread::sleepFor` on Windows, `fs::copyFile` onto
+  itself, `parseNumber` under libc++ 20) and additions (`AddressWait`, `processAlloc`,
+  `fs::sameFile`). CySkalyr uses none of the changed functions. `core/Config.h` and the build
+  scripts reject an older CySokl.
+- CySokl's shared library moved to SOVERSION 0.4: a shared CySkalyr 0.12.1 links
+  `libcysokl.so.0.4` / the 0.4 `cysokl.dll` and goes with a shared CySokl 0.4.0. Optional tracing
+  still pins CyInsightLib 0.1.1, as CySokl 0.4.0 does.
+- The published packages (Windows, Linux and Android, static and shared) are rebuilt against
+  CySokl 0.4.0. The 0.12.0 validation stands for the sources, which do not change.
+
 ## 0.12.0 — vectors that compute in registers, forms without a branch
 
 Requires CySokl 0.3.1, as 0.11.1. **No result of 0.11 changes**: every existing function gives

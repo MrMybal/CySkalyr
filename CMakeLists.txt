@@ -85,7 +85,7 @@ endif()
 # ---------------------------------------------------------------------------
 # The only dependency: CySokl (never vendored, never downloaded)
 # ---------------------------------------------------------------------------
-find_package(CySokl 0.3.1 CONFIG REQUIRED)
+find_package(CySokl 0.4.0 CONFIG REQUIRED)
 get_target_property(_cyskalyr_cysokl_type CySokl::CySokl TYPE)
 message(STATUS "CySkalyr: using CySokl ${CySokl_VERSION} (${_cyskalyr_cysokl_type}) from ${CySokl_DIR}")
 if(CYSKALYR_BUILD_SHARED AND NOT _cyskalyr_cysokl_type STREQUAL "SHARED_LIBRARY")

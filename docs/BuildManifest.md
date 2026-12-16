@@ -102,7 +102,7 @@ None. The library itself needs only CySokl and the C++ runtime. On Linux, the te
 
 | Library | Version | Revision validated | Needed |
 |---|---|---|---|
-| CySokl | 0.3.1 or later (`find_package(CySokl 0.3.1)`) | `b9a4545725c749f9423e568a0be0f49d4e69491f` (0.3.1) | always |
+| CySokl | 0.4.0 or later (`find_package(CySokl 0.4.0)`) | `19bd887ec65737ec11f04e8d43023dd9dc9494b7` (0.4.0) | always |
 | CyInsightLib | 0.1.1 | `bc844721f2c1be0d037cc506be4f7d0d921329a4` | only when `CYSKALYR_TRACE_ENABLED` is 1, as one shared runtime for the whole process |
 
 ## Grouping sources (unity build)

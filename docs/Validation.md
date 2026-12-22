@@ -1631,6 +1631,11 @@ One call in ns, 0.12.1 then now, best of several runs on the same machine (x86-6
 `closestPoints(Segment, Triangle / Aabb)` 1.02 to 1.27. `slerp`, `toRotator`, `inCone` and `decompose`
 cost the same within the noise of the measurement. The batch kernels did not change.
 
+On the ARM64 device, now, beside the figures of Jalon 7 (another day, another version):
+`intersect(Ray, Capsule)` 40 ns (27), `sweep(Sphere, Triangle)` 189 (186), `sweep(Sphere, Aabb)` 575
+(490), `sweep(Capsule, Triangle)` 680 (700), `sweep(Capsule, Aabb)` 2686 (2588),
+`closestPoints(Segment, Triangle)` 165 (151); `transformed(Mat3x4, Aabb)` 17, `transformedBounds` 28.
+
 ### Findings worth knowing
 
 - **A discriminant is not the only way to a distance.** `b * b - c` and `a * e - b * b` subtract
@@ -1649,9 +1654,11 @@ cost the same within the noise of the measurement. The batch kernels did not cha
 - Verified: `python scripts/validate.py --wsl --no-publish`, every step passes, 23 of 23 tests in each
   of the 17 configurations (MSVC, clang-cl, GCC, Clang; Debug and Release; static and shared; scalar
   fallback; ASan, UBSan, TSan), the installed package and its consumer; then
-  `python scripts/build_android.py --run-tests --no-publish` on the Android device (NEON), 0 failures.
-- Not verified: the libraries that use CySkalyr have not been rebuilt against it; the speed on ARM64;
-  Windows ARM64 beyond syntax; macOS.
+  `python scripts/build_android.py --run-tests --no-publish` on the Android device (NEON), static and
+  shared, 0 failures; and `python scripts/validate_cyngine.py --wsl` (the engine's compiler, its four
+  tiers, Windows and Linux), 23 of 23 each.
+- Not verified: the libraries that use CySkalyr have not been rebuilt against it; the speed before and
+  after on ARM64 in one same run; Windows ARM64 beyond syntax; macOS.
 - Known limit: a sphere whose centre, or a capsule whose axis, is inside the obstacle has no way out to
   report. Every motion then hits at time 0 and the depth is less than the real one.
 

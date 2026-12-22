@@ -799,6 +799,8 @@ void measureEngineTools() {
         sink(intersect(Ray{balls[i].center, Vec3{1.0f, 0.0f, 0.0f}}, Capsule{triangles[i].a, triangles[i].b, 3.0f}));
     });
     each("decompose(Mat3x4)", [&](usize i) { sink(decompose(matrices[i])); });
+    each("transformed(Mat3x4, Aabb)", [&](usize i) { sink(transformed(matrices[i], boxes[i])); });
+    each("transformedBounds(Mat3x4, Aabb)", [&](usize i) { sink(transformedBounds(matrices[i], boxes[i])); });
     const Viewport viewport{0.0f, 0.0f, 1920.0f, 1080.0f};
     const Mat4 inverseViewProjection =
         inverse(perspectiveReversedZ(radians(70.0f), viewport.aspect(), 10.0f, ClipSpaceY::Up) *

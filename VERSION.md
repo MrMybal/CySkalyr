@@ -63,6 +63,9 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   degrees. The error is now that of rounding (1e-7 of the length) at any angle. Capsules against
   capsules, `closestPoints(Segment, Triangle / Aabb)` and the sweeps use it: they may move by a few
   ulps. It costs 2 to 7 ns more.
+- **B10. `inCone` for narrow cones.** In f32 the directions fell on a few rings (none but the axis for
+  a half angle of 0.01 degree, 27 for 0.1 degree): they now fill the cone, with the same number of
+  random draws. All its results move by a few ulps, more for the narrow cones.
 - **A1. Sweeps that start in contact with a flat face went through it** (found by the new tests, not
   in the audit). When rounding left the shape a hair outside by its distance and a hair inside by
   the plane of the face, the entry got a tiny negative time and was dropped: 5 % of the spheres

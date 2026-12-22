@@ -294,8 +294,8 @@ Digests, identical with MSVC 19.40, clang-cl 19.1.5, GCC 13.3 and NDK Clang 18 o
 
 | Stream | Digest |
 |---|---|
-| 2 000 rounds of every distribution, `Pcg32` seed 2026 | `0x3AF35932F2090377` |
-| same, `Xoshiro256` seed 2026 | `0x856BA1FAE019D120` |
+| 2 000 rounds of every distribution, `Pcg32` seed 2026 | `0x543CE79B2F9F8948` |
+| same, `Xoshiro256` seed 2026 | `0x4A169AEF55526EFF` |
 | sRGB curves (4 097 points) and decoded bytes | `0xCBB1A2AE26EF749C` |
 | the 30 easing functions, 4 097 points each, f64 and f32 | `0xF556DD3262841EDC` |
 

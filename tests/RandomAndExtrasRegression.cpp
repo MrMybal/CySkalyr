@@ -246,6 +246,45 @@ CYSKALYR_TEST(DirectionsAndRotations) {
     }
     // A cone of half angle 0 is its axis; of half angle pi, the whole sphere.
     CHECK(nearlyEqual(inCone(rng, Vec3::right(), 0.0f), Vec3::right(), 1.0e-6f, 0.0f));
+    f64 wholeSphere = 0.0;
+    for (int i = 0; i < kSamples / 4; ++i) {
+        const Vec3 c = inCone(rng, Vec3::right(), Constants<f32>::pi);
+        CHECK(isNormalized(c, 2.0e-6f));
+        wholeSphere += static_cast<f64>(c.y);
+    }
+    CHECK(estimates(wholeSphere / (kSamples / 4), 0.0, std::sqrt(1.0 / 3.0), kSamples / 4));
+
+    // Narrow cones: the square of the angle is uniform, so a hundred rings of the same area get the
+    // same share of the draws, down to the resolution of the type.
+    const auto checkNarrow = [&rng]<Real T>(T halfDegrees) {
+        const T halfAngle = radians(halfDegrees);
+        const int draws = 40000;
+        for (int trial = 0; trial < 3; ++trial) {
+            const TVec3<T> axis = trial == 0 ? TVec3<T>::up() : onUnitSphere<T>(rng);
+            const DVec3 exactAxis = normalize(DVec3(axis));
+            int rings[100] = {};
+            f64 widest = 0.0;
+            for (int i = 0; i < draws; ++i) {
+                const DVec3 c(inCone(rng, axis, halfAngle));
+                const f64 angle = std::atan2(length(cross(exactAxis, c)), dot(exactAxis, c)) / static_cast<f64>(halfAngle);
+                widest = (max)(widest, angle);
+                ++rings[(min)(static_cast<int>(angle * angle * 100.0), 99)];
+            }
+            const int fewest = *std::min_element(rings, rings + 100);
+            const int most = *std::max_element(rings, rings + 100);
+            if (trial == 1) {
+                std::printf("       cone of %g degree (%s): %d to %d draws per ring of %d, up to %.4f of the angle\n",
+                            static_cast<f64>(halfDegrees), sizeof(T) == 4 ? "f32" : "f64", fewest, most, draws / 100, widest);
+            }
+            CHECK(fewest >= 290 && 510 >= most);
+            CHECK(1.0 + 1.0e-3 >= widest);
+        }
+    };
+    checkNarrow(0.01f);
+    checkNarrow(0.05f);
+    checkNarrow(0.1f);
+    checkNarrow(1.0f);
+    checkNarrow(1.0e-6);
 
     // Rotations: unit quaternions uniform on the 3-sphere, so every component has mean square 1/4
     // and a rotated vector is uniform on the sphere.
@@ -460,8 +499,8 @@ CYSKALYR_TEST(DistributionsAreIdenticalEverywhere) {
     const u64 xoshiro = distributionDigest<cysokl::Xoshiro256>(2026);
     std::printf("       distribution digests: Pcg32 0x%016llX, Xoshiro256 0x%016llX\n",
                 static_cast<unsigned long long>(pcg), static_cast<unsigned long long>(xoshiro));
-    CHECK_EQ(pcg, u64{0x3AF35932F2090377ull});
-    CHECK_EQ(xoshiro, u64{0x856BA1FAE019D120ull});
+    CHECK_EQ(pcg, u64{0x543CE79B2F9F8948ull});
+    CHECK_EQ(xoshiro, u64{0x4A169AEF55526EFFull});
     // Compile time equals run time.
     constexpr Vec3 atCompileTime = compileTimeDirection(7);
     const Vec3 atRunTime = compileTimeDirection(opaque(u64{7}));

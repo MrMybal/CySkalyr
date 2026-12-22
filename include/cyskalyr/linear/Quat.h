@@ -80,14 +80,21 @@ template <Real T> struct alignas(detail::kVec4Alignment<T>) TQuat {
     /// vectors (no unique answer) the half turn is about anyPerpendicular(from).
     [[nodiscard]] static constexpr TQuat fromTo(const TVec3<T>& from, const TVec3<T>& to) noexcept {
         CY_ASSERT_MSG(isNormalized(from) && isNormalized(to), "fromTo: unit vectors required");
-        const T cosine = dot(from, to);
-        if (!(cosine > T(-1) + T(64) * Constants<T>::epsilon)) {
-            const TVec3<T> axis = normalize(anyPerpendicular(from));
-            return {axis.x, axis.y, axis.z, T(0)};
-        }
         // (from x to, 1 + from . to) is the rotation of twice the half angle, un-normalised.
-        const TVec3<T> c = cross(from, to);
-        const T scalar = T(1) + cosine;
+        const T cosine = dot(from, to);
+        TVec3<T> c = cross(from, to);
+        T scalar = T(1) + cosine;
+        if (T(-0.9) >= cosine) {
+            // Nearly opposite: both have lost their digits. The same numbers from the sum of the two
+            // vectors, which is small and exact; the sine squared is (1 + cosine)(1 - cosine).
+            c = cross(from, to + from);
+            const T sineSquared = lengthSquared(c);
+            if (!(sineSquared > T(0))) {
+                const TVec3<T> axis = normalize(anyPerpendicular(from));
+                return {axis.x, axis.y, axis.z, T(0)};
+            }
+            scalar = sineSquared / (T(1) - cosine);
+        }
         const T inverseLength = T(1) / sqrt((c.x * c.x + c.y * c.y) + (c.z * c.z + scalar * scalar));
         return {c.x * inverseLength, c.y * inverseLength, c.z * inverseLength, scalar * inverseLength};
     }

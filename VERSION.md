@@ -41,6 +41,10 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   was snapped to +-90, turning the rotation by as much; it is now exact to the rounding of the
   angles, up to 6e-6 degree of a pole (6e-5 for an f32 quaternion). The angles of an f32 quaternion
   no longer depend on the rounding of its length. All results may move by a few ulps.
+- **B6. `Quat::fromTo` for nearly opposite vectors.** Within 0.004 radian of the opposite (f32) it
+  returned an arbitrary half turn, and up to 0.02 radian it used a cosine without digits: the turned
+  vector missed its target by up to 0.23 degree. It is now exact to rounding everywhere. The results
+  change only below a cosine of -0.9.
 - **A1. Sweeps that start in contact with a flat face went through it** (found by the new tests, not
   in the audit). When rounding left the shape a hair outside by its distance and a hair inside by
   the plane of the face, the entry got a tiny negative time and was dropped: 5 % of the spheres

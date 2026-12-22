@@ -750,9 +750,6 @@ CYSKALYR_TEST(AxisAngleAndShortestArc) {
         // Shortest arc between two directions.
         const DVec3 from = randomUnitVec3<f64>(rng);
         const DVec3 to = randomUnitVec3<f64>(rng);
-        if (-0.999 > dot(from, to)) {
-            continue; // nearly opposite: the arc is ill-conditioned (covered separately below)
-        }
         const DQuat arc = DQuat::fromTo(from, to);
         CHECK(isNormalized(arc, 1.0e-13));
         CHECK(nearlyEqual(rotate(arc, from), to, 1.0e-12, 0.0));
@@ -770,6 +767,39 @@ CYSKALYR_TEST(AxisAngleAndShortestArc) {
     CHECK(maxDifference(DMat3::rotationX(angle), DMat3::fromAxisAngle(DVec3::forward(), angle)) <= 1.0e-15);
     CHECK(maxDifference(DMat3::rotationY(angle), DMat3::fromAxisAngle(DVec3::right(), angle)) <= 1.0e-15);
     CHECK(maxDifference(DMat3::rotationZ(angle), DMat3::fromAxisAngle(DVec3::up(), angle)) <= 1.0e-15);
+}
+
+template <Real T> void checkNearlyOpposite(u64 seed, f64 tolerance) {
+    // `to` is `angle` away from the opposite of `from`, down to nothing.
+    cysokl::Pcg32 rng(seed);
+    f64 worst = 0.0;
+    f64 worstAngle = 0.0;
+    f64 worstLength = 0.0;
+    for (int i = 0; i < 40000; ++i) {
+        const DVec3 from = randomUnitVec3<f64>(rng);
+        const DVec3 aside = normalize(cross(from, randomUnitVec3<f64>(rng)));
+        const f64 angle = std::pow(10.0, randomRange(rng, sizeof(T) == 4 ? -8.0 : -17.0, 0.4));
+        const DVec3 to = -from * std::cos(angle) + aside * std::sin(angle);
+        const TVec3<T> a = normalize(TVec3<T>(from));
+        const TVec3<T> b = normalize(TVec3<T>(to));
+        const DQuat q(TQuat<T>::fromTo(a, b));
+        worstLength = (max)(worstLength, std::fabs(length(q) - 1.0));
+        const f64 error = length(rotate(normalize(q), normalize(DVec3(a))) - normalize(DVec3(b)));
+        if (error > worst) {
+            worst = error;
+            worstAngle = angle;
+        }
+        // The shortest way: about an axis perpendicular to both.
+        CHECK(4.0 * tolerance >= std::fabs(dot(q.xyz(), DVec3(a))));
+    }
+    std::printf("       fromTo, up to the opposite direction (%s): misses by %.2g radian at most (%.2g from the opposite)\n",
+                sizeof(T) == 4 ? "f32" : "f64", worst, worstAngle);
+    CHECK(tolerance >= worst);
+    CHECK(tolerance >= worstLength);
+}
+CYSKALYR_TEST(ArcsToNearlyOppositeDirections) {
+    checkNearlyOpposite<f32>(0x4236ull, 1.0e-6);
+    checkNearlyOpposite<f64>(0x4237ull, 2.0e-15);
 }
 
 CYSKALYR_TEST(QuaternionInterpolation) {

@@ -583,7 +583,9 @@ Which type:
   each) so that it contains the points however they were computed. 17 ns per body on x86-64 and
   31 to 35 on ARM64, against 14 and 18 to 20 for the box turned in f32 and placed in f64 without the growth,
   which does not contain them all.
-  `transformed(RigidTransform, Aabb)` is the plain f32 box, as tight as the arithmetic allows.
+  `transformed(RigidTransform, Aabb)` is the plain f32 box, as tight as the arithmetic allows: a
+  corner may be a few ulps outside. `transformedBounds(transform, Aabb)` is the f32 box that
+  contains every transformed point, for the boxes of a tree or a culling test.
 
 ### Pitfalls when a library replaces its own maths
 

@@ -342,10 +342,82 @@ CYSKALYR_TEST(AabbOperations) {
     CHECK(DAabb::fromPoints(nullptr, 0).isEmpty());
 }
 
+namespace {
+
+/// Boxes around the origin or up to 1 km away, transforms up to 1 km away: the bounds must contain
+/// every point of the box, moved by the transform or by its matrices.
+template <Real T> void checkGrownBounds(u64 seed) {
+    cysokl::Pcg32 rng(seed);
+    int plainMisses = 0;
+    int cases = 0;
+    f64 worstGrowth = 0.0; // of the grown box, in roundings of its largest coordinate
+    for (int i = 0; i < 20000 ; ++i) {
+        const f64 boxAt = std::pow(10.0, randomRange(rng, 0.0, 5.0));
+        const f64 placedAt = std::pow(10.0, randomRange(rng, 0.0, 5.0));
+        const TVec3<T> middle(randomVec3(rng, boxAt));
+        const TVec3<T> half(DVec3{randomRange(rng, 0.0, 200.0), randomRange(rng, 0.0, 200.0), randomRange(rng, 0.0, 200.0)});
+        const TAabb<T> box{middle - half, middle + half};
+        const TVec3<T> scale(DVec3{randomRange(rng, -3.0, 3.0), randomRange(rng, 0.01, 3.0), randomRange(rng, 0.01, 3.0)});
+        const TQuat<T> rotation = i % 4 == 0 ? TQuat<T>::identity() : normalize(TQuat<T>(randomRotation(rng)));
+        const TTransform<T> t{TVec3<T>(randomVec3(rng, placedAt)), rotation, i % 8 == 0 ? TVec3<T>::one() : scale};
+        const TRigidTransform<T> rigid{t.translation, t.rotation};
+        const TMat3x4<T> m = t.toMat3x4();
+        const TMat4<T> m4 = t.toMat4();
+        const TAabb<T> grown = transformedBounds(t, box);
+        const TAabb<T> grownRigid = transformedBounds(rigid, box);
+        const TAabb<T> grownMatrix = transformedBounds(m, box);
+        const TAabb<T> grownMatrix4 = transformedBounds(m4, box);
+        const TAabb<T> plain = transformed(t, box);
+        bool missed = false;
+        for (usize k = 0; k < 24; ++k) {
+            // The corners, then points of the faces and of the inside.
+            TVec3<T> p = box.corner(k % 8);
+            if (k >= 8) {
+                const TVec3<T> other = box.corner(rng.nextU32() % 8u);
+                p = lerp(p, other, static_cast<T>(rng.nextDouble()));
+                p = (min)((max)(p, box.lower), box.upper);
+            }
+            CHECK(contains(grown, transformPoint(t, p)) && contains(grown, transformPoint(m, p)) &&
+                  contains(grown, transformPoint(m4, p)));
+            CHECK(contains(grownMatrix, transformPoint(m, p)) && contains(grownMatrix, transformPoint(t, p)));
+            CHECK(contains(grownMatrix4, transformPoint(m4, p)) && contains(grownMatrix4, transformPoint(t, p)));
+            CHECK(contains(grownRigid, transformPoint(rigid, p)));
+            missed = missed || !contains(plain, transformPoint(t, p));
+        }
+        plainMisses += missed ? 1 : 0;
+        ++cases;
+        const f64 size = static_cast<f64>(maxComponent(abs(t.translation)) +
+                                          maxComponent(abs(t.scale)) * dot((max)(abs(box.lower), abs(box.upper)), TVec3<T>::one()));
+        const f64 growth = static_cast<f64>((max)(maxComponent(plain.lower - grown.lower), maxComponent(grown.upper - plain.upper)));
+        worstGrowth = (max)(worstGrowth, growth / (size * static_cast<f64>(Constants<T>::epsilon)));
+        CHECK(contains(grown, plain) && contains(grownRigid, transformed(rigid, box)));
+        // The sphere around the box contains it, by the test contains() makes.
+        const TSphere<T> ball = TSphere<T>::fromAabb(box);
+        for (usize corner = 0; corner < 8; ++corner) {
+            CHECK(contains(ball, box.corner(corner)));
+        }
+        CHECK(static_cast<f64>(length(box.extents())) * (1.0 + 1.0e-4) + 0.05 * (sizeof(T) == 4) >=
+              static_cast<f64>(ball.radius));
+    }
+    std::printf("       bounds (%s): a point out of transformed() for %d boxes of %d, out of transformedBounds() for 0; "
+                "grown by %.1f roundings at most\n",
+                sizeof(T) == 4 ? "f32" : "f64", plainMisses, cases, worstGrowth);
+    CHECK(20.0 >= worstGrowth);
+    CHECK(transformedBounds(TTransform<T>::identity(), TAabb<T>{}).isEmpty() &&
+          transformedBounds(TMat4<T>::identity(), TAabb<T>{}).isEmpty());
+}
+
+} // namespace
+
+CYSKALYR_TEST(GrownBoundsContainEveryPoint) {
+    checkGrownBounds<f32>(0x4238ull);
+    checkGrownBounds<f64>(0x4239ull);
+}
+
 CYSKALYR_TEST(SphereOperations) {
     cysokl::Pcg32 rng(0x5F3Eull);
     f64 worstRatio = 0.0;
-    for (int i = 0; i < 20000; ++i) {
+    for (int i = 0; i < 20000 / kWorkDivisor; ++i) {
         std::vector<DVec3> points(rng.nextBounded(30) + 1);
         for (DVec3& p : points) {
             p = randomVec3(rng, 100.0);

@@ -49,6 +49,11 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   itself (65536 for x = 65535.999 or -1e-6), one cell too far for an index: the result is now the
   largest f32 below the size, for any sector size, when the sector is the one that contains the
   point. From another sector nothing changes.
+- **B8. Bounds that contain what they bound.** New `transformedBounds(transform, Aabb)` (`Mat3x4`,
+  `Mat4`, `Transform`, `RigidTransform`): the box of `transformed`, grown so that it contains every
+  transformed point. `transformed` keeps its bits; its documentation now says that a point on the
+  border may be a few ulps outside. `Sphere::fromAabb` contains the corners of the box by the test
+  of `contains()`: its radius grows by a few ulps where one was outside.
 - **A1. Sweeps that start in contact with a flat face went through it** (found by the new tests, not
   in the audit). When rounding left the shape a hair outside by its distance and a hair inside by
   the plane of the face, the entry got a tiny negative time and was dropped: 5 % of the spheres

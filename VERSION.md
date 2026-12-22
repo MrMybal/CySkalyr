@@ -36,6 +36,11 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   that suits f32: off by 1e-6 radian for two rotations 0.063 radian apart, 6 m at the surface of a
   planet. It now does so only where the difference is below the f64 rounding. `slerp(Quat)` keeps its
   bits.
+- **B5. `toRotator` at the half turns and near the poles.** The yaw and the roll of a half turn could
+  be -180, outside the documented (-180, 180]: they are 180. Within 0.08 degree of a pole the pitch
+  was snapped to +-90, turning the rotation by as much; it is now exact to the rounding of the
+  angles, up to 6e-6 degree of a pole (6e-5 for an f32 quaternion). The angles of an f32 quaternion
+  no longer depend on the rounding of its length. All results may move by a few ulps.
 - **A1. Sweeps that start in contact with a flat face went through it** (found by the new tests, not
   in the audit). When rounding left the shape a hair outside by its distance and a hair inside by
   the plane of the face, the entry got a tiny negative time and was dropped: 5 % of the spheres

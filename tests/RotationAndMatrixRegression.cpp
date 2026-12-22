@@ -862,8 +862,8 @@ CYSKALYR_TEST(RotatorMatchesItsDefinition) {
         CHECK(sameRotation(toDQuat(toRotator(q)), q, 1.0e-10));
         const DQuat any = randomUnitQuat<f64>(rng);
         const Rotator fromAny = toRotator(any);
-        CHECK(fromAny.pitch >= -90.0f && 90.0f >= fromAny.pitch && fromAny.yaw > -180.0001f && 180.0f >= fromAny.yaw);
-        CHECK(sameRotation(toDQuat(fromAny), any, 1.0e-6)); // within 0.08 degree of a pole the pitch is snapped
+        CHECK(fromAny.pitch >= -90.0f && 90.0f >= fromAny.pitch && fromAny.yaw > -180.0f && 180.0f >= fromAny.yaw);
+        CHECK(sameRotation(toDQuat(fromAny), any, 1.0e-12));
     }
     // Signs, on small angles: yaw to the right, pitch up, roll clockwise seen from behind.
     CHECK(forwardVector(toQuat(Rotator::fromDegrees(0.0f, 10.0f, 0.0f))).y > 0.0f);
@@ -888,6 +888,81 @@ CYSKALYR_TEST(RotatorMatchesItsDefinition) {
     }
     CHECK(Rotator::fromDegrees(725.0f, -725.0f, 180.0f).normalized() == Rotator::fromDegrees(5.0f, -5.0f, 180.0f));
     CHECK(nearlyEqual(Rotator::fromRadians(0.5f, -1.0f, 2.0f).pitchRadians(), 0.5f, 1.0e-6f, 0.0f));
+}
+
+/// Angle between two rotations, in degrees, precise down to 1e-14.
+template <Real T> [[nodiscard]] f64 degreesBetween(const TQuat<T>& a, const DQuat& b) {
+    const DQuat difference = conjugate(normalize(DQuat(a))) * normalize(b);
+    return degrees(2.0 * std::atan2(length(difference.xyz()), std::fabs(difference.w)));
+}
+
+CYSKALYR_TEST(RotatorKeepsItsContractEverywhere) {
+    const auto inRange = [](const Rotator& r) {
+        return r.pitch >= -90.0f && 90.0f >= r.pitch && r.yaw > -180.0f && 180.0f >= r.yaw && r.roll > -180.0f &&
+               180.0f >= r.roll;
+    };
+    // Every rotation whose quaternion has components -1, 0 and 1 (then normalised), with zeros of
+    // both signs: the half turns, the quarter turns and the turns by 120 degrees.
+    int checked = 0;
+    const f64 values[] = {-1.0, -0.0, 0.0, 1.0};
+    for (const f64 x : values) {
+        for (const f64 y : values) {
+            for (const f64 z : values) {
+                for (const f64 w : values) {
+                    if (!(x * x + y * y + z * z + w * w > 0.0)) {
+                        continue;
+                    }
+                    const DQuat q = normalize(DQuat{x, y, z, w});
+                    const Rotator r = toRotator(q);
+                    const Rotator single = toRotator(Quat(q));
+                    CHECK(inRange(r) && inRange(single));
+                    CHECK(2.0e-5 >= degreesBetween(q, toDQuat(r)) && 3.0e-5 >= degreesBetween(Quat(q), toDQuat(single)));
+                    ++checked;
+                }
+            }
+        }
+    }
+    CHECK_EQ(checked, 256 - 16);
+    // Round trips up to the poles: no more than the f32 rounding of the three angles.
+    cysokl::Pcg32 rng(0x4235ull);
+    f64 worst = 0.0;
+    f64 worstSingle = 0.0;
+    f64 worstPitch = 0.0;
+    for (int i = 0; i < 40000; ++i) {
+        const f64 fromPole = std::pow(10.0, randomRange(rng, -9.0, 1.9));
+        const bool south = rng.nextDouble() > 0.5;
+        const f64 pitch = (south ? -1.0 : 1.0) * (90.0 - fromPole);
+        const f64 yaw = randomRange(rng, -180.0, 180.0);
+        const f64 roll = randomRange(rng, -180.0, 180.0);
+        const DQuat q = DQuat::fromAxisAngle(DVec3::unitZ(), radians(yaw)) *
+                        (DQuat::fromAxisAngle(DVec3::unitY(), -radians(pitch)) *
+                         DQuat::fromAxisAngle(DVec3::unitX(), -radians(roll)));
+        const Rotator r = toRotator(q);
+        CHECK(inRange(r));
+        worst = (max)(worst, degreesBetween(q, toDQuat(r)));
+        worstPitch = (max)(worstPitch, std::fabs(static_cast<f64>(r.pitch) - pitch));
+        const Quat narrow(q);
+        const Rotator single = toRotator(narrow);
+        CHECK(inRange(single));
+        worstSingle = (max)(worstSingle, degreesBetween(narrow, toDQuat(single)));
+    }
+    std::printf("       toRotator and back: off by %.2g degree at most (f64), %.2g (f32); pitch off by %.2g\n", worst,
+                worstSingle, worstPitch);
+    CHECK(3.0e-5 >= worst);
+    CHECK(1.0e-4 >= worstSingle);
+    CHECK(1.0e-5 >= worstPitch);
+    // An f32 quaternion made at a pole is still reported there, with no roll.
+    for (const f32 pole : {90.0f, -90.0f}) {
+        for (int i = 0; i < 20000; ++i) {
+            const f32 yaw = static_cast<f32>(randomRange(rng, -180.0, 180.0));
+            const f32 roll = static_cast<f32>(randomRange(rng, -180.0, 180.0));
+            const Rotator back = toRotator(toQuat(Rotator::fromDegrees(pole, yaw, roll)));
+            CHECK(back.pitch == pole && back.roll == 0.0f);
+        }
+    }
+    // The angles are those of the rotation: the length of the quaternion does not count.
+    const DQuat some = toDQuat(Rotator::fromDegrees(35.0f, -120.0f, 75.0f));
+    CHECK(nearlyEqual(toRotator(some * 1.001), toRotator(some), 1.0e-5f));
 }
 
 CYSKALYR_TEST(SinCosDegrees) {

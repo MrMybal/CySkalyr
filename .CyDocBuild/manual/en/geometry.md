@@ -36,6 +36,12 @@ on the near plane. Keep clip-space Y explicit. For many bounds use [batch cullin
 They do not supply a moving box against a triangle or an oriented box. With a zero-radius swept
 shape, a contact normal may not be meaningful; use a ray for a point cast.
 
+Shapes that touch or overlap before moving hit at time 0 only when the motion pushes them into each
+other; `startedInContact` is then set and `depth` is the overlap along `normal`. Moving away from
+the obstacle or along its surface is not a hit, so a body resting on the ground can walk and jump.
+Without motion a sweep is an overlap test. To move a character: advance to the first hit, add
+`normal * depth`, remove from the remaining motion its part along `normal`, and sweep again.
+
 `NormalCone` describes a meshlet's triangle normals and can reject a wholly back-facing cluster
 in addition to sphere/frustum culling. It is not a mesh hierarchy or a collision solver. Keep
 triangle winding consistent with the [left-handed convention](doc:conventions#frame).

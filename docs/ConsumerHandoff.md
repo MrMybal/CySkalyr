@@ -271,13 +271,31 @@ it was (the largest cosine between two axes). Asset import should use `tryDecomp
 ```cpp
 #include <cyskalyr/geom/Sweeps.h>
 const SweepHit hit = sweep(capsule, displacement, triangle);        // also Plane, Sphere, Capsule, Aabb
-if (hit) { position += displacement * hit.time; slideAlong(hit.normal); }
 ```
 
 Moving sphere or capsule against plane, sphere, capsule, box and triangle; moving box against
-box. Translation only. `time` is the fraction of the displacement at the first contact (0 when
-already overlapping), `point` is on the obstacle, `normal` points from the obstacle to the moving
-shape. Closed form, no iteration and no tolerance to tune; results are the same bits everywhere.
+box. Translation only. `time` is the fraction of the displacement at the first contact, `point` is
+on the obstacle, `normal` points from the obstacle to the moving shape. Closed form, no iteration
+and no tolerance to tune; results are the same bits everywhere.
+
+Shapes in contact before moving (since 0.13): they hit at time 0 only when the motion pushes them
+into each other, with `startedInContact` set and the overlap in `depth`. Moving away, or along the
+surface, is no hit: a body resting on the ground walks and jumps. Without motion the sweep is an
+overlap test. A character's move is then this loop, with the smallest `time` over the obstacles:
+
+```cpp
+for (int i = 0; i < 4 && lengthSquared(move) > tiny; ++i) {
+    const SweepHit hit = firstHit(shapeAt(position), move);         // smallest time
+    const Vec3 step = move * (hit ? hit.time : 1.0f);
+    position += step + hit.normal * hit.depth;                      // the depth takes it out of an overlap
+    if (!hit) { break; }
+    move -= step;
+    move -= hit.normal * dot(move, hit.normal);                     // slide with what is left
+}
+```
+
+A sphere or a capsule whose centre or axis is inside a box, a triangle or on a plane has no way out
+to propose: every motion hits, the normal is the opposite of the motion.
 Also new: `closestPoints(segment, triangle | box)`, `overlaps(capsule, triangle | box)`,
 `overlaps(sphere, triangle)`, `intersect(ray, capsule)`.
 

@@ -38,6 +38,13 @@ les formes. Ils ne proposent pas de boîte mobile contre un triangle ou une boî
 Avec un rayon de forme nul, la normale de contact peut ne pas avoir de sens ; utilisez un rayon
 pour lancer un point.
 
+Des formes qui se touchent ou se chevauchent avant de bouger ne donnent un contact, au temps 0, que
+si le mouvement les enfonce l’une dans l’autre ; `startedInContact` est alors vrai et `depth` donne
+le chevauchement le long de `normal`. S’écarter de l’obstacle ou glisser le long de sa surface n’est
+pas un contact : un corps posé au sol peut marcher et sauter. Sans mouvement, un balayage est un
+test de chevauchement. Pour déplacer un personnage : avancez jusqu’au premier contact, ajoutez
+`normal * depth`, retirez du mouvement restant sa part le long de `normal`, puis recommencez.
+
 `NormalCone` décrit les normales des triangles d’un meshlet et peut éliminer un groupe entièrement
 tourné de dos, en complément des tests sphère/frustum. Ce n’est ni une hiérarchie de maillage ni
 un solveur de collision. Respectez l’[ordre des sommets main gauche](doc:conventions#frame).

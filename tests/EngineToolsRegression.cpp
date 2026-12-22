@@ -146,7 +146,7 @@ static_assert(sweep(Sphere{{0.0f, 0.0f, -10.0f}, 2.0f}, Vec3{0.0f, 0.0f, 16.0f},
 constexpr SweepHit kBoxes = sweep(Aabb{{0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}}, Vec3{4.0f, 0.0f, 0.0f},
                                   Aabb{{3.0f, 0.0f, 0.0f}, {5.0f, 1.0f, 1.0f}});
 static_assert(kBoxes.hit && kBoxes.time == 0.5f && kBoxes.normal == Vec3{-1.0f, 0.0f, 0.0f});
-// Already overlapping: time 0, even without motion.
+// Already overlapping: time 0 without motion (the sweep is then an overlap test).
 static_assert(sweep(Sphere{{0.0f, 0.0f, 1.0f}, 2.0f}, Vec3{}, Sphere{{0.0f, 0.0f, 0.0f}, 1.0f}).time == 0.0f &&
               sweep(Sphere{{0.0f, 0.0f, 1.0f}, 2.0f}, Vec3{}, Sphere{{0.0f, 0.0f, 0.0f}, 1.0f}).hit);
 static_assert(!sweep(Sphere{{0.0f, 0.0f, 9.0f}, 2.0f}, Vec3{}, Sphere{{0.0f, 0.0f, 0.0f}, 1.0f}).hit);
@@ -596,6 +596,27 @@ template <typename Gap> [[nodiscard]] Reference referenceSweep(const Gap& gap) {
     return {true, inside, (min)(start, -smallest)};
 }
 
+/// What a sweep must answer. As referenceSweep, except for shapes in contact from the start: they
+/// hit only when the motion makes the gap smaller (which it then does from the first instant, the
+/// gap being convex), or when nothing moves. `radii` is the sum of the radii: the gap is flat at
+/// -radii while the cores intersect, and the sweep then reports a hit whatever the motion.
+template <typename Gap> [[nodiscard]] Reference referenceMotion(const Gap& gap, f64 radii, bool still) {
+    const f64 start = gap(0.0);
+    if (start > 0.0 || still) {
+        return referenceSweep(gap);
+    }
+    if (radii > 0.0 && -radii >= start) {
+        return {true, 0.0, radii};
+    }
+    constexpr f64 kStep = 1.0e-5;
+    const f64 slope = (gap(kStep) - start) / kStep;
+    f64 margin = slope == 0.0 ? -start : (min)(-start, std::fabs(slope));
+    if (radii > 0.0) {
+        margin = (min)(margin, start + radii); // the distance between the cores
+    }
+    return {0.0 > slope, 0.0, margin};
+}
+
 template <typename Moving, typename Obstacle> struct SweepCase {
     Moving moving;
     DVec3 displacement;
@@ -654,13 +675,17 @@ void checkSweeps(const char* label, const std::vector<SweepCase<Moving, Obstacle
     int misses = 0;
     int borderline = 0;
     int disagreements = 0;
+    int pressed = 0; // in contact at the start, and moving into the obstacle
+    int leaving = 0; // in contact at the start, and moving away or along the surface
     f64 worstTime = 0.0;
     f64 worstContact = 0.0;
     f64 worstNormal = 0.0;
     for (const auto& c : cases) {
         const f64 radii = radiusOf(c.moving) + radiusOf(c.obstacle);
-        const Reference reference = referenceSweep(
-            [&](f64 time) { return coreDistance(coreAt(c.moving, c.displacement * time), c.obstacle) - radii; });
+        const auto gap = [&](f64 time) {
+            return coreDistance(coreAt(c.moving, c.displacement * time), c.obstacle) - radii;
+        };
+        const Reference reference = referenceMotion(gap, radii, c.displacement == DVec3::zero());
         const TSweepHit<T> hit =
             sweep(inPrecision<T>(c.moving), TVec3<T>(c.displacement), inPrecision<T>(c.obstacle));
         if (tolerance.margin > reference.margin) {
@@ -675,14 +700,21 @@ void checkSweeps(const char* label, const std::vector<SweepCase<Moving, Obstacle
             }
             continue;
         }
+        const f64 start = gap(0.0);
         if (!hit.hit) {
             ++misses;
+            leaving += 0.0 >= start ? 1 : 0;
+            CHECK(!hit.startedInContact && hit.depth == T(0));
             continue;
         }
         ++hits;
         const f64 time = static_cast<f64>(hit.time);
         worstTime = (max)(worstTime, std::fabs(time - reference.time));
-        if (reference.time > 0.0) {
+        CHECK(hit.startedInContact == (0.0 >= start));
+        worstContact = (max)(worstContact, std::fabs(static_cast<f64>(hit.depth) - (max)(-start, 0.0)));
+        if (0.0 >= start) {
+            ++pressed;
+        } else {
             // At the reported time: the contact point is on the obstacle's surface and on the moving
             // shape's surface, and the normal leads from it to the moving shape's core.
             const DVec3 point(hit.point);
@@ -697,8 +729,11 @@ void checkSweeps(const char* label, const std::vector<SweepCase<Moving, Obstacle
             CHECK(tolerance.length * length(c.displacement) >= dot(normal, c.displacement));
         }
     }
-    std::printf("       %-20s %s: %d hits, %d misses, %d borderline; time %.3g, contact %.3g, normal %.3g\n", label,
-                sizeof(T) == 8 ? "f64" : "f32", hits, misses, borderline, worstTime, worstContact, worstNormal);
+    std::printf("       %-20s %s: %d hits (%d at the start), %d misses (%d leave a contact), %d borderline; time %.3g, "
+                "contact %.3g, normal %.3g\n",
+                label, sizeof(T) == 8 ? "f64" : "f32", hits, pressed, misses, leaving, borderline, worstTime, worstContact,
+                worstNormal);
+    CHECK(pressed > 0 && leaving > 0);
     CHECK_EQ(disagreements, 0);
     CHECK(tolerance.time >= worstTime);
     CHECK(tolerance.length >= worstContact);
@@ -739,6 +774,8 @@ CYSKALYR_TEST(BoxSweepMatchesTheGapFunction) {
     int hits = 0;
     int misses = 0;
     int borderline = 0;
+    int pressed = 0;
+    int leaving = 0;
     f64 worstTime = 0.0;
     const int count = 24000 / kWorkDivisor;
     for (int i = 0; i < count; ++i) {
@@ -769,7 +806,7 @@ CYSKALYR_TEST(BoxSweepMatchesTheGapFunction) {
             }
             return squared > 0.0 ? std::sqrt(squared) : deepest;
         };
-        const Reference reference = referenceSweep(gap);
+        const Reference reference = referenceMotion(gap, 0.0, false);
         const DSweepHit hit = sweep(moving, displacement, obstacle);
         const SweepHit single = sweep(Aabb(moving), Vec3(displacement), Aabb(obstacle));
         if (0.05 > reference.margin) {
@@ -778,23 +815,34 @@ CYSKALYR_TEST(BoxSweepMatchesTheGapFunction) {
         }
         CHECK(hit.hit == reference.hit);
         CHECK(single.hit == reference.hit);
+        const f64 start = gap(0.0);
         if (!hit.hit || !reference.hit) {
             ++misses;
+            leaving += 0.0 >= start ? 1 : 0;
             continue;
         }
         ++hits;
         worstTime = (max)(worstTime, std::fabs(hit.time - reference.time));
         CHECK(2.0e-3 >= std::fabs(static_cast<f64>(single.time) - reference.time));
-        if (reference.time > 0.0) {
-            // The normal is an axis, against the motion; the contact point is on the obstacle and on
-            // the moving box at that time.
-            CHECK(lengthSquared(hit.normal) == 1.0 && 0.0 > dot(hit.normal, displacement));
+        // The normal is an axis, against the motion.
+        CHECK(lengthSquared(hit.normal) == 1.0 && 0.0 > dot(hit.normal, displacement));
+        CHECK(hit.startedInContact == (0.0 >= start) && single.startedInContact == hit.startedInContact);
+        if (0.0 >= start) {
+            // Pushed out along the normal by the depth, the boxes only touch.
+            ++pressed;
+            CHECK(1.0e-9 >= std::fabs(hit.depth + start));
+            CHECK(1.0e-4 >= std::fabs(static_cast<f64>(single.depth) + start) && DVec3(single.normal) == hit.normal);
+            const DAabb out = translated(moving, hit.normal * hit.depth);
+            CHECK(1.0e-18 >= distanceSquared(out, obstacle) && !overlapsInterior(inflated(out, -1.0e-9), obstacle));
+        } else {
+            // The contact point is on the obstacle and on the moving box at that time.
             CHECK(1.0e-9 >= std::sqrt(distanceSquared(obstacle, hit.point)));
             CHECK(1.0e-6 >= std::sqrt(distanceSquared(translated(moving, displacement * hit.time), hit.point)));
         }
     }
-    std::printf("       box / box: %d hits, %d misses, %d borderline; time error %.3g\n", hits, misses, borderline,
-                worstTime);
+    std::printf("       box / box: %d hits (%d at the start), %d misses (%d leave a contact), %d borderline; time error %.3g\n",
+                hits, pressed, misses, leaving, borderline, worstTime);
+    CHECK(pressed > 0 && leaving > 0);
     CHECK(1.0e-9 >= worstTime);
     CHECK(hits > count / 8 && misses > count / 8);
 }
@@ -981,6 +1029,168 @@ CYSKALYR_TEST(FarSweepsHitWhatTheyAimAt) {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// Shapes that touch at the start: a character on the ground
+// ---------------------------------------------------------------------------------------------------
+// Resting exactly on a floor: free to walk and to rise, stopped by gravity.
+constexpr Capsule kStanding{{0.0f, 0.0f, 34.0f}, {0.0f, 0.0f, 146.0f}, 34.0f};
+constexpr Aabb kCrate{{-30.0f, -30.0f, 0.0f}, {30.0f, 30.0f, 180.0f}};
+constexpr Aabb kGround{{-1000.0f, -1000.0f, -10.0f}, {1000.0f, 1000.0f, 0.0f}};
+constexpr Plane kGroundPlane{{0.0f, 0.0f, 1.0f}, 0.0f};
+static_assert(!sweep(kStanding, Vec3{100.0f, 0.0f, 0.0f}, kGround).hit && !sweep(kStanding, Vec3{0.0f, 0.0f, 100.0f}, kGround).hit);
+static_assert(!sweep(kStanding, Vec3{100.0f, 0.0f, 0.0f}, kGroundPlane).hit &&
+              !sweep(kStanding, Vec3{0.0f, 0.0f, 100.0f}, kGroundPlane).hit);
+static_assert(!sweep(kCrate, Vec3{100.0f, 0.0f, 0.0f}, kGround).hit && !sweep(kCrate, Vec3{0.0f, 0.0f, 100.0f}, kGround).hit);
+constexpr SweepHit kPressed = sweep(kCrate, Vec3{5.0f, 0.0f, -0.25f}, kGround);
+static_assert(kPressed.hit && kPressed.time == 0.0f && kPressed.normal == Vec3{0.0f, 0.0f, 1.0f} &&
+              kPressed.startedInContact && kPressed.depth == 0.0f);
+// Sunk by 2: the depth and the way out are those of the nearest face, not the opposite of the motion.
+constexpr SweepHit kSunk = sweep(translated(kCrate, Vec3{0.0f, 0.0f, -2.0f}), Vec3{5.0f, 0.0f, -0.25f}, kGround);
+static_assert(kSunk.hit && kSunk.normal == Vec3{0.0f, 0.0f, 1.0f} && kSunk.startedInContact && kSunk.depth == 2.0f);
+constexpr SweepHit kSunkBall = sweep(Sphere{{0.0f, 0.0f, 8.0f}, 10.0f}, Vec3{0.0f, 0.0f, -1.0f}, kGround);
+static_assert(kSunkBall.hit && kSunkBall.normal == Vec3{0.0f, 0.0f, 1.0f} && kSunkBall.depth == 2.0f);
+// A contact found on the way is not a contact at the start.
+static_assert(!kBoxes.startedInContact && kBoxes.depth == 0.0f && !kFloor.startedInContact);
+// Boxes without thickness along an axis (a 2D game) still collide in their plane.
+static_assert(sweep(Aabb{{0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f}}, Vec3{4.0f, 0.0f, 0.0f},
+                    Aabb{{3.0f, 0.0f, 0.0f}, {5.0f, 1.0f, 0.0f}})
+                  .time == 0.5f);
+constexpr SweepHit kFlat = sweep(Aabb{{0.0f, 0.0f, 0.0f}, {4.0f, 4.0f, 0.0f}}, Vec3{4.0f, 0.0f, 0.0f},
+                                 Aabb{{3.0f, 0.0f, 0.0f}, {9.0f, 4.0f, 0.0f}});
+static_assert(kFlat.hit && kFlat.startedInContact && kFlat.normal == Vec3{-1.0f, 0.0f, 0.0f} && kFlat.depth == 1.0f);
+
+[[nodiscard]] Sphere movedBy(const Sphere& shape, const Vec3& step) {
+    return {shape.center + step, shape.radius};
+}
+[[nodiscard]] Capsule movedBy(const Capsule& shape, const Vec3& step) {
+    return {shape.a + step, shape.b + step, shape.radius};
+}
+[[nodiscard]] Aabb movedBy(const Aabb& shape, const Vec3& step) {
+    return translated(shape, step);
+}
+[[nodiscard]] Vec3 lowestPoint(const Sphere& shape) {
+    return shape.center - Vec3{0.0f, 0.0f, shape.radius};
+}
+[[nodiscard]] Vec3 lowestPoint(const Capsule& shape) {
+    return shape.a - Vec3{0.0f, 0.0f, shape.radius};
+}
+[[nodiscard]] Vec3 lowestPoint(const Aabb& shape) {
+    return shape.lower;
+}
+
+/// The recipe of docs/ConsumerHandoff.md: move to the first contact, slide with what is left. The
+/// depth takes back what rounding made the body sink.
+template <typename Moving, typename Obstacle>
+void moveAndSlide(Moving& body, Vec3 move, const std::vector<Obstacle>& obstacles) {
+    for (int i = 0; i < 4 && lengthSquared(move) > 1.0e-8f; ++i) {
+        SweepHit first;
+        for (const Obstacle& obstacle : obstacles) {
+            const SweepHit hit = sweep(body, move, obstacle);
+            if (hit && (!first || first.time > hit.time)) {
+                first = hit;
+            }
+        }
+        const Vec3 step = move * (first ? first.time : 1.0f);
+        body = movedBy(body, step + first.normal * first.depth);
+        if (!first) {
+            return;
+        }
+        move -= step;
+        move -= first.normal * dot(move, first.normal);
+    }
+}
+
+constexpr int kWalkTicks = kWorkDivisor == 1 ? 600 : 150;
+
+/// Dropped from `lift` above a floor at `height`, then ticks of 5 cm with gravity: the body must cover
+/// the whole distance and stay on the floor.
+template <typename Moving, typename Obstacle>
+void checkWalk(const char* label, const Moving& standing, const std::vector<Obstacle>& floor, f32 height) {
+    f64 shortest = Constants<f64>::infinity;
+    f64 worstGap = 0.0;
+    int stuckTicks = 0;
+    const Vec3 directions[] = {{5.0f, 0.0f, 0.0f}, {-3.0f, 4.0f, 0.0f}, {-1.3f, -4.8f, 0.0f}};
+    for (const f32 lift : {0.0f, 0.1f, 3.7f}) {
+        for (const Vec3& direction : directions) {
+            Moving body = movedBy(standing, Vec3{0.0f, 0.0f, height + lift});
+            const Vec3 start = lowestPoint(body);
+            for (int tick = 0; tick < kWalkTicks; ++tick) {
+                const Vec3 before = lowestPoint(body);
+                moveAndSlide(body, direction - Vec3{0.0f, 0.0f, 0.3f}, floor);
+                const Vec3 moved = lowestPoint(body) - before;
+                stuckTicks += 0.5f * length(direction) > dot(moved, direction) / length(direction) ? 1 : 0;
+            }
+            const Vec3 travel = lowestPoint(body) - start;
+            shortest = (min)(shortest, static_cast<f64>(dot(travel, direction)) / static_cast<f64>(length(direction)));
+            worstGap = (max)(worstGap, std::fabs(static_cast<f64>(lowestPoint(body).z) - static_cast<f64>(height)));
+            // And it can leave the floor.
+            for (const Obstacle& obstacle : floor) {
+                CHECK(!sweep(body, Vec3{0.0f, 0.0f, 100.0f}, obstacle).hit);
+            }
+        }
+    }
+    CHECK_EQ(stuckTicks, 0);
+    CHECK(shortest >= 0.999 * 4.97 * kWalkTicks);
+    CHECK(1.0e-3 >= worstGap);
+    std::printf("       %-26s height %6.1f: at least %.1f cm of %d, %d ticks blocked, off the floor by %.2g cm\n", label,
+                static_cast<f64>(height), shortest, 5 * kWalkTicks, stuckTicks, worstGap);
+}
+
+CYSKALYR_TEST(RestingShapesWalkAndLeave) {
+    const Sphere ball{{0.0f, 0.0f, 34.0f}, 34.0f};
+    for (const f32 height : {0.0f, 37.3f, 1234.5f}) {
+        const std::vector<Plane> plane{Plane{{0.0f, 0.0f, 1.0f}, -height}};
+        const std::vector<Aabb> slab{Aabb{{-9000.0f, -9000.0f, height - 10.0f}, {9000.0f, 9000.0f, height}}};
+        const std::vector<Triangle> triangle{
+            Triangle{{-10000.0f, -10000.0f, height}, {10000.0f, -10000.0f, height}, {0.0f, 20000.0f, height}}};
+        // Floors made of pieces side by side: a seam is not a wall.
+        std::vector<Aabb> tiles;
+        std::vector<Triangle> mesh;
+        for (int column = -11; column < 11; ++column) {
+            for (int row = -11; row < 11; ++row) {
+                const f32 x = static_cast<f32>(column) * 300.0f;
+                const f32 y = static_cast<f32>(row) * 300.0f;
+                tiles.push_back(Aabb{{x, y, height - 10.0f}, {x + 300.0f, y + 300.0f, height}});
+                mesh.push_back(Triangle{{x, y, height}, {x + 300.0f, y, height}, {x, y + 300.0f, height}});
+                mesh.push_back(Triangle{{x + 300.0f, y, height}, {x + 300.0f, y + 300.0f, height}, {x, y + 300.0f, height}});
+            }
+        }
+        checkWalk("sphere on a plane", ball, plane, height);
+        checkWalk("sphere on a box", ball, slab, height);
+        checkWalk("sphere on a triangle", ball, triangle, height);
+        checkWalk("capsule on a plane", kStanding, plane, height);
+        checkWalk("capsule on a box", kStanding, slab, height);
+        checkWalk("capsule on a triangle", kStanding, triangle, height);
+        checkWalk("box on a box", kCrate, slab, height);
+        checkWalk("capsule on tiles", kStanding, tiles, height);
+        checkWalk("capsule on a mesh", kStanding, mesh, height);
+        checkWalk("box on tiles", kCrate, tiles, height);
+    }
+}
+
+/// Walking along a wall in a corner of the room: the wall and the floor still stop the body.
+template <typename Moving> void checkRoom(const Moving& standing) {
+    const std::vector<Aabb> room{Aabb{{-5000.0f, -5000.0f, -10.0f}, {5000.0f, 5000.0f, 0.0f}},
+                                 Aabb{{200.0f, -5000.0f, 0.0f}, {220.0f, 5000.0f, 300.0f}}};
+    Moving body = standing;
+    for (int tick = 0; tick < 300; ++tick) {
+        moveAndSlide(body, Vec3{3.0f, 4.0f, -0.3f}, room);
+        for (const Aabb& piece : room) {
+            // Never deeper than rounding.
+            const SweepHit now = sweep(body, Vec3::zero(), piece);
+            CHECK(!now.hit || (now.startedInContact && 1.0e-3f >= now.depth));
+        }
+    }
+    const Vec3 travel = lowestPoint(body) - lowestPoint(standing);
+    CHECK(static_cast<f64>(travel.y) >= 1199.0 && 200.0f > travel.x && travel.x > 160.0f);
+    CHECK(1.0e-3f >= abs(travel.z));
+}
+CYSKALYR_TEST(WallsStillStopAndGuide) {
+    checkRoom(kStanding);
+    checkRoom(kCrate);
+    checkRoom(Sphere{{0.0f, 0.0f, 34.0f}, 34.0f});
+}
+
+// ---------------------------------------------------------------------------------------------------
 // Same bits on every platform
 // ---------------------------------------------------------------------------------------------------
 void addHit(Digest& digest, const SweepHit& hit) {
@@ -993,6 +1203,8 @@ void addHit(Digest& digest, const SweepHit& hit) {
         digest.add(hit.normal.x);
         digest.add(hit.normal.y);
         digest.add(hit.normal.z);
+        digest.add(u64{hit.startedInContact ? 1u : 0u});
+        digest.add(hit.depth);
     }
 }
 
@@ -1065,7 +1277,7 @@ CYSKALYR_TEST(ResultsAreTheSameEverywhere) {
     std::printf("       engine tools: %d sweep hits of %d, digest 0x%016llX\n", hits, 3000 * 11,
                 static_cast<unsigned long long>(digest.value()));
     CHECK(hits > 3000);
-    CHECK_EQ(digest.value(), u64{0x6A7F86C6B9EFA244ull}); // identical on every platform
+    CHECK_EQ(digest.value(), u64{0x310097CD28778BE5ull}); // identical on every platform
 }
 
 } // namespace

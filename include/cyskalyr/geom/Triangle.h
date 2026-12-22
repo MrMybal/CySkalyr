@@ -179,6 +179,32 @@ template <Real T>
     return distanceSquared(closestPoint(triangle, point), point);
 }
 
+namespace detail {
+
+/// Parameter in [0, 1] of the point of the line r + s * d1 nearest to the line t * d2 (0 when they
+/// are parallel): dot(n, cross(d2, r)) / lengthSquared(n) with n = cross(d1, d2). The textbook
+/// (b * f - c * e) / (a * e - b * b) is the same ratio, but for nearly parallel lines its
+/// cancellations leave only noise. Here the points it gives are then as close as rounding allows.
+template <Real T>
+[[nodiscard]] constexpr T nearestOnFirstLine(const TVec3<T>& d1, const TVec3<T>& d2, const TVec3<T>& r) noexcept {
+#if defined(__clang__)
+    const TVec3<T> n = cross(d1, d2);
+    const T numerator = dot(n, cross(d2, r));
+    const T denominator = lengthSquared(n);
+#else
+    // The same operations by components: GCC and MSVC would write the vectors to memory for the
+    // register form of cross() and wait for them.
+    const T x = d1.y * d2.z - d1.z * d2.y;
+    const T y = d1.z * d2.x - d1.x * d2.z;
+    const T z = d1.x * d2.y - d1.y * d2.x;
+    const T numerator = (x * (d2.y * r.z - d2.z * r.y) + y * (d2.z * r.x - d2.x * r.z)) + z * (d2.x * r.y - d2.y * r.x);
+    const T denominator = (x * x + y * y) + z * z;
+#endif
+    return denominator > T(0) ? saturate(numerator / denominator) : T(0);
+}
+
+} // namespace detail
+
 /// The closest points of two segments, and their parameters in [0, 1].
 template <Real T> struct SegmentPair {
     TVec3<T> pointOnFirst{};
@@ -207,8 +233,7 @@ template <Real T>
             s = saturate(-c / a);
         } else {
             const T b = dot(d1, d2);
-            const T denominator = a * e - b * b; // >= 0; 0 for parallel segments
-            s = denominator > T(0) ? saturate((b * f - c * e) / denominator) : T(0);
+            s = detail::nearestOnFirstLine(d1, d2, r);
             t = (b * s + f) / e;
             if (T(0) > t) {
                 t = T(0);

@@ -554,6 +554,67 @@ CYSKALYR_TEST(ClosestPointOnThinTriangles) {
     CHECK((closestPoint(Triangle{p, p, Vec3{1.0f, 2.0f, 13.0f}}, Vec3{4.0f, 2.0f, 8.0f}) == Vec3{1.0f, 2.0f, 8.0f}));
 }
 
+namespace {
+
+/// Segments of 1 m to 100 m that make an angle down to nothing: no pair of points is nearer than the
+/// answer by more than the rounding of the coordinates.
+template <Real T> void checkNearlyParallelSegments(u64 seed) {
+    cysokl::Pcg32 rng(seed);
+    f64 worst = 0.0;
+    f64 worstAngle = 0.0;
+    f64 worstLength = 0.0;
+    for (int i = 0; i < 120000 / kWorkDivisor; ++i) {
+        const f64 size = std::pow(10.0, randomRange(rng, 2.0, 4.0));
+        const f64 angle = i % 8 == 0 ? 0.0 : std::pow(10.0, randomRange(rng, sizeof(T) == 4 ? -8.0 : -17.0, 0.4));
+        const DVec3 along = normalize(randomVec3(rng, 1.0));
+        const DVec3 aside = normalize(cross(along, randomVec3(rng, 1.0)));
+        const DVec3 turned = along * std::cos(angle) + aside * std::sin(angle);
+        const DVec3 middle = randomVec3(rng, size);
+        const DVec3 gap = normalize(cross(along, randomVec3(rng, 1.0))) * (size * randomRange(rng, 0.0, 0.1));
+        const DVec3 other = middle + gap + along * (size * randomRange(rng, -0.6, 0.6));
+        const f64 half = (i % 2 == 0 ? 0.5 : -0.5) * size;
+        const TSegment<T> first{TVec3<T>(middle - along * (0.5 * size)), TVec3<T>(middle + along * (0.5 * size))};
+        const TSegment<T> second{TVec3<T>(other - turned * half), TVec3<T>(other + turned * half)};
+        const SegmentPair<T> pair = closestPoints(first, second);
+        const DSegment p(first);
+        const DSegment q(second);
+        // The ends of each segment against the other one, then the two lines.
+        f64 nearest = std::fmin(std::fmin(distance(closestPoint(q, p.a), p.a), distance(closestPoint(q, p.b), p.b)),
+                                std::fmin(distance(closestPoint(p, q.a), q.a), distance(closestPoint(p, q.b), q.b)));
+        const DVec3 u = p.b - p.a;
+        const DVec3 v = q.b - q.a;
+        const DVec3 normal = cross(u, v);
+        const f64 squared = lengthSquared(normal);
+        if (squared > 0.0) {
+            const f64 s = dot(cross(q.a - p.a, v), normal) / squared;
+            const f64 t = dot(cross(q.a - p.a, u), normal) / squared;
+            if (s >= 0.0 && 1.0 >= s && t >= 0.0 && 1.0 >= t) {
+                nearest = std::fmin(nearest, distance(p.pointAt(s), q.pointAt(t)));
+            }
+        }
+        const f64 excess = (distance(DVec3(pair.pointOnFirst), DVec3(pair.pointOnSecond)) - nearest) / size;
+        if (excess > worst) {
+            worst = excess;
+            worstAngle = angle;
+            worstLength = size;
+        }
+        CHECK(pair.parameterOnFirst >= T(0) && T(1) >= pair.parameterOnFirst && pair.parameterOnSecond >= T(0) &&
+              T(1) >= pair.parameterOnSecond);
+    }
+    const f64 rounding = static_cast<f64>(Constants<T>::epsilon);
+    std::printf("       closestPoints on nearly parallel segments (%s): too far by %.2g cm at most (angle %.2g, %.0f cm), "
+                "%.1f roundings\n",
+                sizeof(T) == 4 ? "f32" : "f64", worst * worstLength, worstAngle, worstLength, worst / rounding);
+    CHECK(8.0 * rounding >= worst);
+}
+
+} // namespace
+
+CYSKALYR_TEST(ClosestPointsOfNearlyParallelSegments) {
+    checkNearlyParallelSegments<f32>(0x423Cull);
+    checkNearlyParallelSegments<f64>(0x423Dull);
+}
+
 CYSKALYR_TEST(PlanesAndClosestPoints) {
     cysokl::Pcg32 rng(0x91A2Eull);
     for (int i = 0; i < 20000; ++i) {

@@ -58,6 +58,11 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   the edges and the face was rounding noise: up to 74 cm off for a triangle of 1 m. Such a triangle
   (an angle under 0.16 degree at `a`, in f32) now gets the best of its edges and of its face, and one
   whose vertices `a` and `b` are the same point no longer gives NaN. The others keep their results.
+- **B11. `closestPoints(Segment, Segment)` on nearly parallel segments** gave points too far apart, by
+  up to 5e-4 of their length in f32 (0.05 cm for 1 m, 5 cm for 100 m), and for angles up to a few
+  degrees. The error is now that of rounding (1e-7 of the length) at any angle. Capsules against
+  capsules, `closestPoints(Segment, Triangle / Aabb)` and the sweeps use it: they may move by a few
+  ulps. It costs 2 to 7 ns more.
 - **A1. Sweeps that start in contact with a flat face went through it** (found by the new tests, not
   in the audit). When rounding left the shape a hair outside by its distance and a hair inside by
   the plane of the face, the entry got a tiny negative time and was dropped: 5 % of the spheres

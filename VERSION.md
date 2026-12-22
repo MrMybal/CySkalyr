@@ -66,6 +66,11 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
 - **B10. `inCone` for narrow cones.** In f32 the directions fell on a few rings (none but the axis for
   a half angle of 0.01 degree, 27 for 0.1 degree): they now fill the cone, with the same number of
   random draws. All its results move by a few ulps, more for the narrow cones.
+- **B12. Two extreme inputs.** `intersect(Ray, Aabb / Obb)` and `intersect(Segment, Aabb)` gave a hit
+  with NaN for a direction component below 3e-39 (f32) and an origin on a face: such a ray is
+  parallel to the face, as for `RaySlabs`. `decompose` lost the mirror of a matrix whose scales
+  multiply to less than 1e-45, or more than 3e38 (f32), within the magnitudes it accepts. Every other
+  result keeps its bits. `raySlabs` accepts such a direction in a constant expression too.
 - **A1. Sweeps that start in contact with a flat face went through it** (found by the new tests, not
   in the audit). When rounding left the shape a hair outside by its distance and a hair inside by
   the plane of the face, the entry got a tiny negative time and was dropped: 5 % of the spheres

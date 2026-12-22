@@ -354,6 +354,38 @@ CYSKALYR_TEST(DecompositionIsTotal) {
     CHECK(nothing.transform.rotation == Quat::identity() && nothing.transform.scale == Vec3::zero());
 }
 
+/// The mirror of a matrix does not depend on its magnitude, within the range decompose() announces:
+/// the square root of the range of the type.
+template <Real T> void checkMirrorAtEveryScale(u64 seed, f64 decades) {
+    cysokl::Pcg32 rng(seed);
+    int wrong = 0;
+    int mirrors = 0;
+    for (int i = 0; i < 20000 / kWorkDivisor; ++i) {
+        const f64 magnitude = std::pow(10.0, randomRange(rng, -decades, decades));
+        const DVec3 shape{randomRange(rng, 0.5, 4.0), randomRange(rng, 0.5, 4.0), randomRange(rng, 0.5, 4.0)};
+        const u32 signs = rng.nextU32();
+        const DVec3 scale = shape * magnitude * DVec3{(signs & 1u) != 0 ? 1.0 : -1.0, (signs & 2u) != 0 ? 1.0 : -1.0,
+                                                      (signs & 4u) != 0 ? 1.0 : -1.0};
+        const bool mirrored = ((signs ^ (signs >> 1) ^ (signs >> 2)) & 1u) == 0;
+        const TMat3<T> matrix = TMat3<T>::fromQuat(TQuat<T>(randomRotation(rng))) * TMat3<T>::fromScale(TVec3<T>(scale));
+        const TDecomposition<T> result = decompose(matrix);
+        wrong += result.mirrored != mirrored ? 1 : 0;
+        mirrors += mirrored ? 1 : 0;
+        CHECK(isNormalized(result.transform.rotation));
+        CHECK(1.0e-5 * magnitude >= maxAbsDifference(TMat3x4<T>::fromMat3(result.transform.toMat3x4().linear(), {}),
+                                                     TMat3x4<T>::fromMat3(matrix, {})));
+    }
+    std::printf("       mirrors from 1e-%g to 1e%g (%s): %d wrong of %d\n", decades, decades,
+                sizeof(T) == 4 ? "f32" : "f64", wrong, mirrors);
+    CHECK_EQ(wrong, 0);
+}
+
+CYSKALYR_TEST(DecompositionFindsTheMirrorAtEveryScale) {
+    checkMirrorAtEveryScale<f32>(0x4240ull, 17.5);
+    checkMirrorAtEveryScale<f64>(0x4241ull, 150.0);
+    static_assert(decompose(Mat3::fromScale(Vec3{1.0e-16f, -1.0e-16f, 1.0e-16f})).mirrored);
+}
+
 CYSKALYR_TEST(DecompositionReportsShear) {
     cysokl::Pcg32 rng(714);
     int sheared = 0;
@@ -1203,6 +1235,57 @@ CYSKALYR_TEST(WallsStillStopAndGuide) {
                                     distanceSquared(DSegment{triangle.b, triangle.c}, point)),
                               distanceSquared(DSegment{triangle.c, triangle.a}, point));
     return std::sqrt(squared);
+}
+
+/// Rays that start in the plane of a face, or next to it, with components too small to be inverted:
+/// they are parallel to that face, as for the prepared rays.
+template <Real T> void checkRaysAlongFaces(u64 seed) {
+    cysokl::Pcg32 rng(seed);
+    const TAabb<T> box{TVec3<T>{T(-1), T(-2), T(-3)}, TVec3<T>{T(4), T(5), T(6)}};
+    const TObb<T> turned{box.center(), box.extents(), TQuat<T>::identity()};
+    const T smallest = std::numeric_limits<T>::denorm_min();
+    const T tiny[] = {T(0), -T(0), smallest, -smallest, smallest * T(4096), smallest * T(-4096),
+                      Constants<T>::minPositive * T(0.125), Constants<T>::minPositive * T(-0.125)};
+    int hits = 0;
+    int notNumbers = 0;
+    for (int i = 0; i < 40000 / kWorkDivisor; ++i) {
+        TVec3<T> direction;
+        TVec3<T> origin;
+        const usize main = rng.nextU32() % 3u;
+        for (usize axis = 0; axis < 3; ++axis) {
+            const T step = static_cast<T>(static_cast<int>(rng.nextU32() % 5u) - 2) * T(0.5);
+            direction[axis] = tiny[rng.nextU32() % 8u];
+            const u32 place = rng.nextU32() % 4u;
+            origin[axis] = place == 0 ? box.lower[axis] : (place == 1 ? box.upper[axis] : (place == 2 ? T(1) : box.upper[axis] + step));
+        }
+        direction[main] = (rng.nextU32() & 1u) != 0 ? T(1) : T(-1);
+        const TRay<T> ray{origin, direction};
+        const TRayInterval<T> answer = intersect(ray, box);
+        const TRayInterval<T> prepared = intersect(raySlabs(ray), box);
+        notNumbers += isNaN(answer.entry) || isNaN(answer.exit) ? 1 : 0;
+        CHECK(answer.hit == prepared.hit && answer.entry == prepared.entry && answer.exit == prepared.exit);
+        const TRayInterval<T> oriented = intersect(ray, turned);
+        notNumbers += isNaN(oriented.entry) || isNaN(oriented.exit) ? 1 : 0;
+        const TSegment<T> segment{origin, origin + direction * T(32)};
+        const TRayInterval<T> part = intersect(segment, box);
+        notNumbers += isNaN(part.entry) || isNaN(part.exit) ? 1 : 0;
+        CHECK(part.hit == answer.hit);
+        hits += answer.hit ? 1 : 0;
+    }
+    std::printf("       rays along the faces of a box (%s): %d hits, %d NaN\n", sizeof(T) == 4 ? "f32" : "f64", hits, notNumbers);
+    CHECK_EQ(notNumbers, 0);
+    CHECK(hits > 200);
+}
+
+CYSKALYR_TEST(RaysAlongTheFacesOfABox) {
+    checkRaysAlongFaces<f32>(0x4242ull);
+    checkRaysAlongFaces<f64>(0x4243ull);
+    // The case of the audit, at compile time and at run time.
+    constexpr Aabb box{Vec3{5.0f, 0.0f, -1.0f}, Vec3{9.0f, 2.0f, 1.0f}};
+    constexpr RayInterval atCompileTime = intersect(Ray{Vec3::zero(), Vec3{1.0f, 1.0e-40f, 0.0f}}, box);
+    static_assert(atCompileTime.hit && atCompileTime.entry == 5.0f && atCompileTime.exit == 9.0f);
+    const RayInterval atRunTime = intersect(Ray{Vec3::zero(), Vec3{1.0f, opaque(1.0e-40f), 0.0f}}, box);
+    CHECK(atRunTime.hit && atRunTime.entry == 5.0f && atRunTime.exit == 9.0f);
 }
 
 /// f32 rays against flat shapes around the origin, each answer against the f64 one for the same

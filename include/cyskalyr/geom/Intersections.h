@@ -136,15 +136,15 @@ template <Real T>
     T exit = Constants<T>::infinity;
     for (usize axis = 0; axis < 3; ++axis) {
         const T o = origin[axis];
-        const T d = direction[axis];
-        if (d == T(0)) {
-            // Parallel to this pair of faces: inside the slab or never.
+        const T inverse = inverseOrInfinity(direction[axis]);
+        if (isInf(inverse)) {
+            // Parallel to this pair of faces, or so nearly that the ray never crosses the slab (and
+            // 0 * infinity is NaN for an origin on a face): inside or never.
             if (!(o >= lower[axis] && upper[axis] >= o)) {
                 return {};
             }
             continue;
         }
-        const T inverse = T(1) / d;
         T nearer = (lower[axis] - o) * inverse;
         T farther = (upper[axis] - o) * inverse;
         if (nearer > farther) {

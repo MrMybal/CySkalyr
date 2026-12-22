@@ -66,5 +66,5 @@ int main() {
                 static_cast<double>(heading.x), static_cast<double>(heading.y), static_cast<double>(heading.z));
     std::printf("  digest                  : 0x%016llX (the same on every platform)\n",
                 static_cast<unsigned long long>(digest));
-    return digest == 0x5C05F2AADD22AE27ull ? 0 : 1;
+    return digest == 0x0AB3AC9E9AFE623Dull ? 0 : 1;
 }

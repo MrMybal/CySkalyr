@@ -54,6 +54,10 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   transformed point. `transformed` keeps its bits; its documentation now says that a point on the
   border may be a few ulps outside. `Sphere::fromAabb` contains the corners of the box by the test
   of `contains()`: its radius grows by a few ulps where one was outside.
+- **B9. `closestPoint(Triangle, point)` on a flat triangle.** With aligned vertices the choice between
+  the edges and the face was rounding noise: up to 74 cm off for a triangle of 1 m. Such a triangle
+  (an angle under 0.16 degree at `a`, in f32) now gets the best of its edges and of its face, and one
+  whose vertices `a` and `b` are the same point no longer gives NaN. The others keep their results.
 - **A1. Sweeps that start in contact with a flat face went through it** (found by the new tests, not
   in the audit). When rounding left the shape a hair outside by its distance and a hair inside by
   the plane of the face, the entry got a tiny negative time and was dropped: 5 % of the spheres

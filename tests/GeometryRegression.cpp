@@ -473,6 +473,87 @@ CYSKALYR_TEST(SphereOperations) {
 // ===================================================================================================
 // Planes, segments, triangles
 // ===================================================================================================
+namespace {
+
+/// The nearest point of a triangle, flat ones included: the best of its three edges and of the
+/// foot of the point on its face, all of them points of the triangle.
+DVec3 referenceClosestPoint(const DTriangle& triangle, const DVec3& point) {
+    const DVec3 corners[] = {triangle.a, triangle.b, triangle.c};
+    DVec3 best = triangle.a;
+    const auto consider = [&](const DVec3& candidate) {
+        if (lengthSquared(best - point) > lengthSquared(candidate - point)) {
+            best = candidate;
+        }
+    };
+    for (int i = 0; i < 3; ++i) {
+        const DVec3 from = corners[i];
+        const DVec3 along = corners[(i + 1) % 3] - from;
+        const f64 squared = dot(along, along);
+        consider(from + along * (squared > 0.0 ? std::fmin(std::fmax(dot(point - from, along) / squared, 0.0), 1.0) : 0.0));
+    }
+    const DVec3 normal = cross(triangle.b - triangle.a, triangle.c - triangle.a);
+    const f64 weights[] = {dot(normal, cross(triangle.b - point, triangle.c - point)),
+                           dot(normal, cross(triangle.c - point, triangle.a - point)),
+                           dot(normal, cross(triangle.a - point, triangle.b - point))};
+    if (weights[0] > 0.0 && weights[1] > 0.0 && weights[2] > 0.0) {
+        const f64 sum = weights[0] + weights[1] + weights[2];
+        consider(triangle.a + (triangle.b - triangle.a) * (weights[1] / sum) + (triangle.c - triangle.a) * (weights[2] / sum));
+    }
+    return best;
+}
+
+/// Triangles of 1 m, from aligned vertices to regular ones: the answer is a point of the triangle,
+/// and none is nearer, within half the square root of the precision of the type.
+template <Real T> void checkThinTriangles(u64 seed) {
+    cysokl::Pcg32 rng(seed);
+    const f64 tolerance = 100.0 * 0.5 * std::sqrt(static_cast<f64>(Constants<T>::epsilon));
+    f64 worst = 0.0;
+    f64 worstRatio = 0.0;
+    int notNumbers = 0;
+    for (int i = 0; i < 120000 / kWorkDivisor; ++i) {
+        const DVec3 along = normalize(randomVec3(rng, 1.0));
+        const DVec3 aside = normalize(cross(along, randomVec3(rng, 1.0)));
+        const DVec3 middle = i % 2 == 0 ? DVec3::zero() : randomVec3(rng, 100.0);
+        const f64 ratio = i % 4 == 0 ? 0.0 : std::pow(10.0, randomRange(rng, sizeof(T) == 4 ? -8.0 : -17.0, 0.0));
+        DVec3 corners[] = {middle - along * 50.0, middle + along * 50.0,
+                           middle + along * randomRange(rng, -60.0, 60.0) + aside * (100.0 * ratio)};
+        const DVec3 swap = corners[i % 3];
+        corners[i % 3] = corners[2];
+        corners[2] = swap;
+        const TTriangle<T> triangle{TVec3<T>(corners[0]), TVec3<T>(corners[1]), TVec3<T>(corners[2])};
+        const f64 reach = std::pow(10.0, randomRange(rng, -1.0, 2.0));
+        const TVec3<T> point(middle + along * randomRange(rng, -60.0, 60.0) + randomVec3(rng, reach));
+        const TVec3<T> nearest = closestPoint(triangle, point);
+        if (isNaN(nearest)) {
+            ++notNumbers;
+            continue;
+        }
+        const DTriangle exact(triangle);
+        const DVec3 answer(nearest);
+        const f64 excess = distance(answer, DVec3(point)) - distance(referenceClosestPoint(exact, DVec3(point)), DVec3(point));
+        const f64 error = (max)(excess, distance(referenceClosestPoint(exact, answer), answer));
+        if (error > worst) {
+            worst = error;
+            worstRatio = ratio;
+        }
+    }
+    std::printf("       closestPoint on thin triangles of 100 cm (%s): off by %.2g cm at most (height %.1g cm), %d NaN\n",
+                sizeof(T) == 4 ? "f32" : "f64", worst, 100.0 * worstRatio, notNumbers);
+    CHECK_EQ(notNumbers, 0);
+    CHECK(tolerance >= worst);
+}
+
+} // namespace
+
+CYSKALYR_TEST(ClosestPointOnThinTriangles) {
+    checkThinTriangles<f32>(0x423Aull);
+    checkThinTriangles<f64>(0x423Bull);
+    // Three equal vertices, or two.
+    const Vec3 p{1.0f, 2.0f, 3.0f};
+    CHECK(closestPoint(Triangle{p, p, p}, Vec3{9.0f, -1.0f, 4.0f}) == p);
+    CHECK((closestPoint(Triangle{p, p, Vec3{1.0f, 2.0f, 13.0f}}, Vec3{4.0f, 2.0f, 8.0f}) == Vec3{1.0f, 2.0f, 8.0f}));
+}
+
 CYSKALYR_TEST(PlanesAndClosestPoints) {
     cysokl::Pcg32 rng(0x91A2Eull);
     for (int i = 0; i < 20000; ++i) {

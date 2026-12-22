@@ -9,7 +9,8 @@ a breaking change.
 ## Unreleased — corrections of the audit of 2026-12-22
 
 **Results change** in the functions listed here, so the next version is 0.13.0. No signature
-changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file format is involved.
+changes; `SweepHit` gains two fields (B2); `transformedBounds` (B8) and `clampFinite` are new.
+Nothing to rebuild on disk: no file format is involved.
 
 - **B1. Rays and sweeps against round shapes, from far away.** `intersect(Ray, Sphere)`,
   `intersect(Ray, Capsule)` and every sweep of a sphere or a capsule decided on `b * b - c`, the
@@ -79,6 +80,9 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   results move by a few ulps, and the error on a triangle 1 km away goes from 0.1 to 0.02 cm.
   `closestPoint(Triangle, point)` above the face is now the projection along the normal: the
   direction to a triangle of 200 m no longer tilts by its rounding.
+- **New: `clampFinite(value, low, high, fallback)`** (`core/Scalar.h`), for a value that comes from
+  outside: NaN gives `fallback`, an infinity the nearer bound, also in a file compiled with fast
+  math. `std::clamp` lets NaN through.
 
 ## 0.12.1 — dependency update
 

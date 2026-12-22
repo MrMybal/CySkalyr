@@ -279,6 +279,45 @@ CYSKALYR_TEST(SqrtIsCorrectlyRoundedOnBothPaths) {
 // ===================================================================================================
 // f32 accuracy: strided sweep of every bit pattern
 // ===================================================================================================
+template <Real T> void checkClampFinite(u64 seed) {
+    using Bits = detail::FloatBits<T>;
+    cysokl::Pcg32 rng(seed);
+    int notNumbers = 0;
+    int infinities = 0;
+    for (int i = 0; i < 1000000 / kWorkDivisor; ++i) {
+        // Any bits at all, with one value in four among the NaN and the infinities.
+        const u64 high = rng.nextU32();
+        const u64 low = rng.nextU32();
+        typename Bits::UInt bits = static_cast<typename Bits::UInt>((high << 32) | low);
+        if (i % 4 == 0) {
+            bits |= Bits::kExponentMask;
+            bits = i % 8 == 0 ? static_cast<typename Bits::UInt>(bits & (Bits::kExponentMask | Bits::kSignMask)) : bits;
+        }
+        const T value = opaque(detail::fromBits<T>(bits));
+        const T lower = static_cast<T>(-1.5);
+        const T upper = static_cast<T>(40.0);
+        const T fallback = static_cast<T>(3.25);
+        const T result = clampFinite(value, lower, upper, fallback);
+        CHECK(result >= lower && upper >= result);
+        if (std::isnan(value)) {
+            ++notNumbers;
+            CHECK(result == fallback);
+        } else {
+            infinities += std::isinf(value) ? 1 : 0;
+            CHECK(result == std::fmin(std::fmax(value, lower), upper));
+            CHECK(sameBits(result, clamp(value, lower, upper)));
+        }
+    }
+    CHECK(notNumbers > 1000 && infinities > 1000);
+    // Both signs of zero are kept, and a range may be a single value.
+    CHECK(signBit(clampFinite(opaque(-T(0)), T(-1), T(1), T(0))) && !signBit(clampFinite(opaque(T(0)), T(-1), T(1), T(0))));
+    CHECK(clampFinite(opaque(T(9)), T(2), T(2), T(7)) == T(2));
+}
+CYSKALYR_TEST(ClampFiniteAlwaysGivesANumber) {
+    checkClampFinite<f32>(0x4244ull);
+    checkClampFinite<f64>(0x4245ull);
+}
+
 CYSKALYR_TEST(F32TrigonometryWithinHalfUlp) {
     UlpStats sinStats, cosStats, tanStats;
     int inconsistent = 0;

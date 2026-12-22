@@ -91,6 +91,11 @@ static_assert((min)(kNaNF, 1.0f) == 1.0f && isNaN((min)(1.0f, kNaNF)));
 static_assert(clamp(5, 0, 3) == 3 && clamp(-1.0f, 0.0f, 1.0f) == 0.0f && clamp(0.25, 0.0, 1.0) == 0.25);
 static_assert(saturate(1.5f) == 1.0f && saturate(-0.5) == 0.0 && saturate(0.75f) == 0.75f);
 static_assert(square(3) == 9 && cube(-2.0f) == -8.0f);
+// clampFinite: a finite result whatever the value is.
+static_assert(clampFinite(0.25, 0.0, 1.0, 0.5) == 0.25 && clampFinite(-3.0f, -1.0f, 2.0f, 0.0f) == -1.0f &&
+              clampFinite(7.0f, -1.0f, 2.0f, 0.0f) == 2.0f);
+static_assert(clampFinite(kNaNF, -1.0f, 2.0f, 0.5f) == 0.5f && clampFinite(-kNaND, 0.0, 1.0, 0.75) == 0.75 &&
+              clampFinite(kInfF, -1.0f, 2.0f, 0.0f) == 2.0f && clampFinite(-kInfF, -1.0f, 2.0f, 0.0f) == -1.0f);
 
 // NaN at compile time. These guard the "> and >= only" rule of the headers: MSVC's constant
 // evaluator returns true for < and <= when an operand is NaN.

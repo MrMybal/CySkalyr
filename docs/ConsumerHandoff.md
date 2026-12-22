@@ -598,7 +598,7 @@ defect; each is a place where a home-made helper was more lenient, or simply dif
 | `normalize(v)` | asserts on a zero or NaN vector; divides by zero in release | `normalizeOr` wherever zero can happen |
 | `normalizeOr(v, fallback)` | falls back only when the squared length is below the smallest normal number (about 1e-38), infinite or NaN | pass your tolerance: `normalizeOr(v, fallback, 1.0e-6f)` |
 | `Aabb{}` | the empty box is `lower = +infinity`, `upper = -infinity` (the neutral element of `expand` and `merge`), not a box of size zero at the origin | test `isEmpty()` before `center()`, `extents()` or `size()`: they are NaN or negative on an empty box |
-| `clamp(NaN, low, high)` | returns `low`; `min(a, b)` and `max(a, b)` return `b` when either is NaN | check what the old helper returned if NaN can reach it |
+| `clamp(NaN, low, high)` | returns `low`; `min(a, b)` and `max(a, b)` return `b` when either is NaN | check what the old helper returned if NaN can reach it. For a value that comes from outside (network, file, setting), `clampFinite(value, low, high, fallback)`: always a finite result, where `std::clamp` lets NaN through |
 | `wrapAngle(angle)` | wraps into `(-pi, pi]`: `wrapAngle(-pi)` is `+pi` | compare angles through `deltaAngle`, not with `==` |
 | `orthonormalBasis(n)` | jumps across `n.z == 0` | `stableOrthonormalBasis` for contact tangents |
 | `cullSpheresAndCones`, `cullSpheres` | read separate arrays (`ConstSphereSoa`) or records of four floats (`ConstFloat4Records`, since 0.8) | bounds in a GPU layout: pass them as records, do not copy them |

@@ -486,7 +486,7 @@ CYSKALYR_TEST(SectorsTileTheWorld) {
               kDefaultSectorSize > exactLocal.y && exactLocal.z >= 0.0 && kDefaultSectorSize > exactLocal.z);
         CHECK(containsHalfOpen(DAabb{origin, origin + DVec3{kDefaultSectorSize, kDefaultSectorSize, kDefaultSectorSize}}, world));
         const Vec3 local = localInSector(world, sector);
-        CHECK(local == Vec3(exactLocal));
+        CHECK(local == (min)(Vec3(exactLocal), Vec3(nextDown(65536.0f))));
         // Back to the world: within the f32 rounding of a local position (2^16 * 2^-24 cm).
         CHECK(0.01 >= distance(worldFromSector(sector, local), world));
         // Seen from the neighbour, the same point is one sector further.
@@ -502,6 +502,42 @@ CYSKALYR_TEST(SectorsTileTheWorld) {
         const f64 slack = 1.0e-9 * (scale + size);
         CHECK(oddLocal.x >= -slack && size + slack > oddLocal.x && oddLocal.z >= -slack && size + slack > oddLocal.z);
     }
+}
+
+CYSKALYR_TEST(LocalPositionsStayInTheirSector) {
+    // Positions a hair below and on the faces of the sectors, of any size: the local position is in
+    // [0, size) on each axis, so that an index of cell made from it is in its table.
+    static_assert(localInSector(DVec3{65535.999, -1.0e-6, -1.0e-300}, SectorCoord{0, -1, -1}) == Vec3(65535.996f));
+    static_assert(localInSector(DVec3{65536.0, 65535.999, 0.0}, SectorCoord{0, -1, 1}) ==
+                  Vec3{65536.0f, 131072.0f, -65536.0f}); // seen from other sectors: as it is
+    cysokl::Pcg32 rng(0x4237ull);
+    int raised = 0;
+    int below = 0;
+    f64 worst = 0.0;
+    for (int i = 0; i < 60000; ++i) {
+        const f64 size = i % 3 == 0 ? kDefaultSectorSize
+                                    : (i % 3 == 1 ? static_cast<f64>(1 + rng.nextU32() % 5000u) * 0.1 : randomRange(rng, 1.0, 5.0e5));
+        DVec3 world;
+        for (usize axis = 0; axis < 3; ++axis) {
+            const f64 face = static_cast<f64>(static_cast<i64>(rng.nextU32() % 2001u) - 1000) * size;
+            world[axis] = face - (rng.nextDouble() > 0.3 ? size * std::pow(10.0, randomRange(rng, -20.0, 0.0)) : 0.0);
+        }
+        const SectorCoord sector = sectorOf(world, size);
+        const Vec3 local = localInSector(world, sector, size);
+        const DVec3 exact = world - sectorOrigin(sector, size);
+        for (usize axis = 0; axis < 3; ++axis) {
+            CHECK(local[axis] >= 0.0f && size > static_cast<f64>(local[axis]));
+            raised += static_cast<f64>(static_cast<f32>(exact[axis])) >= size ? 1 : 0;
+            below += 0.0 > exact[axis] ? 1 : 0;
+            worst = (max)(worst, std::fabs(static_cast<f64>(local[axis]) - exact[axis]) / size);
+        }
+        // From the next sector the same point is where the shift says, however it was rounded.
+        const Vec3 fromNext = localInSector(world, sector + SectorCoord{1, 1, 1}, size);
+        CHECK(0.0f >= maxComponent(fromNext));
+    }
+    std::printf("       sectors: %d of 180000 coordinates round up to the size, %d fall below 0; local off by %.2g of the size\n",
+                raised, below, worst);
+    CHECK(raised > 1000 && 1.3e-7 >= worst);
 }
 
 namespace {

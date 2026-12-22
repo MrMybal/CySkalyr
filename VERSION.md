@@ -45,6 +45,10 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   returned an arbitrary half turn, and up to 0.02 radian it used a cosine without digits: the turned
   vector missed its target by up to 0.23 degree. It is now exact to rounding everywhere. The results
   change only below a cosine of -0.9.
+- **B7. `localInSector` stays below the size of the sector.** The rounding to f32 could give the size
+  itself (65536 for x = 65535.999 or -1e-6), one cell too far for an index: the result is now the
+  largest f32 below the size, for any sector size, when the sector is the one that contains the
+  point. From another sector nothing changes.
 - **A1. Sweeps that start in contact with a flat face went through it** (found by the new tests, not
   in the audit). When rounding left the shape a hair outside by its distance and a hair inside by
   the plane of the face, the entry got a tiny negative time and was dropped: 5 % of the spheres

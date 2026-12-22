@@ -25,6 +25,10 @@ Un vecteur nul nécessite `normalizeOr` ; la création d’un quaternion par axe
 normalisé. Une `Aabb` vide n’a pas de centre utile. Un mélange radians/degrés ou l’inversion
 des arguments de `at(row, column)` peut compiler tout en produisant un résultat erroné.
 
+Une valeur venue de l’extérieur (message réseau, fichier, réglage) peut être NaN ou infinie, et
+`std::clamp` laisse passer NaN. `clampFinite(value, low, high, fallback)` rend toujours un résultat
+fini : `fallback` pour NaN, la borne la plus proche pour un infini.
+
 Si des relectures divergent, examinez les options flottantes de chaque module et évitez de
 mélanger Exact, Fused et `fast::`. En cas de tremblements loin de l’origine, conservez les
 positions mondiales en f64 et soustrayez l’origine avant la conversion f32. Consultez le

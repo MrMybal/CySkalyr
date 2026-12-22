@@ -40,7 +40,8 @@ if (needsRebase(cameraWorldPosition, origin)) {
 La grille par défaut mesure 65 536 cm, soit 655,36 m. Une grille en puissance de deux conserve
 des déplacements d’origine exactement représentables. Rebasez ensemble les valeurs relatives
 en cache ; ne soustrayez pas une nouvelle origine à des valeurs déjà relatives à l’ancienne.
-Les secteurs utilisent des coordonnées entières 64 bits et incluent leurs faces inférieures.
+Les secteurs utilisent des coordonnées entières 64 bits et incluent leurs faces inférieures ; la
+position locale dans le secteur qui contient le point reste toujours inférieure à sa taille.
 Fournissez la même taille de secteur à tous les systèmes concernés.
 
 ## Corps ou grand repère ? {#frames}

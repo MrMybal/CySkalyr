@@ -18,7 +18,9 @@ neutre d’une expansion, pas une boîte de taille nulle. Testez `isEmpty()` ava
 Utilisez `transformed` pour borner les formes transformées. Les bornes rigides mondiales sont
 conservatrices et incluent une petite expansion liée aux erreurs arithmétiques ; ne la retirez
 pas pour retrouver une boîte serrée calculée à la main. Les [bornes relatives](doc:large-worlds#precision)
-arrondissent aussi vers l’extérieur.
+arrondissent aussi vers l’extérieur. Pour une transformation ordinaire, `transformed` arrondit au plus
+proche et peut laisser un coin dépasser de quelques ulps ; `transformedBounds` contient tous les points
+transformés, pour les boîtes d’un arbre ou une élimination par visibilité.
 
 ## Rayons et visibilité {#rays}
 

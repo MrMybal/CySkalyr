@@ -17,7 +17,9 @@ value for expansion, not a zero-size box. Test `isEmpty()` before asking for cen
 
 Use `transformed` to bound transformed shapes. World rigid bounds are conservative and include
 a small expansion for arithmetic error; do not remove it to reproduce a hand-written tight box.
-[Camera-relative bounds](doc:large-worlds#precision) also round outward.
+[Camera-relative bounds](doc:large-worlds#precision) also round outward. For an ordinary transform,
+`transformed` is rounded to nearest and may leave a corner a few ulps outside; `transformedBounds`
+contains every transformed point, for the boxes of a tree or a culling test.
 
 ## Rays and visibility {#rays}
 

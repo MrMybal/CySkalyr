@@ -25,6 +25,10 @@ Zero-vector normalization needs `normalizeOr`; unit-axis quaternion construction
 normalized axis. An empty `Aabb` has no useful centre. A radians/degrees mix or transposed
 `at(row, column)` arguments can compile correctly and still produce a wrong result.
 
+A value that comes from outside (network message, file, setting) may be NaN or infinite, and
+`std::clamp` lets NaN through. `clampFinite(value, low, high, fallback)` always gives a finite
+result: `fallback` for NaN, the nearer bound for an infinity.
+
 For divergent replay results, inspect floating-point flags in every calling module and avoid
 mixing Exact, Fused and `fast::` paths. For jitter far from the origin, keep f64 world positions
 and subtract the origin before conversion to f32. See [determinism](doc:determinism) and

@@ -59,13 +59,13 @@ install + consumer step.
 | `cyskalyr_scalar_math_regression` | 0 | `sqrt` on both paths against the C library (bit for bit); accuracy in ulps of every f32 function over a strided sweep of all 2^32 bit patterns; accuracy of every f64 function against `long double` (Linux) or the C library (Windows); 5 258 exact mpmath vectors; special values against the C library for all pairs of 34 special inputs; exact `pow` cases; compile-time results equal run-time results; cross-platform digests **Jalon 9:** `cbrt` over the same f32 sweep and over 2 000 000 f64 values of every exponent (subnormal numbers included) against `long double`, 494 exact vectors, perfect cubes at every scale, oddness, monotonicity **Jalon 10:** `exp2`, `log2`, `log10`, `log1p`, `tanh` over the f32 sweep and over 2 000 000 f64 values against `long double`, 2 417 exact vectors, every power of two and of ten exact; `ldexp` and `frexp` against a reference built from the integer mantissa (not the C library, whose `ldexp` is wrong on subnormal results under MSVC) **Jalon 11:** the seventeen functions of `cyskalyr::fast` within 8 representable values of the exact ones on 60 000 arguments each, same special values, and equal to the exact ones in constant expressions; (Jalon 13) `truncToI64` / `floorToI64` / `ceilToI64` / `roundToI64` and the i32 forms against the C library: f32 sweep, f64 integers and halves at every scale |
 | `cyskalyr_simd_layer_regression` | 1 | every operation of `simd/Float4.h` against the same operation written lane by lane (300 000 random lane sets with special values): arithmetic, `sqrt`, `min` / `max` semantics (NaN, signed zeros), comparisons and masks, `select`, swizzles and shuffles, fixed-order horizontal sums, `dot3` / `dot4` / `cross3`, `mulAdd` without fusion; `load3` / `store3` / `load2` / `store2` on exact-size heap blocks (ASan) |
 | `cyskalyr_linear_algebra_regression` | 1 | layout contracts and every vector operation at compile time (`static_assert`, frame handedness included); **Vec4 at run time (SIMD) equals the compile-time results** on 96 generated cases per operation, and equals scalar reference formulas on 200 000 random inputs with special values; dot / cross identities, normalisation accuracy, `normalizeOr` degenerate cases, geometry helpers, i32 and f64 vectors, hashing (`HashMap<IVec3, int>`), stable type names |
-| `cyskalyr_rotation_and_matrix_regression` | 2 | conventions at compile time (sense of rotation, `a * b` applies `b` first, column vectors, Rotator signs and order, exact cardinal angles, layouts); **f32 run-time results (SIMD) equal the compile-time results** for 21 operations on 48 generated cases, and equal the documented scalar formulas on 100 000 random inputs; quaternion algebra against matrices, every branch of matrix -> quaternion, axis-angle and shortest-arc, slerp / nlerp (constant speed, shortest path), Rotator against its definition and against Unreal's closed form, gimbal lock, `sinCosDegrees`, matrix inverses (general, affine, rigid) and singular-matrix reporting, Transform composition against matrices, f64 world transforms 10 million km from the origin; (Jalon 15) rigid transforms: the bits of a `Transform` of scale one in f32, the matrices in f64, `relativeTo` far from the origin |
+| `cyskalyr_rotation_and_matrix_regression` | 2 | conventions at compile time (sense of rotation, `a * b` applies `b` first, column vectors, Rotator signs and order, exact cardinal angles, layouts); **f32 run-time results (SIMD) equal the compile-time results** for 21 operations on 48 generated cases, and equal the documented scalar formulas on 100 000 random inputs; quaternion algebra against matrices, every branch of matrix -> quaternion, axis-angle and shortest-arc, slerp / nlerp (constant speed, shortest path), Rotator against its definition and against Unreal's closed form, gimbal lock, `sinCosDegrees`, matrix inverses (general, affine, rigid) and singular-matrix reporting, Transform composition against matrices, f64 world transforms 10 million km from the origin; (Jalon 15) rigid transforms: the bits of a `Transform` of scale one in f32, the matrices in f64, `relativeTo` far from the origin; (audit of 2026-12-22) `relativeTo` under stretched parents, `slerp` in f64 on angles down to 1e-14, `toRotator` up to the poles and at every half turn, `fromTo` up to the opposite vector |
 | `cyskalyr_conventions_regression` | 2 | `lookBasis` / `lookRotation` / `lookAt` / `viewMatrix` (view space is the camera frame), reversed-depth perspective with and without far plane (depth 1 on the near plane, `near / distance` beyond, field-of-view edges on the screen edges, `ClipSpaceY`), orthographic, depth precision at 10 km; frames glTF / Unity / Blender: axis mapping, handedness, units, and "converting commutes with rotating / transforming" |
 | `cyskalyr_geometry_regression` | 3 | shapes at compile time (layouts, empty box as the neutral element, plane winding, exact ray casts); `Aabb` / `Sphere` operations against brute force on random points, `Sphere::fromPoints` always containing its points (radius measured against the optimum); closest points (plane, segment, ray, triangle, pair of segments) against sampled candidates and independent constructions; **oriented boxes: the 15 separating axes against an independent reference** (an edge of one box meets the other, evaluated on slightly grown and shrunk boxes: 20 000 random pairs); ray casts against plane / sphere / box / oriented box / triangle checked by re-evaluating the hit point, degenerate rays (parallel to a face, origin inside, grazing); frustum planes extracted from reversed-depth projections (finite and infinite far plane, both `ClipSpaceY`), against the clip-space definition on random points |
 | `cyskalyr_lwc_regression` | 3 | world f64 to camera f32: error of at most 0.5 ulp of the relative vector at 1e12 cm and beyond, against up to 984 m when the subtraction is done in f32; camera-relative matrices and transforms; **bounds rounded outward** (the f32 box / sphere contains the f64 one, checked exactly); floating origin: exact shifts with power-of-two cells, rebasing without drift, resolution helpers; (Jalon 15) world poses of rigid bodies: the f32 path against the f64 one, the same bits wherever the pair is in the world, world bounds that contain every transformed point; (Jalon 16) world bounds turned in f32 that still contain every point, poses in a frame with f64 translations there and back 10 000 km from its centre, `normalizedOr` |
-| `cyskalyr_engine_tools_regression` | 7 | pixels, `worldToScreen`, `screenToWorld` and `screenRay` on the three projections and both clip-space Y directions (round trips, orientation, ray origin on the near plane, back to f64 world space); `decompose` / `tryDecompose` (rebuilt matrix, mirrors, zero scales, shear, non-finite input); `closestPoints(segment, triangle | box)` against a minimisation; the ten sphere and capsule sweeps and the box sweep against root finding on the gap between the shapes, in f64 and f32 (hit / miss, time, contact point, normal); `intersect(ray, capsule)`; closed-form cases at compile time; a cross-platform digest |
+| `cyskalyr_engine_tools_regression` | 7 | pixels, `worldToScreen`, `screenToWorld` and `screenRay` on the three projections and both clip-space Y directions (round trips, orientation, ray origin on the near plane, back to f64 world space); `decompose` / `tryDecompose` (rebuilt matrix, mirrors, zero scales, shear, non-finite input); `closestPoints(segment, triangle | box)` against a minimisation; the ten sphere and capsule sweeps and the box sweep against root finding on the gap between the shapes, in f64 and f32 (hit / miss, time, contact point, normal); `intersect(ray, capsule)`; closed-form cases at compile time; a cross-platform digest; (audit of 2026-12-22) rays, sweeps, distances and overlaps from 50 m to 1 km, f32 against f64; shapes at rest that walk, climb, slide along walls and leave, and that never go through what they touch; mirrors at every scale; rays along the faces of a box |
 | `cyskalyr_physics_tools_regression` | 8 | `raySlabs` and `intersect(RaySlabs, Aabb, maxDistance)` in f64 and f32 against a slab test written with divisions, evaluated on a grown and a shrunk box (120 000 rays, a third of them parallel to one or two pairs of faces); 24 exact cases (rays lying in a face, along an edge, through corners, zeros of both signs, flat and empty boxes, `maxDistance` reached exactly or one ulp short) whose **run-time result equals the compile-time result bit for bit**; `swingTwist` on rotations built from a known swing and a known twist, which must come back; `integrateRotation` against the rotation built with the C library, sixteen small steps against one, body-space velocity, non-finite and vanishing velocities; `orthonormalBasis` orthonormal and oriented on 200 000 normals, the seam `z == 0` and the poles included; a cross-platform digest; (Jalon 12) `stableOrthonormalBasis` orthonormal and continuous away from its seam, `normalizeOr` with a tolerance, angular velocities across the six frames, and a second cross-platform digest |
-| `cyskalyr_migration_tools_regression` | 10 | box helpers against the same quantities written from centres and half extents, and a grid of cells in which every point has exactly one owner; `overlaps(triangle, box)` against the distance between the two (closest-point functions of Jalon 7), 40 000 pairs with the grazing ones set aside, degenerate triangles; `intersect(segment, box | triangle)` and `raySlabs(segment)` against the ray queries; `rotationVector` / `fromRotationVector` round trips and their agreement with `integrateRotation`; dual quaternions against the rotation and translation they were built from, products, blends that preserve lengths; sectors that tile the world up to 7e13 cm; every code of the normalised formats, octahedral vectors within 6.4e-5 rad in 32 bits; `CounterRng` independent of the order of the draws, Halton stratification; `kOpenXrFrame`; a cross-platform digest; (Jalon 13) `sectorOf` against its definition written with the C library, sizes that are not powers of two included |
+| `cyskalyr_migration_tools_regression` | 10 | box helpers against the same quantities written from centres and half extents, and a grid of cells in which every point has exactly one owner; `overlaps(triangle, box)` against the distance between the two (closest-point functions of Jalon 7), 40 000 pairs with the grazing ones set aside, degenerate triangles; `intersect(segment, box | triangle)` and `raySlabs(segment)` against the ray queries; `rotationVector` / `fromRotationVector` round trips and their agreement with `integrateRotation`; dual quaternions against the rotation and translation they were built from, products, blends that preserve lengths; sectors that tile the world up to 7e13 cm; every code of the normalised formats, octahedral vectors within 6.4e-5 rad in 32 bits; `CounterRng` independent of the order of the draws, Halton stratification; `kOpenXrFrame`; a cross-platform digest; (Jalon 13) `sectorOf` against its definition written with the C library, sizes that are not powers of two included; (audit of 2026-12-22) local positions below the size of their sector |
 | `cyskalyr_random_and_extras_regression` | 5 | random distributions: ranges, then mean, variance and higher moments within five standard errors on 400 000 samples (uniform, normal, exponential), directions uniform over the circle, the sphere (ten equal-area bands, eight octants), the hemisphere, the cone (uniform in solid angle) and the cosine-weighted hemisphere, rotations uniform over the 3-sphere, points uniform in boxes, balls, triangles and segments, the 24 orders of a four-element shuffle equally often, weighted choice; digests of 2 000 rounds of every distribution for `Pcg32` and `Xoshiro256`; compile time equals run time. `Half`: all 65 536 values exact and round-tripping, float to half against an independent reference on every 1021st of the 2^32 floats and around every tie (all 2^32 with `CYSKALYR_TEST_EXHAUSTIVE=1`). Colours: sRGB curves against their definition in f64, monotonic, inverse of each other, **all 256 byte values round-trip**, HSV, premultiplication. Easing: the 30 functions exact at 0 and 1, relations between In / Out / InOut, monotonic families, continuity, f32 against f64. Splines: Bezier against De Casteljau, derivatives against finite differences, Hermite and Catmull-Rom end conditions |
 | `cyskalyr_example_*` (3) | 6 | the programs of `examples/` return 0 only if their own checks pass (kernel against one-element function on 10 000 boxes, conventions, a cross-platform digest) |
 | `cyskalyr_array_math_regression` | 17 | the elementary functions over arrays (`batch/ArrayMath.h`) on **every tier the machine can run**: the exact ones against the f32 functions of `core/Math.h`, **0 ulp**, on 5.4 million inputs per function (every 1021st bit pattern of the f32 range, dense random values at the kernels' thresholds and domain edges, special values and their neighbours, integers and multiples of pi/2); the fast ones within their documented bound of the f64 functions on the same inputs, and equal to the scalar `cyskalyr::fast` function outside their domain; every length from 0 to 67 at four offsets, canaries after the outputs, in place; a fast result does not depend on the lane or the length |
@@ -294,8 +294,8 @@ Digests, identical with MSVC 19.40, clang-cl 19.1.5, GCC 13.3 and NDK Clang 18 o
 
 | Stream | Digest |
 |---|---|
-| 2 000 rounds of every distribution, `Pcg32` seed 2026 | `0x543CE79B2F9F8948` |
-| same, `Xoshiro256` seed 2026 | `0x4A169AEF55526EFF` |
+| 2 000 rounds of every distribution, `Pcg32` seed 2026 | `0x3AF35932F2090377` (until 0.12.1: see the audit of 2026-12-22) |
+| same, `Xoshiro256` seed 2026 | `0x856BA1FAE019D120` (until 0.12.1) |
 | sRGB curves (4 097 points) and decoded bytes | `0xCBB1A2AE26EF749C` |
 | the 30 easing functions, 4 097 points each, f64 and f32 | `0xF556DD3262841EDC` |
 
@@ -675,7 +675,8 @@ segment-against-box query, itself twelve segment pairs); it is a candidate for o
   on such a CPU, so the case cannot arise, and it has not been simulated.
 - Sweeps are compared on shapes of a few centimetres to a few tens of centimetres near the
   origin. At thousands of units from the origin f32 loses the corresponding digits: sweep in
-  coordinates relative to the moving shape, as for rendering.
+  coordinates relative to the moving shape, as for rendering. (Since the audit of 2026-12-22 the
+  far cases are tested too: see that section.)
 - The speed of the sweeps was measured on aimed paths only, not on a real scene.
 
 ## Version 0.2.0 and Linux Clang — 2026-11-30
@@ -1579,6 +1580,80 @@ brackets): `exp` 9.03 (23.6), `log` 8.65 (28.6), `log2` 10.4 (28.7), `sin` 12.2 
 - Not verified: the exhaustive bit identity on ARM64 (checked on x86-64; the device runs the
   digests and the pinned cases); `pow` on all pairs (2^32 random pairs and the bound);
   `benchmarks/versus/RESULTS.md` against a published package; Windows ARM64 beyond syntax; macOS.
+
+## Audit of 2026-12-22 (not released yet, version 0.13.0 to come)
+
+Thirteen defects and one missing kind of test, listed by an audit of the version 0.12.1. Every
+defect was reproduced by a test before it was corrected; the results change, see `VERSION.md`.
+
+| | Before | After |
+|---|---|---|
+| B1: rays aimed at a sphere of 10 cm from 500 m, f32 | 35 % missed, 23 % false hits | none, up to 1 km; distance within 0.03 cm |
+| B2: capsule or box resting on the ground, 600 steps of 5 cm | 0 cm travelled | the whole way, on planes, boxes, triangles, tiles and meshes, flat or tilted, up to 1 km from the origin |
+| B3: `relativeTo(Transform)`, stretched parent | off by as much as the parent is far | 1e-4 cm at 1 km |
+| A1: sphere pushed again into a triangle it touches | goes through in 5 % of the cases | never (200 000 pushes) |
+| B4: `slerp(DQuat)`, two rotations 0.063 rad apart | 1.0e-6 rad | 1e-15 |
+| B5: `toRotator` and back | 0.088 degree near a pole, a roll of -180 | 1.5e-5 degree (f64), 5.7e-5 (f32) |
+| B6: `fromTo`, nearly opposite vectors | 0.23 degree (f32), 1.7e-7 rad (f64) | 8.4e-7 rad, 1.6e-15 rad |
+| B7: `localInSector` within a rounding of the upper face | the size itself | below the size, for any size |
+| B8: boxes of which a transformed point is outside, f32 | 76 % with `transformed` | none with `transformedBounds`; no corner outside `Sphere::fromAabb` |
+| B9: `closestPoint` on a flat triangle of 1 m | up to 1 m off | 0.002 cm |
+| B10: `inCone`, half angle 0.01 degree, f32 | the axis only | uniform (100 rings, 355 to 456 draws for 400) |
+| B11: nearly parallel segments, f32 | 5e-4 of their length too far | 1e-7 of their length |
+| B12: ray along a face; mirror at 1e-16 | NaN; lost | as `RaySlabs`; found from 1e-17 to 1e17 (f32) and 1e-150 to 1e150 (f64) |
+
+Digests, identical with MSVC, clang-cl, GCC and Clang, and with NDK Clang on the ARM64 device:
+
+| Stream | Digest |
+|---|---|
+| engine tools (sweeps, closest points, decomposition, screen) | `0x0C99266DCA8B2FE9` |
+| 2 000 rounds of every distribution, `Pcg32` seed 2026 | `0x543CE79B2F9F8948` |
+| same, `Xoshiro256` seed 2026 | `0x4A169AEF55526EFF` |
+| `examples/DeterministicRandomAndCurves` | `0x0AB3AC9E9AFE623D` |
+
+The other digests are those of 0.12.1.
+
+### Cost
+
+One call in ns, 0.12.1 then now, best of several runs on the same machine (x86-64):
+
+| | clang-cl | MSVC | GCC |
+|---|---|---|---|
+| `closestPoints(Segment, Segment)` | 5.3, 6.9 | 9.1, 11.0 | 5.9, 7.6 |
+| `closestPoint(Triangle)`, above the face | 9.0, 10.8 | 9.3, 11.7 | 9.6, 12.1 |
+| `Sphere::fromAabb` | 1.1, 2.7 | 1.1, 2.7 | 1.0, 2.8 |
+| `localInSector` | 0.6, 0.8 | 0.6, 2.2 | 0.6, 0.9 |
+| `Quat::fromTo` | 2.7, 2.8 | 4.2, 5.5 | 3.3, 3.7 |
+| `intersect(Ray, Aabb)` | 2.0, 2.2 | 4.1, 4.4 | 2.5, 2.6 |
+| `transformed`, then `transformedBounds` (`Transform`, `Aabb`) | 3.2, 15.6 | 9.3, 17.7 | 3.9, 10.9 |
+
+`intersect(Ray, Capsule)` costs 1 to 7 ns more. The sweeps take 0.9 to 1.15 times as long;
+`closestPoints(Segment, Triangle / Aabb)` 1.02 to 1.27. `slerp`, `toRotator`, `inCone` and `decompose`
+cost the same within the noise of the measurement. The batch kernels did not change.
+
+### Findings worth knowing
+
+- **A discriminant is not the only way to a distance.** `b * b - c` and `a * e - b * b` subtract
+  two large numbers to find a small one; the same quantity written with the perpendicular part, or
+  with a cross product, has no cancellation. It replaced the thresholds the audit suggested (B1, B11).
+- **`cross()` is slow in short scalar functions under GCC and MSVC**: it goes through a register that
+  is written to memory and read back. By components it gives the same bits.
+- **An incremental MSVC build may be stale on a French Windows.** Ninja looks for the English text of
+  `/showIncludes`, finds none and records no header dependency: after a change in a header, remove the
+  object files. `validate.py` always starts from empty directories.
+- **`isNaN(x)` is `x != x`**: a file compiled with fast math folds it to false. `isFinite`, `isInf` and
+  `clampFinite` look at the bits and keep working there.
+
+### What is verified, and what is not
+
+- Verified: `python scripts/validate.py --wsl --no-publish`, every step passes, 23 of 23 tests in each
+  of the 17 configurations (MSVC, clang-cl, GCC, Clang; Debug and Release; static and shared; scalar
+  fallback; ASan, UBSan, TSan), the installed package and its consumer; then
+  `python scripts/build_android.py --run-tests --no-publish` on the Android device (NEON), 0 failures.
+- Not verified: the libraries that use CySkalyr have not been rebuilt against it; the speed on ARM64;
+  Windows ARM64 beyond syntax; macOS.
+- Known limit: a sphere whose centre, or a capsule whose axis, is inside the obstacle has no way out to
+  report. Every motion then hits at time 0 and the depth is less than the real one.
 
 ## Jalon 22 — 2026-12-04 (version 0.12.0)
 

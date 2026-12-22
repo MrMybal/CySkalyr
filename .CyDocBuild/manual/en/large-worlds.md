@@ -38,7 +38,8 @@ if (needsRebase(cameraWorldPosition, origin)) {
 The default grid is 65,536 cm (655.36 m). A power-of-two grid keeps its origin shifts exactly
 representable. Rebase cached relative values together; do not subtract a new origin from
 values that are already relative to the old one. Sector helpers use 64-bit coordinates and
-include lower cell faces. Supply the same sector size to every participating system.
+include lower cell faces; the local position in the sector that contains the point is always below
+the sector size. Supply the same sector size to every participating system.
 
 ## Body or large frame? {#frames}
 

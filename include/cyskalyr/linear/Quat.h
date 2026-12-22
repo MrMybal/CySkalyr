@@ -476,8 +476,11 @@ template <Real T>
         target = -b;
         cosine = -cosine;
     }
-    if (cosine > T(0.9995)) {
-        return normalizeOr(a * (T(1) - t) + target * t, a); // nearly parallel: the sine ratio is ill-conditioned
+    // Nearly parallel: a straight line, whose error is about theta^3 / 16. In f64 that takes a much
+    // smaller angle to disappear (2^-33: theta = 1.5e-5); in f32 the limit is the one of slerp().
+    constexpr T kNearlyParallel = std::same_as<T, f32> ? T(0.9995) : T(1.0 - 0x1.0p-33);
+    if (cosine > kNearlyParallel) {
+        return normalizeOr(a * (T(1) - t) + target * t, a);
     }
     const T theta = acos(cosine);
     const T sine = sin(theta);

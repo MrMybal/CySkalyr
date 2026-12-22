@@ -32,6 +32,10 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   two large numbers for a parent far from the origin (0.08 cm at 1 km). It now finds the local
   transform for any non-zero parent scale, within 1e-4 cm of the exact answer at 1 km. The scale and
   the translation may move by a few ulps elsewhere; the rotation keeps its bits.
+- **B4. `slerp(DQuat)` on small angles.** Below a quaternion angle of 0.03 it took the straight line
+  that suits f32: off by 1e-6 radian for two rotations 0.063 radian apart, 6 m at the surface of a
+  planet. It now does so only where the difference is below the f64 rounding. `slerp(Quat)` keeps its
+  bits.
 - **A1. Sweeps that start in contact with a flat face went through it** (found by the new tests, not
   in the audit). When rounding left the shape a hair outside by its distance and a hair inside by
   the plane of the face, the entry got a tiny negative time and was dropped: 5 % of the spheres

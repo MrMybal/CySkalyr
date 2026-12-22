@@ -783,11 +783,9 @@ CYSKALYR_TEST(QuaternionInterpolation) {
         CHECK(sameRotation(nlerp(a, b, 0.0), a, 1.0e-13) && sameRotation(nlerp(a, b, 1.0), b, 1.0e-13));
         const DQuat s = slerp(a, b, t);
         CHECK(isNormalized(s, 1.0e-12) && isNormalized(nlerp(a, b, t), 1.0e-13));
-        // Constant angular speed along the shortest arc (nearly parallel quaternions are
-        // interpolated linearly: the speed is then constant only to first order).
-        const f64 speedTolerance = abs(dot(a, b)) > 0.9995 ? 1.0e-5 : 1.0e-9;
-        CHECK(nearlyEqual(angleBetween(a, s), t * total, speedTolerance, speedTolerance));
-        CHECK(nearlyEqual(angleBetween(s, b), (1.0 - t) * total, speedTolerance, speedTolerance));
+        // Constant angular speed along the shortest arc.
+        CHECK(nearlyEqual(angleBetween(a, s), t * total, 1.0e-9, 1.0e-9));
+        CHECK(nearlyEqual(angleBetween(s, b), (1.0 - t) * total, 1.0e-9, 1.0e-9));
         // -b is the same rotation: the interpolation must not take the long way round.
         CHECK(sameRotation(slerp(a, -b, t), s, 1.0e-12));
         CHECK(sameRotation(nlerp(a, -b, t), nlerp(a, b, t), 1.0e-13));
@@ -799,6 +797,34 @@ CYSKALYR_TEST(QuaternionInterpolation) {
     const DQuat b = DQuat::fromAxisAngle(DVec3::up(), 0.3 + 1.0e-6);
     CHECK(isNormalized(slerp(a, b, 0.5), 1.0e-14) &&
           nearlyEqual(rotationAngle(slerp(a, b, 0.5)), 0.3 + 0.5e-6, 1.0e-12, 0.0));
+}
+
+CYSKALYR_TEST(SlerpKeepsItsPrecisionOnSmallAngles) {
+    // slerp(a, a * turn(angle), t) is a * turn(angle * t), for angles from 1e-14 to 3 radians.
+    cysokl::Pcg32 rng(0x4234ull);
+    f64 worst = 0.0;
+    f64 worstAngle = 0.0;
+    f64 worstSingle = 0.0;
+    for (int i = 0; i < 40000; ++i) {
+        const DQuat a = randomUnitQuat<f64>(rng);
+        const DVec3 axis = randomUnitVec3<f64>(rng);
+        const f64 angle = std::pow(10.0, randomRange(rng, -14.0, 0.47));
+        const f64 t = rng.nextDouble();
+        const DQuat b = a * DQuat::fromAxisAngle(axis, angle);
+        const DQuat expected = a * DQuat::fromAxisAngle(axis, angle * t);
+        const f64 error = length(slerp(a, b, t) + -expected);
+        if (error > worst) {
+            worst = error;
+            worstAngle = angle;
+        }
+        const Quat single = slerp(Quat(a), Quat(b), static_cast<f32>(t));
+        worstSingle = (max)(worstSingle, length(DQuat(single) +
+                                                 -slerp(DQuat(Quat(a)), DQuat(Quat(b)), static_cast<f64>(static_cast<f32>(t)))));
+    }
+    std::printf("       slerp: f64 off by %.2g at most (for an angle of %.2g), f32 by %.2g\n", worst, worstAngle,
+                worstSingle);
+    CHECK(2.0e-15 >= worst);
+    CHECK(1.0e-6 >= worstSingle);
 }
 
 // ===================================================================================================

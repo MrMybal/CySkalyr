@@ -1224,7 +1224,7 @@ CYSKALYR_TEST(FarRaysAgainstFlatShapes) {
             const Triangle face(randomTriangle(rng, DVec3::zero()));
             const FarPath path = randomFarPath(rng, DVec3::zero(), range, 30.0);
             const Ray ray(Vec3(path.origin), Vec3(path.direction));
-            const DRay exact(DVec3(ray.origin), DVec3(ray.direction));
+            const DRay exact(ray);
             const DSegment line{exact.origin, exact.origin + exact.direction * (2.0 * range)};
             const Segment part{ray.origin, ray.origin + ray.direction * static_cast<f32>(2.0 * range)};
             const DSegment exactPart{DVec3(part.a), DVec3(part.b)};

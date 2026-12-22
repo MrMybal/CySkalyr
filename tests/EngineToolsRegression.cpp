@@ -1398,6 +1398,143 @@ CYSKALYR_TEST(FarScenesKeepTheirDistances) {
     }
 }
 
+/// Resting on a floor, flat or tilted, `range` away from the origin, then walking on it for 10 m
+/// with gravity: no tick blocked, the body stays on the surface.
+template <typename Moving, typename Obstacle>
+void checkFarWalk(const char* label, f64 range, const DPlane& surface, const Moving& standing,
+                  const std::vector<Obstacle>& floor) {
+    Moving body = standing;
+    const auto footing = [](const Moving& shape) {
+        if constexpr (requires { shape.center; }) {
+            return DVec3(shape.center);
+        } else {
+            return DVec3(shape.a);
+        }
+    };
+    const f64 radius = static_cast<f64>(standing.radius);
+    int stuckTicks = 0;
+    f64 worstGap = 0.0;
+    const Vec3 directions[] = {{5.0f, 0.0f, 0.0f}, {-3.0f, 4.0f, 0.0f}, {-2.0f, -4.0f, 0.0f}};
+    const int ticks = kWorkDivisor == 1 ? 200 : 60;
+    for (const Vec3& direction : directions) {
+        for (int tick = 0; tick < ticks; ++tick) {
+            const DVec3 before = footing(body);
+            // Enough gravity to follow the slope downhill.
+            moveAndSlide(body, direction - Vec3{0.0f, 0.0f, 3.0f}, floor);
+            const DVec3 moved = footing(body) - before;
+            const f64 wanted = static_cast<f64>(length(direction));
+            stuckTicks += 0.5 * wanted > dot(moved, DVec3(direction)) / wanted ? 1 : 0;
+            worstGap = (max)(worstGap, std::fabs(signedDistance(surface, footing(body)) - radius));
+        }
+        for (const Obstacle& obstacle : floor) {
+            CHECK(!sweep(body, Vec3{0.0f, 0.0f, 100.0f}, obstacle).hit);
+        }
+    }
+    CHECK_EQ(stuckTicks, 0);
+    // A body sunk by a rounding error bumps on the inner edges of a mesh by a few thousandths of a cm.
+    CHECK(1.0e-2 + 4.0e-7 * range >= worstGap);
+    if (range == 1.0e5 || stuckTicks != 0 || !(1.0e-2 + 4.0e-7 * range >= worstGap)) {
+        std::printf("       %-28s at %4.0f m: %d ticks blocked, off the surface by %.2g cm\n", label, range / 100.0,
+                    stuckTicks, worstGap);
+    }
+}
+
+CYSKALYR_TEST(FarShapesRestAndWalk) {
+    for (const f64 range : kFarRanges) {
+        for (const f64 tilt : {0.0, 0.35}) {
+            // A floor through `place`, tilted around Y, and bodies that touch it there.
+            const DVec3 place{range * 0.8, range * -0.6, 312.5};
+            const DVec3 normal{std::sin(tilt), 0.0, std::cos(tilt)};
+            const DVec3 along{std::cos(tilt), 0.0, -std::sin(tilt)};
+            const std::vector<Plane> plane{Plane(DPlane::fromPointNormal(place, normal))};
+            std::vector<Triangle> mesh;
+            for (int column = -8; column < 8; ++column) {
+                for (int row = -8; row < 8; ++row) {
+                    const DVec3 corner = place + along * (column * 200.0) + DVec3::unitY() * (row * 200.0);
+                    const Vec3 a(corner);
+                    const Vec3 b(corner + along * 200.0);
+                    const Vec3 c(corner + DVec3::unitY() * 200.0);
+                    const Vec3 d(corner + along * 200.0 + DVec3::unitY() * 200.0);
+                    mesh.push_back(Triangle{a, b, c});
+                    mesh.push_back(Triangle{b, d, c});
+                }
+            }
+            const DPlane surface = DPlane::fromPointNormal(place, normal);
+            const DVec3 center = place + normal * 34.0;
+            const Sphere ball(Vec3(center), 34.0f);
+            const Capsule body(Vec3(center), Vec3(center + DVec3{0.0, 0.0, 112.0}), 34.0f);
+            const char* const suffix = tilt > 0.0 ? "tilted " : "flat ";
+            char label[64];
+            const auto named = [&](const char* text) {
+                std::snprintf(label, sizeof(label), "%s%s", suffix, text);
+                return static_cast<const char*>(label);
+            };
+            checkFarWalk(named("plane, sphere"), range, surface, ball, plane);
+            checkFarWalk(named("plane, capsule"), range, surface, body, plane);
+            checkFarWalk(named("mesh, sphere"), range, surface, ball, mesh);
+            checkFarWalk(named("mesh, capsule"), range, surface, body, mesh);
+        }
+    }
+}
+
+/// Put in contact by a first sweep, a shape then leaves in a random direction, twice: whatever the
+/// rounding of its position, no path may go into the obstacle deeper than that rounding.
+template <typename Moving, typename Obstacle, typename MakeMoving, typename MakeObstacle>
+void checkNoWayThrough(const char* label, u64 seed, MakeMoving&& makeMoving, MakeObstacle&& makeObstacle) {
+    cysokl::Pcg32 rng(seed);
+    for (const f64 range : {0.0, 5.0e3, 1.0e5}) {
+        const f64 tolerance = 1.0e-4 + 4.0e-7 * range;
+        f64 deepest = 0.0;
+        int contacts = 0;
+        int passed = 0;
+        for (int i = 0; i < 20000 / kWorkDivisor; ++i) {
+            const DVec3 place = randomUnit(rng) * range;
+            const auto obstacle = inPrecision<f32>(Obstacle(makeObstacle(rng, place)));
+            const Obstacle exactObstacle(obstacle);
+            const DVec3 start = place + randomUnit(rng) * 90.0;
+            const DVec3 aim = place + randomVec3(rng, 10.0);
+            auto moving = inPrecision<f32>(Moving(makeMoving(rng, start)));
+            Vec3 displacement((aim - start) * 1.2);
+            for (int leg = 0; leg < 3; ++leg) {
+                const SweepHit hit = sweep(moving, displacement, obstacle);
+                const Vec3 step = displacement * (hit ? hit.time : 1.0f);
+                const Moving from(moving);
+                const f64 radii = radiusOf(from) + radiusOf(exactObstacle);
+                const f64 before = coreDistance(coreAt(from, DVec3::zero()), exactObstacle) - radii;
+                for (const f64 part : {0.01, 0.1, 0.25, 0.5, 0.75, 1.0}) {
+                    const f64 gap = coreDistance(coreAt(from, DVec3(step) * part), exactObstacle) - radii;
+                    const f64 deeper = (min)(before, 0.0) - gap;
+                    deepest = (max)(deepest, deeper);
+                    passed += deeper > tolerance ? 1 : 0;
+                }
+                contacts += hit ? 1 : 0;
+                moving = movedBy(moving, step);
+                displacement = Vec3(randomUnit(rng) * randomRange(rng, 0.5, 40.0));
+            }
+        }
+        if (passed != 0 || range == 1.0e5) {
+            std::printf("       %-20s in contact, at %4.0f m: %d contacts, %d paths through, at most %.2g cm deeper\n", label,
+                        range / 100.0, contacts, passed, deepest);
+        }
+        CHECK_EQ(passed, 0);
+        CHECK(contacts > 3000 / kWorkDivisor);
+    }
+}
+
+CYSKALYR_TEST(NoWayThroughFromContact) {
+    const auto plane = [](cysokl::Pcg32& rng, const DVec3& center) { return randomPlane(rng, center); };
+    checkNoWayThrough<DSphere, DPlane>("sphere / plane", 811, randomSphere, plane);
+    checkNoWayThrough<DSphere, DSphere>("sphere / sphere", 812, randomSphere, randomSphere);
+    checkNoWayThrough<DSphere, DCapsule>("sphere / capsule", 813, randomSphere, randomCapsule);
+    checkNoWayThrough<DSphere, DAabb>("sphere / box", 814, randomSphere, randomBox);
+    checkNoWayThrough<DSphere, DTriangle>("sphere / triangle", 815, randomSphere, randomTriangle);
+    checkNoWayThrough<DCapsule, DPlane>("capsule / plane", 816, randomCapsule, plane);
+    checkNoWayThrough<DCapsule, DSphere>("capsule / sphere", 817, randomCapsule, randomSphere);
+    checkNoWayThrough<DCapsule, DCapsule>("capsule / capsule", 818, randomCapsule, randomCapsule);
+    checkNoWayThrough<DCapsule, DAabb>("capsule / box", 819, randomCapsule, randomBox);
+    checkNoWayThrough<DCapsule, DTriangle>("capsule / triangle", 820, randomCapsule, randomTriangle);
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Same bits on every platform
 // ---------------------------------------------------------------------------------------------------
@@ -1485,7 +1622,7 @@ CYSKALYR_TEST(ResultsAreTheSameEverywhere) {
     std::printf("       engine tools: %d sweep hits of %d, digest 0x%016llX\n", hits, 3000 * 11,
                 static_cast<unsigned long long>(digest.value()));
     CHECK(hits > 3000);
-    CHECK_EQ(digest.value(), u64{0xA0E414C71FABD7EDull}); // identical on every platform
+    CHECK_EQ(digest.value(), u64{0x858C84603149E3D5ull}); // identical on every platform
 }
 
 } // namespace

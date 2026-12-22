@@ -18,7 +18,7 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   use the distance between the line and the centre (or the axis): no target missed and no false
   hit up to 1 km, the distance within 0.1 cm. Near the origin the results move by a few ulps
   (f32) and are 10 to 20 times closer to the reference; an origin inside the sphere keeps its bits.
-  A sweep that meets its target costs 0 to 20 % more, `intersect(Ray, Capsule)` 1 to 5 ns more.
+  `intersect(Ray, Capsule)` costs 1 to 5 ns more; the sweeps cost the same (with the change below).
 - **B2. Sweeps of shapes already in contact.** Any contact at the start was a hit at time 0, even
   for a motion that leaves the obstacle: a capsule or a box resting on the ground could neither
   walk nor jump. Such a motion, or one along the surface, no longer hits; one that goes in still
@@ -32,6 +32,14 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   two large numbers for a parent far from the origin (0.08 cm at 1 km). It now finds the local
   transform for any non-zero parent scale, within 1e-4 cm of the exact answer at 1 km. The scale and
   the translation may move by a few ulps elsewhere; the rotation keeps its bits.
+- **A1. Sweeps that start in contact with a flat face went through it** (found by the new tests, not
+  in the audit). When rounding left the shape a hair outside by its distance and a hair inside by
+  the plane of the face, the entry got a tiny negative time and was dropped: 5 % of the spheres
+  pushed again into a triangle they already touched fell through, as did capsules against capsules,
+  boxes and triangles. A face thickened by the radius is now a volume a shape may start in. The
+  results move by a few ulps, and the error on a triangle 1 km away goes from 0.1 to 0.02 cm.
+  `closestPoint(Triangle, point)` above the face is now the projection along the normal: the
+  direction to a triangle of 200 m no longer tilts by its rounding.
 
 ## 0.12.1 — dependency update
 

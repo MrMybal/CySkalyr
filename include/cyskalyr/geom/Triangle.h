@@ -130,8 +130,10 @@ template <Real T>
     if (T(0) >= va && (d4 - d3) >= T(0) && (d5 - d6) >= T(0)) {
         return triangle.b + (triangle.c - triangle.b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6))); // edge BC
     }
-    const T denominator = T(1) / ((va + vb) + vc); // inside the face
-    return (triangle.a + ab * (vb * denominator)) + ac * (vc * denominator);
+    // Above the face: straight down along the normal. The barycentric form a + ab * v + ac * w rounds
+    // at the scale of the triangle, which tilts the direction from the point to a large face.
+    const TVec3<T> normal = cross(ab, ac);
+    return point - normal * (dot(ap, normal) / lengthSquared(normal));
 }
 template <Real T>
 [[nodiscard]] constexpr T distanceSquared(const TTriangle<T>& triangle, const TVec3<T>& point) noexcept {

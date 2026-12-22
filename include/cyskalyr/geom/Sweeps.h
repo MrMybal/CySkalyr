@@ -79,47 +79,42 @@ using DSweepHit = TSweepHit<f64>;
 
 namespace detail {
 
-/// Entry of a moving point into the flat face corner + u * edge1 + v * edge2, with u, v in [0, 1]
-/// and, for a triangle, u + v <= 1. Either side. -1 when the motion is parallel to the face.
+/// Entry of a moving point into the face corner + u * edge1 + v * edge2, with u, v in [0, 1] and, for
+/// a triangle, u + v <= 1, thickened by `radius` on both sides. A point already between the two
+/// sides is in: rounding may put a resting shape there, and it must not fall through. -1 when the
+/// point enters elsewhere (through the rim, which the cylinders around the edges cover) or never,
+/// for a degenerate face, and for a time beyond the end of the motion.
 template <Real T>
-[[nodiscard]] constexpr T entryIntoFace(const TVec3<T>& origin, const TVec3<T>& motion, const TVec3<T>& corner,
-                                        const TVec3<T>& edge1, const TVec3<T>& edge2, bool triangle) noexcept {
-    const TVec3<T> p = cross(motion, edge2);
-    const T determinant = dot(edge1, p);
-    const T tolerance = T(64) * Constants<T>::epsilon;
-    if (!(determinant * determinant >
-          (tolerance * tolerance) * ((lengthSquared(edge1) * lengthSquared(edge2)) * lengthSquared(motion)))) {
-        return T(-1);
-    }
-    const T inverse = T(1) / determinant;
-    const TVec3<T> s = origin - corner;
-    const T u = dot(s, p) * inverse;
-    if (!(u >= T(0) && T(1) >= u)) {
-        return T(-1);
-    }
-    const TVec3<T> q = cross(s, edge1);
-    const T v = dot(motion, q) * inverse;
-    if (!(v >= T(0) && T(1) >= (triangle ? u + v : v))) {
-        return T(-1);
-    }
-    const T time = dot(edge2, q) * inverse;
-    return time >= T(0) ? time : T(-1);
-}
-
-/// Entry into the face pushed by `radius` along its normal, on both sides (the two flat parts of
-/// the surface at distance `radius` from the face). -1 for a degenerate face.
-template <Real T>
-[[nodiscard]] constexpr T entryIntoOffsetFaces(const TVec3<T>& origin, const TVec3<T>& motion, const TVec3<T>& corner,
-                                               const TVec3<T>& edge1, const TVec3<T>& edge2, bool triangle,
-                                               T radius) noexcept {
+[[nodiscard]] constexpr T entryIntoThickFace(const TVec3<T>& origin, const TVec3<T>& motion, const TVec3<T>& corner,
+                                             const TVec3<T>& edge1, const TVec3<T>& edge2, bool triangle,
+                                             T radius) noexcept {
     const TVec3<T> normal = cross(edge1, edge2);
     const T normalSquared = lengthSquared(normal);
-    if (!(normalSquared > T(0))) {
+    const T tolerance = T(64) * Constants<T>::epsilon;
+    if (!(normalSquared > (tolerance * tolerance) * (lengthSquared(edge1) * lengthSquared(edge2)))) {
         return T(-1);
     }
-    const TVec3<T> offset = normal * (radius / sqrt(normalSquared));
-    return earliest(entryIntoFace(origin, motion, corner + offset, edge1, edge2, triangle),
-                    entryIntoFace(origin, motion, corner - offset, edge1, edge2, triangle));
+    // Heights above the face, times the length of the normal.
+    const T normalLength = sqrt(normalSquared);
+    const TVec3<T> start = origin - corner;
+    const T height = dot(start, normal);
+    const T gap = abs(height) - radius * normalLength;
+    T time = T(0);
+    if (gap > T(0)) {
+        const T climb = dot(motion, normal);
+        const T approach = height > T(0) ? -climb : climb;
+        if (!(approach >= gap)) {
+            return T(-1);
+        }
+        time = gap / approach;
+    }
+    const TVec3<T> entry = start + motion * time;
+    const T u = dot(cross(entry, edge2), normal);
+    const T v = dot(cross(edge1, entry), normal);
+    if (!(u >= T(0) && v >= T(0) && normalSquared >= u && normalSquared >= (triangle ? u + v : v))) {
+        return T(-1);
+    }
+    return time;
 }
 
 /// Entry into the box [lower, upper].
@@ -169,7 +164,7 @@ template <Real T>
 template <Real T>
 [[nodiscard]] constexpr T entryIntoRoundedTriangle(const TVec3<T>& origin, const TVec3<T>& motion, const TVec3<T>& a,
                                                    const TVec3<T>& b, const TVec3<T>& c, T radius) noexcept {
-    T best = entryIntoOffsetFaces(origin, motion, a, b - a, c - a, true, radius);
+    T best = entryIntoThickFace(origin, motion, a, b - a, c - a, true, radius);
     best = earliest(best, entryIntoCylinder(origin, motion, a, b, radius));
     best = earliest(best, entryIntoCylinder(origin, motion, b, c, radius));
     best = earliest(best, entryIntoCylinder(origin, motion, c, a, radius));
@@ -394,7 +389,7 @@ template <Real T>
         // flat parallelogram, grown by the sum of the radii.
         const TVec3<T> drag = moving.a - moving.b;
         const TVec3<T> edge = obstacle.b - obstacle.a;
-        time = detail::entryIntoOffsetFaces(moving.a, displacement, obstacle.a, edge, drag, false, radius);
+        time = detail::entryIntoThickFace(moving.a, displacement, obstacle.a, edge, drag, false, radius);
         time = detail::earliest(time, detail::entryIntoCapsule(moving.a, displacement, obstacle.a, obstacle.b, radius));
         time = detail::earliest(
             time, detail::entryIntoCapsule(moving.a, displacement, obstacle.a + drag, obstacle.b + drag, radius));
@@ -430,7 +425,7 @@ template <Real T>
                                                                   obstacle.upper + drag, radius));
         for (usize edge = 0; edge < 12; ++edge) {
             const TSegment<T> side = detail::boxEdge(obstacle.lower, obstacle.upper, edge);
-            time = detail::earliest(time, detail::entryIntoOffsetFaces(moving.a, displacement, side.a, side.b - side.a,
+            time = detail::earliest(time, detail::entryIntoThickFace(moving.a, displacement, side.a, side.b - side.a,
                                                                        drag, false, radius));
         }
         for (usize corner = 0; corner < 8; ++corner) {
@@ -470,7 +465,7 @@ template <Real T>
             const TVec3<T> vertex = vertices[i];
             const TVec3<T> edge = vertices[(i + 1) % 3] - vertex;
             time = detail::earliest(
-                time, detail::entryIntoOffsetFaces(moving.a, displacement, vertex, edge, drag, false, radius));
+                time, detail::entryIntoThickFace(moving.a, displacement, vertex, edge, drag, false, radius));
             time =
                 detail::earliest(time, detail::entryIntoCylinder(moving.a, displacement, vertex, vertex + drag, radius));
         }

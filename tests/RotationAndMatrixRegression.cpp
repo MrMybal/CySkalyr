@@ -963,6 +963,45 @@ CYSKALYR_TEST(MatrixInverses) {
           isOrthonormal(DMat3::fromScale({1.0, 1.0, -1.0})));
 }
 
+CYSKALYR_TEST(RelativeTransformFindsTheLocalBack) {
+    // parent * relativeTo(parent * local, parent) == parent * local, whatever the parent's scale.
+    cysokl::Pcg32 rng(0x4233ull);
+    f64 worstLocal = 0.0;
+    for (int i = 0; i < 20000; ++i) {
+        const DVec3 parentTranslation = randomVec3<f64>(rng, 1000.0);
+        const DQuat parentRotation = randomUnitQuat<f64>(rng);
+        const DVec3 parentScale = randomScale<f64>(rng);
+        const DVec3 localTranslation = randomVec3<f64>(rng, 100.0);
+        const DQuat localRotation = randomUnitQuat<f64>(rng);
+        const DVec3 localScale = randomScale<f64>(rng);
+        const DTransform parent{parentTranslation, parentRotation, parentScale};
+        const DTransform local{localTranslation, localRotation, localScale};
+        const DTransform relative = relativeTo(parent * local, parent);
+        worstLocal = (max)(worstLocal, length(relative.translation - local.translation));
+        CHECK(sameRotation(relative.rotation, local.rotation, 1.0e-13));
+        CHECK(nearlyEqual(relative.scale, local.scale, 1.0e-13, 1.0e-13));
+    }
+    CHECK(1.0e-9 >= worstLocal);
+    // f32, a parent up to 1 km away and a child 2 m from it: no more than the rounding of the
+    // translations themselves (0.004 cm at 1 km), brought back through the scale.
+    f64 worstFar = 0.0;
+    for (int i = 0; i < 20000; ++i) {
+        const DVec3 parentTranslation = randomVec3<f64>(rng, 100000.0);
+        const Quat parentRotation = randomUnitQuat<f32>(rng);
+        const f64 parentScale = randomRange(rng, 0.5, 2.0);
+        const DVec3 localTranslation = randomVec3<f64>(rng, 200.0);
+        const Transform parent{Vec3(parentTranslation), parentRotation, Vec3(static_cast<f32>(parentScale))};
+        const Transform world = parent * Transform::fromTranslation(Vec3(localTranslation));
+        const DTransform reference = relativeTo(DTransform(world), DTransform(parent));
+        const Transform relative = relativeTo(world, parent);
+        worstFar = (max)(worstFar, length(DVec3(relative.translation) - reference.translation));
+    }
+    std::printf("       relativeTo(Transform): local translation within %.2g (f64, stretched parents); f32, 1 km from the "
+                "origin: off by %.2g cm\n",
+                worstLocal, worstFar);
+    CHECK(1.0e-3 >= worstFar);
+}
+
 CYSKALYR_TEST(TransformComposition) {
     cysokl::Pcg32 rng(0x7245ull);
     for (int i = 0; i < 20000; ++i) {

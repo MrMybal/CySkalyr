@@ -26,6 +26,11 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   relied on the hit at time 0 to push shapes apart now reads the depth, and calls `overlaps` or a
   sweep without motion to know about an overlap it is leaving. Boxes in contact from the start get
   the normal of the nearest way out instead of the opposite of the motion.
+- **B3. `relativeTo(Transform, Transform)`** was `inverse(parent) * world`: a wrong translation for
+  a parent with a non-uniform scale (off by as much as the parent is far), and in f32 the rounding of
+  two large numbers for a parent far from the origin (0.08 cm at 1 km). It now finds the local
+  transform for any non-zero parent scale, within 1e-4 cm of the exact answer at 1 km. The scale and
+  the translation may move by a few ulps elsewhere; the rotation keeps its bits.
 
 ## 0.12.1 — dependency update
 

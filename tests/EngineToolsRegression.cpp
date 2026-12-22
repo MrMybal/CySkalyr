@@ -840,6 +840,147 @@ CYSKALYR_TEST(RayAgainstCapsuleMatchesTheGapFunction) {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// Far targets: f32 rays and sweeps that start up to a kilometre away
+// ---------------------------------------------------------------------------------------------------
+/// What an f32 query answered against what the same (already rounded) inputs give in f64. A path
+/// that passes within `kFarMargin` cm of the surface is not compared: there the rounding of the
+/// inputs themselves decides.
+constexpr f64 kFarMargin = 0.25;
+struct FarStats {
+    int hits = 0;
+    int misses = 0;
+    int missedTargets = 0;
+    int falseHits = 0;
+    f64 worstError = 0.0; ///< of the distance travelled to the contact, in cm, away from grazing paths
+
+    void add(bool hit, bool mustHit, bool mustMiss, bool frontal, f64 error) {
+        missedTargets += mustHit && !hit ? 1 : 0;
+        falseHits += mustMiss && hit ? 1 : 0;
+        hits += mustHit && hit ? 1 : 0;
+        misses += mustMiss && !hit ? 1 : 0;
+        if (mustHit && hit && frontal) {
+            worstError = (max)(worstError, std::fabs(error));
+        }
+    }
+    void check(const char* label, f64 range) const {
+        CHECK_EQ(missedTargets, 0);
+        CHECK_EQ(falseHits, 0);
+        CHECK(2.0e-6 * range >= worstError);
+        CHECK(hits > 100 / kWorkDivisor && misses > 100 / kWorkDivisor);
+        if (range == 1.0e5) {
+            std::printf("       %-20s from 1 km: %d hits, %d misses, %d targets missed, %d false hits; error %.3g cm\n",
+                        label, hits, misses, missedTargets, falseHits, worstError);
+        }
+    }
+};
+
+constexpr f64 kFarRanges[] = {5.0e3, 1.0e4, 5.0e4, 1.0e5}; // 50 m, 100 m, 500 m, 1 km
+
+/// A path of length about `range` toward a point within `scatter` of `target`.
+struct FarPath {
+    DVec3 origin;
+    DVec3 direction;
+};
+FarPath randomFarPath(cysokl::Pcg32& rng, const DVec3& target, f64 range, f64 scatter) {
+    const DVec3 back = randomUnit(rng);
+    const DVec3 aside = randomUnit(rng);
+    const f64 offset = randomRange(rng, 0.0, scatter);
+    const DVec3 origin = target + back * range;
+    return {origin, normalize(target + aside * offset - origin)};
+}
+
+/// `makeTarget(radius)` is a shape around the origin; its core does not depend on the radius.
+template <typename Target, typename MakeTarget>
+void checkFarRays(const char* label, u64 seed, f64 radius, MakeTarget&& makeTarget) {
+    cysokl::Pcg32 rng(seed);
+    for (const f64 range : kFarRanges) {
+        FarStats stats;
+        for (int i = 0; i < 20000 / kWorkDivisor; ++i) {
+            const auto target = inPrecision<f32>(Target(makeTarget(rng, radius)));
+            const FarPath path = randomFarPath(rng, DVec3::zero(), range, 3.0 * radius);
+            const Ray ray(Vec3(path.origin), Vec3(path.direction));
+            const auto answer = intersect(ray, target);
+            f64 travelled = 0.0;
+            if constexpr (requires { answer.entry; }) {
+                travelled = static_cast<f64>(answer.entry);
+            } else {
+                travelled = static_cast<f64>(answer.distance);
+            }
+            // The reference: how near the line passes to the core, from the static distance.
+            const Target exact(target);
+            const DVec3 origin(ray.origin);
+            const DVec3 direction(ray.direction);
+            const DSegment line{origin, origin + direction * (2.0 * range)};
+            const f64 nearest = coreDistance(line, exact);
+            const bool frontal = 0.5 * radius > nearest;
+            f64 error = 0.0;
+            if (answer.hit && frontal) {
+                // On the surface at the reported distance.
+                error = coreDistance(origin + direction * travelled, exact) - radiusOf(exact);
+            }
+            stats.add(answer.hit, radiusOf(exact) - kFarMargin > nearest, nearest > radiusOf(exact) + kFarMargin, frontal,
+                      error);
+        }
+        stats.check(label, range);
+    }
+}
+
+/// The f64 sweeps are the reference (compared with the gap function above): a path must hit when
+/// it hits the shape shrunk by the margin, and must miss when it misses the shape grown by it.
+template <typename Moving, typename Obstacle, typename MakeMoving, typename MakeObstacle>
+void checkFarSweeps(const char* label, u64 seed, MakeMoving&& makeMoving, MakeObstacle&& makeObstacle) {
+    cysokl::Pcg32 rng(seed);
+    for (const f64 range : kFarRanges) {
+        FarStats stats;
+        for (int i = 0; i < 6000 / kWorkDivisor; ++i) {
+            const auto obstacle = inPrecision<f32>(Obstacle(makeObstacle(rng, DVec3::zero())));
+            const FarPath path = randomFarPath(rng, DVec3::zero(), range, 45.0);
+            const auto moving = inPrecision<f32>(Moving(makeMoving(rng, path.origin)));
+            const Vec3 displacement(path.direction * (range * 1.1));
+            const SweepHit answer = sweep(moving, displacement, obstacle);
+
+            const Moving exact(moving);
+            Moving shrunk = exact;
+            Moving grown = exact;
+            shrunk.radius -= kFarMargin;
+            grown.radius += kFarMargin;
+            const DSweepHit reference = sweep(exact, DVec3(displacement), Obstacle(obstacle));
+            const bool mustHit = sweep(shrunk, DVec3(displacement), Obstacle(obstacle)).hit;
+            const bool mustMiss = !sweep(grown, DVec3(displacement), Obstacle(obstacle)).hit;
+            const f64 travel = length(DVec3(displacement));
+            const bool frontal = reference.hit && dot(reference.normal, DVec3(displacement)) / -travel > 0.7;
+            stats.add(answer.hit, mustHit, mustMiss, frontal, (static_cast<f64>(answer.time) - reference.time) * travel);
+        }
+        stats.check(label, range);
+    }
+}
+
+CYSKALYR_TEST(FarRaysHitWhatTheyAimAt) {
+    checkFarRays<DSphere>("ray / sphere 5 cm", 781, 5.0, [](cysokl::Pcg32&, f64 r) { return DSphere{DVec3::zero(), r}; });
+    checkFarRays<DSphere>("ray / sphere 10 cm", 782, 10.0, [](cysokl::Pcg32&, f64 r) { return DSphere{DVec3::zero(), r}; });
+    checkFarRays<DCapsule>("ray / capsule 15 cm", 783, 15.0, [](cysokl::Pcg32& rng, f64 r) {
+        const DVec3 half = randomUnit(rng) * 75.0;
+        return DCapsule{-half, half, r};
+    });
+}
+
+CYSKALYR_TEST(FarSweepsHitWhatTheyAimAt) {
+    const auto ball = [](cysokl::Pcg32&, const DVec3& center) { return DSphere{center, 5.0}; };
+    const auto body = [](cysokl::Pcg32& rng, const DVec3& center) {
+        const DVec3 half = randomUnit(rng) * 10.0;
+        return DCapsule{center - half, center + half, 5.0};
+    };
+    checkFarSweeps<DSphere, DSphere>("sphere / sphere", 791, ball, ball);
+    checkFarSweeps<DSphere, DCapsule>("sphere / capsule", 792, ball, body);
+    checkFarSweeps<DSphere, DAabb>("sphere / box", 793, ball, randomBox);
+    checkFarSweeps<DSphere, DTriangle>("sphere / triangle", 794, ball, randomTriangle);
+    checkFarSweeps<DCapsule, DSphere>("capsule / sphere", 795, body, ball);
+    checkFarSweeps<DCapsule, DCapsule>("capsule / capsule", 796, body, body);
+    checkFarSweeps<DCapsule, DAabb>("capsule / box", 797, body, randomBox);
+    checkFarSweeps<DCapsule, DTriangle>("capsule / triangle", 798, body, randomTriangle);
+}
+
+// ---------------------------------------------------------------------------------------------------
 // Same bits on every platform
 // ---------------------------------------------------------------------------------------------------
 void addHit(Digest& digest, const SweepHit& hit) {
@@ -924,7 +1065,7 @@ CYSKALYR_TEST(ResultsAreTheSameEverywhere) {
     std::printf("       engine tools: %d sweep hits of %d, digest 0x%016llX\n", hits, 3000 * 11,
                 static_cast<unsigned long long>(digest.value()));
     CHECK(hits > 3000);
-    CHECK_EQ(digest.value(), u64{0xF14F37F211D0B339ull}); // identical on every platform
+    CHECK_EQ(digest.value(), u64{0x6A7F86C6B9EFA244ull}); // identical on every platform
 }
 
 } // namespace

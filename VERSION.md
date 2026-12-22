@@ -6,6 +6,19 @@ The version is defined once in `include/cyskalyr/core/Version.h`
 the ABI (the shared library's SOVERSION is `MAJOR.MINOR`). A change in the bits of any result is
 a breaking change.
 
+## Unreleased — corrections of the audit of 2026-12-22
+
+**Results change** in the functions listed here, so the next version is 0.13.0. No signature
+changes. Nothing to rebuild on disk: no file format is involved.
+
+- **B1. Rays and sweeps against round shapes, from far away.** `intersect(Ray, Sphere)`,
+  `intersect(Ray, Capsule)` and every sweep of a sphere or a capsule decided on `b * b - c`, the
+  difference of two squared distances to the origin of the ray. In f32 its rounding error exceeds
+  the squared radius: from 500 m, 35 % of the rays aimed at a sphere of 10 cm missed it. They now
+  use the distance between the line and the centre (or the axis): no target missed and no false
+  hit up to 1 km, the distance within 0.1 cm. Near the origin the results move by a few ulps
+  (f32) and are 10 to 20 times closer to the reference; an origin inside the sphere keeps its bits.
+
 ## 0.12.1 — dependency update
 
 Patch release: no interface change, **no result changes**, same SOVERSION 0.12.

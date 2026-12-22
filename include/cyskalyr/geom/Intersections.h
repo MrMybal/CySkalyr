@@ -9,6 +9,12 @@
 //
 // Every distance is measured along the ray from its origin, in world units, and is >= 0: a ray
 // does not see what is behind its origin. Shapes are closed sets (a ray grazing a face hits).
+//
+// Round shapes and distance: whether a ray meets a sphere or a capsule is decided on the distance
+// between the line and the centre (or the axis), never on the difference of two squared distances
+// to the origin of the ray, which f32 cannot hold beyond a few tens of metres. In f32 a target
+// 1 km away is hit or missed as in f64, to a few tenths of a millimetre on its radius.
+//
 // The boolean overlap tests between shapes live with the shapes (overlaps() in Aabb.h, Sphere.h,
 // Obb.h, Triangle.h, Frustum.h).
 //
@@ -96,16 +102,28 @@ template <Real T>
 [[nodiscard]] constexpr TRayInterval<T> intersect(const TRay<T>& ray, const TSphere<T>& sphere) noexcept {
     const TVec3<T> offset = ray.origin - sphere.center;
     const T b = dot(offset, ray.direction);
-    const T c = lengthSquared(offset) - sphere.radius * sphere.radius;
-    if (c > T(0) && b > T(0)) {
-        return {}; // the origin is outside and the ray points away
+    const T radiusSquared = sphere.radius * sphere.radius;
+    const T c = lengthSquared(offset) - radiusSquared;
+    if (c > T(0)) {
+        if (b > T(0)) {
+            return {}; // the origin is outside and the ray points away
+        }
+        // Half the chord, from the point of the line nearest to the centre. The textbook b * b - c
+        // is the same number, but the difference of two squared distances: from far away its
+        // rounding error exceeds the squared radius.
+        const T halfChordSquared = radiusSquared - lengthSquared(offset - ray.direction * b);
+        if (!(halfChordSquared >= T(0))) {
+            return {};
+        }
+        const T root = sqrt(halfChordSquared);
+        return {true, (max)(-b - root, T(0)), -b + root};
     }
+    // The origin is inside: b * b and -c are both positive and at most the squared radius.
     const T discriminant = b * b - c;
     if (!(discriminant >= T(0))) {
-        return {};
+        return {}; // NaN
     }
-    const T root = sqrt(discriminant);
-    return {true, (max)(-b - root, T(0)), -b + root};
+    return {true, T(0), -b + sqrt(discriminant)};
 }
 
 namespace detail {
@@ -316,20 +334,24 @@ template <Real T> [[nodiscard]] constexpr T earliest(T a, T b) noexcept {
 /// Also the entry into a disc when `offset` and `motion` are the parts perpendicular to an axis.
 template <Real T>
 [[nodiscard]] constexpr T entryIntoBall(const TVec3<T>& offset, const TVec3<T>& motion, T radius) noexcept {
-    const T c = lengthSquared(offset) - radius * radius;
+    const T radiusSquared = radius * radius;
+    const T c = lengthSquared(offset) - radiusSquared;
     if (T(0) >= c) {
         return T(0);
     }
+    const T a = lengthSquared(motion);
     const T b = dot(offset, motion);
-    if (!(T(0) > b)) {
+    if (!(T(0) > b && a > T(0))) {
         return T(-1); // moving away, or not moving
     }
-    const T discriminant = b * b - lengthSquared(motion) * c;
-    if (!(discriminant >= T(0))) {
+    // As for a ray against a sphere: the squared half chord comes from the point of the path nearest
+    // to the centre, not from b * b - a * c, which is lost to rounding when the path is long.
+    const T halfChordSquared = radiusSquared - lengthSquared(offset - motion * (b / a));
+    if (!(halfChordSquared >= T(0))) {
         return T(-1);
     }
     // The smaller root (-b - root) / a, written without the cancellation of -b - root.
-    return c / (sqrt(discriminant) - b);
+    return c / (sqrt(a * halfChordSquared) - b);
 }
 
 /// Through the side of the cylinder of axis [start, end] and radius `radius`, without its two

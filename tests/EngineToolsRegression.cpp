@@ -1277,7 +1277,7 @@ CYSKALYR_TEST(ResultsAreTheSameEverywhere) {
     std::printf("       engine tools: %d sweep hits of %d, digest 0x%016llX\n", hits, 3000 * 11,
                 static_cast<unsigned long long>(digest.value()));
     CHECK(hits > 3000);
-    CHECK_EQ(digest.value(), u64{0x310097CD28778BE5ull}); // identical on every platform
+    CHECK_EQ(digest.value(), u64{0xA0E414C71FABD7EDull}); // identical on every platform
 }
 
 } // namespace

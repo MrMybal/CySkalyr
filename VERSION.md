@@ -18,6 +18,7 @@ changes; `SweepHit` gains two fields (B2). Nothing to rebuild on disk: no file f
   use the distance between the line and the centre (or the axis): no target missed and no false
   hit up to 1 km, the distance within 0.1 cm. Near the origin the results move by a few ulps
   (f32) and are 10 to 20 times closer to the reference; an origin inside the sphere keeps its bits.
+  A sweep that meets its target costs 0 to 20 % more, `intersect(Ray, Capsule)` 1 to 5 ns more.
 - **B2. Sweeps of shapes already in contact.** Any contact at the start was a hit at time 0, even
   for a motion that leaves the obstacle: a capsule or a box resting on the ground could neither
   walk nor jump. Such a motion, or one along the surface, no longer hits; one that goes in still

@@ -330,6 +330,19 @@ template <Real T> [[nodiscard]] constexpr T earliest(T a, T b) noexcept {
     return T(0) > a ? b : (T(0) > b ? a : (min)(a, b));
 }
 
+/// lengthSquared(cross(a, b)), the same bits either way. Clang keeps both vectors in registers;
+/// GCC and MSVC would write them to memory for the register form of cross() and wait for them.
+template <Real T> [[nodiscard]] constexpr T crossLengthSquared(const TVec3<T>& a, const TVec3<T>& b) noexcept {
+#if defined(__clang__)
+    return lengthSquared(cross(a, b));
+#else
+    const T x = a.y * b.z - a.z * b.y;
+    const T y = a.z * b.x - a.x * b.z;
+    const T z = a.x * b.y - a.y * b.x;
+    return (x * x + y * y) + z * z;
+#endif
+}
+
 /// Into the ball of radius `radius` centred on the origin, for a point starting at `offset`.
 /// Also the entry into a disc when `offset` and `motion` are the parts perpendicular to an axis.
 template <Real T>
@@ -339,19 +352,19 @@ template <Real T>
     if (T(0) >= c) {
         return T(0);
     }
-    const T a = lengthSquared(motion);
     const T b = dot(offset, motion);
-    if (!(T(0) > b && a > T(0))) {
+    if (!(T(0) > b)) {
         return T(-1); // moving away, or not moving
     }
-    // As for a ray against a sphere: the squared half chord comes from the point of the path nearest
-    // to the centre, not from b * b - a * c, which is lost to rounding when the path is long.
-    const T halfChordSquared = radiusSquared - lengthSquared(offset - motion * (b / a));
-    if (!(halfChordSquared >= T(0))) {
+    // The length of the cross product is the distance between the path and the centre, times the
+    // length of the motion. The textbook b * b - a * c is the same number, but lost to rounding when
+    // the path is long (see the file header).
+    const T discriminant = lengthSquared(motion) * radiusSquared - crossLengthSquared(offset, motion);
+    if (!(discriminant >= T(0))) {
         return T(-1);
     }
     // The smaller root (-b - root) / a, written without the cancellation of -b - root.
-    return c / (sqrt(a * halfChordSquared) - b);
+    return c / (sqrt(discriminant) - b);
 }
 
 /// Through the side of the cylinder of axis [start, end] and radius `radius`, without its two

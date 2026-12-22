@@ -1191,6 +1191,214 @@ CYSKALYR_TEST(WallsStillStopAndGuide) {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// Flat shapes from far away, and scenes far from the origin
+// ---------------------------------------------------------------------------------------------------
+[[nodiscard]] DObb randomOrientedBox(cysokl::Pcg32& rng, const DVec3& center) {
+    const DQuat rotation = randomRotation(rng);
+    const DVec3 extents{randomRange(rng, 1.0, 15.0), randomRange(rng, 1.0, 15.0), randomRange(rng, 1.0, 15.0)};
+    return {center, extents, rotation};
+}
+[[nodiscard]] f64 edgeDistance(const DTriangle& triangle, const DVec3& point) {
+    const f64 squared = (min)((min)(distanceSquared(DSegment{triangle.a, triangle.b}, point),
+                                    distanceSquared(DSegment{triangle.b, triangle.c}, point)),
+                              distanceSquared(DSegment{triangle.c, triangle.a}, point));
+    return std::sqrt(squared);
+}
+
+/// f32 rays against flat shapes around the origin, each answer against the f64 one for the same
+/// inputs. A path within the margin of an edge of the target is not compared.
+CYSKALYR_TEST(FarRaysAgainstFlatShapes) {
+    cysokl::Pcg32 rng(801);
+    for (const f64 range : kFarRanges) {
+        FarStats plane;
+        FarStats box;
+        FarStats prepared;
+        FarStats oriented;
+        FarStats triangle;
+        FarStats segmentBox;
+        FarStats segmentTriangle;
+        for (int i = 0; i < 20000 / kWorkDivisor; ++i) {
+            const Plane flat(randomPlane(rng, DVec3::zero()));
+            const Aabb crate(randomBox(rng, DVec3::zero()));
+            const Obb turned(randomOrientedBox(rng, DVec3::zero()));
+            const Triangle face(randomTriangle(rng, DVec3::zero()));
+            const FarPath path = randomFarPath(rng, DVec3::zero(), range, 30.0);
+            const Ray ray(Vec3(path.origin), Vec3(path.direction));
+            const DRay exact(DVec3(ray.origin), DVec3(ray.direction));
+            const DSegment line{exact.origin, exact.origin + exact.direction * (2.0 * range)};
+            const Segment part{ray.origin, ray.origin + ray.direction * static_cast<f32>(2.0 * range)};
+            const DSegment exactPart{DVec3(part.a), DVec3(part.b)};
+
+            // Toward the plane or away from it, never along it.
+            const DPlane exactPlane(flat);
+            const f64 incidence = std::fabs(dot(exactPlane.normal, exact.direction));
+            if (incidence > 0.1) {
+                const RayHit answer = intersect(ray, flat);
+                const DRayHit reference = intersect(exact, exactPlane);
+                plane.add(answer.hit, reference.hit, !reference.hit, true,
+                          (static_cast<f64>(answer.distance) - reference.distance) * incidence);
+                const Ray back(ray.origin, -ray.direction);
+                plane.add(intersect(back, flat).hit, false, reference.hit, false, 0.0);
+            }
+
+            const auto againstBox = [&](FarStats& stats, const RayInterval& answer, const DRayInterval& reference,
+                                        const DRayInterval& shrunk, f64 gap) {
+                const bool frontal = reference.hit && shrunk.hit && shrunk.entry - reference.entry < 2.0 * kFarMargin;
+                stats.add(answer.hit, shrunk.hit, gap > kFarMargin, frontal,
+                          static_cast<f64>(answer.entry) - reference.entry);
+            };
+            const DAabb exactCrate(crate);
+            const DAabb smallCrate = inflated(exactCrate, -kFarMargin);
+            const f64 crateGap = coreDistance(line, exactCrate);
+            againstBox(box, intersect(ray, crate), intersect(exact, exactCrate), intersect(exact, smallCrate), crateGap);
+            againstBox(prepared, intersect(raySlabs(ray), crate, static_cast<f32>(2.0 * range)),
+                       intersect(exact, exactCrate), intersect(exact, smallCrate), crateGap);
+            const DObb exactTurned(turned);
+            DObb smallTurned = exactTurned;
+            smallTurned.halfExtents -= DVec3(kFarMargin);
+            const DSegment localLine{toLocal(exactTurned, line.a), toLocal(exactTurned, line.b)};
+            againstBox(oriented, intersect(ray, turned), intersect(exact, exactTurned), intersect(exact, smallTurned),
+                       coreDistance(localLine, DAabb{-exactTurned.halfExtents, exactTurned.halfExtents}));
+
+            const DTriangle exactFace(face);
+            const DTriangleHit reference = intersect(exact, exactFace);
+            const f64 slope = std::fabs(dot(normalize(cross(exactFace.b - exactFace.a, exactFace.c - exactFace.a)),
+                                            exact.direction));
+            const bool inside =
+                reference.hit && slope > 0.1 &&
+                edgeDistance(exactFace, exact.origin + exact.direction * reference.distance) > kFarMargin / slope;
+            const bool outside = coreDistance(line, exactFace) > kFarMargin;
+            const TriangleHit answer = intersect(ray, face);
+            triangle.add(answer.hit, inside, outside, true,
+                         (static_cast<f64>(answer.distance) - reference.distance) * slope);
+
+            // The same with segments, whose hits are fractions of their length.
+            const f64 whole = length(exactPart.b - exactPart.a);
+            const DRayInterval partShrunk = intersect(exactPart, smallCrate);
+            const DRayInterval partReference = intersect(exactPart, exactCrate);
+            const RayInterval partAnswer = intersect(part, crate);
+            segmentBox.add(partAnswer.hit, partShrunk.hit, coreDistance(exactPart, exactCrate) > kFarMargin, false, 0.0);
+            if (partAnswer.hit && partReference.hit && partShrunk.hit &&
+                2.0 * kFarMargin > (partShrunk.entry - partReference.entry) * whole) {
+                segmentBox.worstError = (max)(segmentBox.worstError,
+                                              std::fabs(static_cast<f64>(partAnswer.entry) - partReference.entry) * whole);
+            }
+            const DTriangleHit cut = intersect(exactPart, exactFace);
+            const bool partInside =
+                cut.hit && slope > 0.1 &&
+                edgeDistance(exactFace, exactPart.a + (exactPart.b - exactPart.a) * cut.distance) > kFarMargin / slope;
+            const TriangleHit partCut = intersect(part, face);
+            segmentTriangle.add(partCut.hit, partInside, coreDistance(exactPart, exactFace) > kFarMargin, true,
+                                (static_cast<f64>(partCut.distance) - cut.distance) * whole * slope);
+        }
+        plane.check("ray / plane", range);
+        box.check("ray / box", range);
+        prepared.check("ray slabs / box", range);
+        oriented.check("ray / oriented box", range);
+        triangle.check("ray / triangle", range);
+        segmentBox.check("segment / box", range);
+        segmentTriangle.check("segment / triangle", range);
+    }
+}
+
+/// Shapes a few centimetres apart, all of them far from the origin: distances, closest points and
+/// overlaps in f32 against f64 for the same inputs, within the rounding of the coordinates.
+CYSKALYR_TEST(FarScenesKeepTheirDistances) {
+    cysokl::Pcg32 rng(802);
+    for (const f64 range : kFarRanges) {
+        f64 worst[12] = {};
+        static const char* const names[12] = {"plane",         "segment",          "triangle",       "box",
+                                              "oriented box",  "ray",              "segment / segment", "segment / triangle",
+                                              "segment / box", "box / box",        "sphere",         "closest point off"};
+        int overlapErrors = 0;
+        int overlapping = 0;
+        int apart = 0;
+        for (int i = 0; i < 20000 / kWorkDivisor; ++i) {
+            const DVec3 place = randomUnit(rng) * range;
+            const DVec3 pointPlace = place + randomVec3(rng, 40.0);
+            const DVec3 otherPlace = place + randomVec3(rng, 40.0);
+            const Vec3 point(pointPlace);
+            const DVec3 exactPoint(point);
+            const auto compare = [&](int row, f32 answerSquared, f64 referenceSquared) {
+                worst[row] = (max)(worst[row],
+                                   std::fabs(std::sqrt(static_cast<f64>(answerSquared)) - std::sqrt(referenceSquared)));
+            };
+            const auto compareClosest = [&](const Vec3& closest, f64 referenceSquared) {
+                // As near as the nearest point, whichever it is.
+                worst[11] = (max)(worst[11],
+                                  std::fabs(length(DVec3(closest) - exactPoint) - std::sqrt(referenceSquared)));
+            };
+            const auto compareOverlap = [&](bool answer, f64 gap) {
+                if (std::fabs(gap) > 1.0e-6 * range) {
+                    overlapErrors += answer == (0.0 > gap) ? 0 : 1;
+                    (0.0 > gap ? overlapping : apart) += 1;
+                }
+            };
+
+            const Plane plane(randomPlane(rng, place));
+            worst[0] = (max)(worst[0], std::fabs(static_cast<f64>(signedDistance(plane, point)) -
+                                                 signedDistance(DPlane(plane), exactPoint)));
+            const DCapsule capsulePlace = randomCapsule(rng, place);
+            const Capsule capsule(capsulePlace);
+            const Segment segment = capsule.axis();
+            const DSegment exactSegment{DVec3(segment.a), DVec3(segment.b)};
+            compare(1, distanceSquared(segment, point), distanceSquared(exactSegment, exactPoint));
+            compareClosest(closestPoint(segment, point), distanceSquared(exactSegment, exactPoint));
+            const Triangle triangle(randomTriangle(rng, place));
+            const DTriangle exactTriangle(triangle);
+            compare(2, distanceSquared(triangle, point), distanceSquared(exactTriangle, exactPoint));
+            compareClosest(closestPoint(triangle, point), distanceSquared(exactTriangle, exactPoint));
+            const Aabb box(randomBox(rng, place));
+            const DAabb exactBox(box);
+            compare(3, distanceSquared(box, point), distanceSquared(exactBox, exactPoint));
+            compareClosest(closestPoint(box, point), distanceSquared(exactBox, exactPoint));
+            const Obb turned(randomOrientedBox(rng, place));
+            compare(4, distanceSquared(turned, point), distanceSquared(DObb(turned), exactPoint));
+            compareClosest(closestPoint(turned, point), distanceSquared(DObb(turned), exactPoint));
+            const Ray ray(Vec3(place), Vec3(randomUnit(rng)));
+            compare(5, distanceSquared(ray, point), distanceSquared(DRay(ray), exactPoint));
+
+            const DCapsule otherCapsulePlace = randomCapsule(rng, otherPlace);
+            const Capsule other(otherCapsulePlace);
+            const Segment second = other.axis();
+            const DSegment exactSecond{DVec3(second.a), DVec3(second.b)};
+            const f64 radii = static_cast<f64>(capsule.radius) + static_cast<f64>(other.radius);
+            const f64 radius = static_cast<f64>(other.radius);
+            compare(6, distanceSquared(segment, second), distanceSquared(exactSegment, exactSecond));
+            compareOverlap(overlaps(capsule, other), std::sqrt(distanceSquared(exactSegment, exactSecond)) - radii);
+            compare(7, distanceSquared(second, triangle), distanceSquared(exactSecond, exactTriangle));
+            compareOverlap(overlaps(other, triangle), std::sqrt(distanceSquared(exactSecond, exactTriangle)) - radius);
+            compare(8, distanceSquared(second, box), distanceSquared(exactSecond, exactBox));
+            compareOverlap(overlaps(other, box), std::sqrt(distanceSquared(exactSecond, exactBox)) - radius);
+            const Aabb otherBox(randomBox(rng, otherPlace));
+            compare(9, distanceSquared(box, otherBox), distanceSquared(exactBox, DAabb(otherBox)));
+            const Sphere sphere(randomSphere(rng, otherPlace));
+            const DSphere exactSphere(sphere);
+            const DVec3 onSphere(closestPoint(sphere, point));
+            const f64 fromCenter = length(onSphere - exactSphere.center);
+            worst[10] = (max)(worst[10],
+                              fromCenter - (min)(exactSphere.radius, length(exactPoint - exactSphere.center)));
+            compareOverlap(overlaps(sphere, capsule),
+                           std::sqrt(distanceSquared(exactSegment, exactSphere.center)) -
+                               (exactSphere.radius + static_cast<f64>(capsule.radius)));
+            compareOverlap(overlaps(sphere, triangle),
+                           std::sqrt(distanceSquared(exactTriangle, exactSphere.center)) - exactSphere.radius);
+            compareOverlap(overlaps(sphere, box),
+                           std::sqrt(distanceSquared(exactBox, exactSphere.center)) - exactSphere.radius);
+        }
+        // One f32 ulp at 1 km is 0.0078 cm: 4e-7 of the distance is five of them.
+        for (int row = 0; row < 12; ++row) {
+            CHECK(4.0e-7 * range >= worst[row]);
+            if (range == 1.0e5 || !(4.0e-7 * range >= worst[row])) {
+                std::printf("       at %4.0f m, %-20s off by %.2g cm\n", range / 100.0, names[row], worst[row]);
+            }
+        }
+        CHECK_EQ(overlapErrors, 0);
+        CHECK(overlapping > 1000 / kWorkDivisor && apart > 1000 / kWorkDivisor);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------
 // Same bits on every platform
 // ---------------------------------------------------------------------------------------------------
 void addHit(Digest& digest, const SweepHit& hit) {

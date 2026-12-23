@@ -89,7 +89,7 @@ Nothing to rebuild on disk: no file format is involved.
 
 Patch release: no interface change, **no result changes**, same SOVERSION 0.12.
 
-- Requires CySokl 0.4.0 (`find_package(CySokl 0.4.0)`, built with CySokl `19bd887`): its fixes
+- Requires CySokl 0.4.0 (`find_package(CySokl 0.4.0)`, built with CySokl `13c1011`): its fixes
   (`String` assignment and `appendFormat`, `thisThread::sleepFor` on Windows, `fs::copyFile` onto
   itself, `parseNumber` under libc++ 20) and additions (`AddressWait`, `processAlloc`,
   `fs::sameFile`). CySkalyr uses none of the changed functions. `core/Config.h` and the build
